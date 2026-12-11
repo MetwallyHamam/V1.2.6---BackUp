@@ -380,6 +380,16 @@ def test_client_working_hours_use_actual_effort_and_share_the_historical_total(
     ]
     assert linked_estimate[0]["reference"] == database.get(Ticket, ticket_id).ticket_number
     assert client.get(internal, params={"year": 2026}, headers=admin_headers).json()["total_minutes"] == 7515
+    database.add(TicketWorklog(
+        ticket_id=ticket_id, user_id=employee_id, started_at=datetime(2026, 1, 4, 10),
+        ended_at=datetime(2026, 1, 4, 11), duration_minutes=60, notes="After import",
+        status="APPROVED",
+    ))
+    database.commit()
+    annual = client.get(internal, params={"year": 2026}, headers=admin_headers).json()
+    full_period = client.get(internal, params={"date_from": "2026-01-01", "date_to": "2026-12-31"},
+                             headers=admin_headers).json()
+    assert annual["total_minutes"] == full_period["total_minutes"] == 7575
 
 
 def test_portal_user_can_create_change_request(
@@ -519,6 +529,19 @@ def test_guided_change_development_optional_uat_and_live_update(
     child = database.get(Ticket, child_id)
     assert child.subject.startswith("CR request: ")
     assert child.routed_department_id == department.id
+    engineer = User(
+        username="guided-engineer", username_normalized="guided-engineer",
+        email="guided-engineer@example.test", email_normalized="guided-engineer@example.test",
+        full_name="Guided Engineer", user_type="EMPLOYEE", is_active=True,
+        password_hash=hash_password("EngineerPassword!123"),
+    )
+    database.add(engineer)
+    database.flush()
+    child.assigned_user_id = engineer.id
+    database.commit()
+    login = client.post("/api/v1/auth/login", json={"login": "guided-engineer", "password": "EngineerPassword!123"})
+    engineer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get(path, headers=engineer_headers).status_code == 404
     assert client.get(f"/api/v1/portal/tickets/{child_id}", headers=portal_headers).status_code == 403
     listing = client.get("/api/v1/portal/change-requests", headers=portal_headers, params={"search": "reporting"})
     assert listing.status_code == 200, listing.text

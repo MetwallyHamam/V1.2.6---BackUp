@@ -165,7 +165,7 @@ def process_ticket_push(db: Session) -> None:
                 with PushSession() as session:
                     response = webpush(
                         subscription_info=saved["device"],
-                        data=json.dumps({"id": ticket.id, "number": ticket.ticket_number}),
+                        data=json.dumps({"id": ticket.id}),
                         vapid_private_key=os.environ["WEB_PUSH_PRIVATE_KEY"],
                         vapid_claims={"sub": os.environ["WEB_PUSH_CONTACT"]},
                         ttl=300, timeout=5, requests_session=session,

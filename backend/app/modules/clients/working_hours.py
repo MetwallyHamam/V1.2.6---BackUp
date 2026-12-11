@@ -154,7 +154,7 @@ def client_working_hours(db: Session, client_id: int, year: int, *,
                    item.description, ticket_id if reference else None)
             estimated = estimated or is_estimate
     actual_from = max(first, imported_through + timedelta(days=1)) if imported_through else first
-    if actual_from <= last and (start_date is not None or imported_through is None):
+    if actual_from <= last:
         start = datetime.combine(actual_from, time.min, server_timezone())
         end = datetime.combine(last + timedelta(days=1), time.min, server_timezone())
         parent = aliased(Ticket)

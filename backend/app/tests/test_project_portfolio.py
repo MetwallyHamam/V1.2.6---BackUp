@@ -417,6 +417,17 @@ def test_delivery_coverage_request_creates_coverage_only_after_contract_review(
     assert client.get(f"{queue}/{rejected_id}/overlap", headers=admin_headers).json() == {
         "effective_from": today.isoformat(), "contract_numbers": [competing.contract_number],
     }
+    linked_scope = database.scalar(select(ProjectDeliveryScope).where(
+        ProjectDeliveryScope.project_id == project.id, ProjectDeliveryScope.branch_id == new.id,
+    ))
+    linked_scope.contract_id = competing.id
+    database.commit()
+    conflict = client.post(f"{queue}/{first_id}/decision", headers=admin_headers, json=approvals)
+    assert conflict.status_code == 409, conflict.text
+    assert client.get(first_path, headers=manager_headers).json()[0]["status"] == "PENDING"
+    assert not database.scalar(select(ContractCoverage.id).where(ContractCoverage.branch_id == new.id))
+    linked_scope.contract_id = None
+    database.commit()
     approved = client.post(f"{queue}/{first_id}/decision", headers=admin_headers, json=approvals)
     assert approved.status_code == 200, approved.text
     assert approved.json()["applied_effective_from"] == today.isoformat()

@@ -1342,7 +1342,9 @@ def _guided_records(db: Session, actor: User, ticket_id: int, *, lock: bool = Fa
     ):
         raise NotFoundError("Guided Change Request not found.")
     child = _guided_work_item(db, ticket_id)
-    if not child or child.assigned_user_id != actor.id:
+    if child and child.assigned_user_id == actor.id:
+        _visible_ticket(db, actor, child.id)
+    else:
         _change_ticket(db, actor, ticket_id)
         _require(db, actor, "change_request.view")
     return ticket, detail, child

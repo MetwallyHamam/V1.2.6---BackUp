@@ -5,9 +5,9 @@ const SHELL = [ASSISTANT, `${BASE}manifest.webmanifest`, `${BASE}support-hub-log
 
 self.addEventListener("push", event => {
   const ticket = event.data?.json();
-  if (!Number.isSafeInteger(ticket?.id) || typeof ticket.number !== "string") return;
+  if (!Number.isSafeInteger(ticket?.id)) return;
   event.waitUntil(self.registration.showNotification("SupportHub", {
-    body: `New ticket ${ticket.number}`,
+    body: "A new ticket is available in SupportHub.",
     tag: `new-ticket-${ticket.id}`,
     data: { ticketId: ticket.id },
   }));

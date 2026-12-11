@@ -1986,17 +1986,22 @@ def review_delivery_coverage_request(
         raise ConflictError("COVERAGE_REQUEST_REVIEWED", "This request has already been reviewed.")
     contract = db.get(Contract, request.contract_id)
     assert contract is not None
-    assigned_scope = False
     if data.decision == "APPROVED":
+        linked_scope = db.connection().execute(
+            update(ProjectDeliveryScope).where(
+                ProjectDeliveryScope.id == scope.id,
+                or_(ProjectDeliveryScope.contract_id.is_(None), ProjectDeliveryScope.contract_id == contract.id),
+            ).values(contract_id=contract.id)
+        )
+        if linked_scope.rowcount != 1:
+            raise ConflictError(
+                "DELIVERY_CONTRACT_CHANGED",
+                "This delivery scope is linked to another contract. Resolve the assignment before approving.",
+            )
         effective_from = max(server_today(), request.requested_effective_from)
         coverage_id = apply_delivery_coverage_request(db, scope, contract, effective_from, data.note, actor)
         request.applied_effective_from = effective_from
         request.applied_coverage_id = coverage_id
-        assigned_scope = db.connection().execute(
-            update(ProjectDeliveryScope).where(
-                ProjectDeliveryScope.id == scope.id, ProjectDeliveryScope.contract_id.is_(None),
-            ).values(contract_id=contract.id)
-        ).rowcount == 1
     request.reviewed_at = server_now()
     request.reviewed_by_user_id = actor.id
     request.review_note = data.note
@@ -2007,7 +2012,7 @@ def review_delivery_coverage_request(
         reason=data.note, new_values_json=json.dumps({
             "contract_id": contract.id, "scope_id": scope.id,
             "effective_from": request.applied_effective_from, "coverage_id": request.applied_coverage_id,
-            "assigned_scope": assigned_scope,
+            "scope_contract_id": contract.id if data.decision == "APPROVED" else scope.contract_id,
         }, default=str),
     ))
     db.add(Notification(
