@@ -406,6 +406,17 @@ class RenewalOpportunityUpdate(BaseModel):
     target_close_date: date | None = None
 
 
+class WarrantyServiceDraftWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    contract_number: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=2, max_length=200)
+    start_date: date | None = None
+    end_date: date
+    coverage_ids: list[int] = Field(default_factory=list, max_length=500)
+    version: int = Field(ge=1)
+
+
 class RenewalLineRead(RenewalLineWrite):
     model_config = ConfigDict(from_attributes=True)
     id: int

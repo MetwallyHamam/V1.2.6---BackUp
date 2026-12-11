@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Alert,
   Box,
@@ -272,7 +273,7 @@ export function SystemOperationsPage() {
   });
   const userOptions = useQuery({
     queryKey: ["users", "site-settings"],
-    queryFn: async () => (await api.get<UserOption[]>("/users")).data,
+    queryFn: ({ signal }) => getAllOptionPages<UserOption>("/users", signal),
   });
   const supportTeams = useQuery({
     queryKey: ["support-teams", "site-settings"],

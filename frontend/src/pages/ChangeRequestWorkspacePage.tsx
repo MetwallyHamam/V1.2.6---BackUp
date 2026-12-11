@@ -26,6 +26,7 @@ import { TechnicalText } from "../components/TechnicalText";
 import { ChangeRequestApprovalsPanel } from "../components/ChangeRequestApprovalsPanel";
 import { ChangeRequestHistoryPanel } from "../components/ChangeRequestHistoryPanel";
 import { ChangeRequestInitializePanel } from "../components/ChangeRequestInitializePanel";
+import { GuidedChangeWorkflow } from "../components/GuidedChangeWorkflow";
 
 type TicketSummary = {
   id: number;
@@ -92,6 +93,11 @@ const transitions: Record<string, string[]> = {
   COMPLETED: ["UNDER_ASSESSMENT"],
   CANCELLED: ["UNDER_ASSESSMENT"],
 };
+const guidedStages = new Set([
+  "SUBMITTED", "APPROVED",
+  "CREATED", "BUSINESS_REVIEW", "BUSINESS_APPROVED", "BUSINESS_REJECTED",
+  "DEVELOPING", "UAT_APPROVAL", "WAITING_FOR_DEPLOYMENT", "CLOSED",
+]);
 const transitionPermission: Record<string, string> = {
   UNDER_ASSESSMENT: "change_request.assess",
   AWAITING_APPROVAL: "change_request.assess",
@@ -138,6 +144,12 @@ export function ChangeRequestWorkspacePage() {
   const [approvalRequestOpen, setApprovalRequestOpen] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
   const [error, setError] = useState("");
+  const [linkCopied, setLinkCopied] = useState(false);
+  const liveLink = useMutation({
+    mutationFn: async () => (await api.post<{ url: string; expires_at: string }>(
+      `/tickets/${ticketId}/live-update-link`, { channel: "COPY" },
+    )).data,
+  });
   const ticket = useQuery({
     queryKey: ["ticket", id],
     queryFn: async () => (await api.get<TicketSummary>(`/tickets/${id}`)).data,
@@ -231,7 +243,7 @@ export function ChangeRequestWorkspacePage() {
     const permitted = hasPermission(
       transitionPermission[requestedTarget] ?? "change_request.assess",
     );
-    if ((transitions[row.change_status] ?? []).includes(requestedTarget) && permitted) {
+    if (!guidedStages.has(row.change_status) && (transitions[row.change_status] ?? []).includes(requestedTarget) && permitted) {
       setError("");
       setTargetStatus(requestedTarget);
       setMoveOpen(true);
@@ -266,6 +278,8 @@ export function ChangeRequestWorkspacePage() {
       </Stack>
     );
   const row = change.data;
+  const guided = guidedStages.has(row.change_status);
+  const generatedLink = liveLink.data;
   const availableTransitions = (transitions[row.change_status] ?? []).filter(
     (status) =>
       hasPermission(transitionPermission[status] ?? "change_request.assess"),
@@ -399,8 +413,19 @@ export function ChangeRequestWorkspacePage() {
               {ticket.data.client_name || "Client unavailable"}
             </Typography>
           </Box>
-          <Chip color="primary" label={label(row.change_status)} />
+          <Chip color="primary" label={label(
+            row.change_status === "APPROVED" ? "BUSINESS_APPROVED" :
+              row.change_status === "SUBMITTED" ? "CREATED" : row.change_status,
+          )} />
           <Chip variant="outlined" label={label(row.request_kind)} />
+          {hasPermission("ticket.live_update.send") && (
+            <Button variant="outlined" disabled={liveLink.isPending} onClick={() => {
+              setLinkCopied(false);
+              liveLink.mutate();
+            }}>
+              Generate live update link
+            </Button>
+          )}
           {hasPermission("change_request.assess") && (
             <Button
               startIcon={<Edit />}
@@ -412,7 +437,8 @@ export function ChangeRequestWorkspacePage() {
               Edit
             </Button>
           )}
-          {!!availableTransitions.length && (
+          {guided && <GuidedChangeWorkflow ticketId={ticketId} compact />}
+          {!guided && !!availableTransitions.length && (
             <Button
               variant="contained"
               onClick={() => {
@@ -427,6 +453,16 @@ export function ChangeRequestWorkspacePage() {
         </Stack>
       </Paper>
       {error && <Alert severity="error">{error}</Alert>}
+      {liveLink.isError && <Alert severity="error">{apiErrorMessage(liveLink.error)}</Alert>}
+      {generatedLink && <Alert severity="info">
+        <Button component="a" href={generatedLink.url} target="_blank" rel="noreferrer">Open live update</Button>
+        {navigator.clipboard && <Button onClick={() => {
+          void navigator.clipboard.writeText(generatedLink.url).then(() => setLinkCopied(true), () => setLinkCopied(false));
+        }}>{linkCopied ? "Copied" : "Copy link"}</Button>}
+        <TextField size="small" fullWidth label="Shareable live update link" value={generatedLink.url}
+          inputProps={{ readOnly: true }} onFocus={(event) => event.target.select()} />
+        <Typography variant="caption">Expires {new Date(generatedLink.expires_at).toLocaleString()}</Typography>
+      </Alert>}
       <Box
         sx={{
           display: "grid",
@@ -453,12 +489,12 @@ export function ChangeRequestWorkspacePage() {
               />
             </Stack>
           </Paper>
-          <ChangeRequestApprovalsPanel
+          {!guided && <ChangeRequestApprovalsPanel
             ticketId={ticketId}
             changeVersion={row.version}
             requestDialogOpen={approvalRequestOpen}
             onRequestDialogOpenChange={setApprovalRequestOpen}
-          />
+          />}
           <ChangeRequestHistoryPanel ticketId={ticketId} />
           <Paper variant="outlined" sx={{ p: 3 }}>
             <Typography variant="h6" gutterBottom>
@@ -776,7 +812,7 @@ export function ChangeRequestWorkspacePage() {
       </Dialog>
 
       <Dialog
-        open={moveOpen}
+        open={!guided && moveOpen}
         onClose={() => setMoveOpen(false)}
         fullWidth
         maxWidth="sm"

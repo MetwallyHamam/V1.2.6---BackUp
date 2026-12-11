@@ -14,6 +14,7 @@ from app.modules.iam.models import (
 from app.modules.iam.security import hash_password
 from app.modules.projects.models import (
     CompanyProject,
+    ProjectAssignmentRequest,
     ProjectKpiDefinition,
     ProjectTask,
     ProjectTaskAssignee,
@@ -139,6 +140,42 @@ def _project(client, headers, database):
         },
     ).json()
     return project, department, manager_id
+
+
+def test_project_effort_reconciles_period_logs_and_project_activity(client, admin_headers, database):
+    project, department, manager_id = _project(client, admin_headers, database)
+    manager = database.get(User, manager_id)
+    manager.department_id = department.id
+    task = ProjectTask(
+        project_id=project["id"], task_number="T-EFFORT", title="Delivery effort",
+        owner_user_id=manager_id, created_by_user_id=manager_id,
+    )
+    database.add(task)
+    database.flush()
+    start = datetime(2026, 11, 10, tzinfo=UTC)
+    database.add_all([
+        ProjectWorkLog(task_id=task.id, user_id=manager_id, started_at=start,
+                       ended_at=datetime(2026, 11, 10, 1, tzinfo=UTC), duration_minutes=60),
+        ProjectWorkLog(task_id=task.id, user_id=manager_id, started_at=datetime(2026, 10, 10, tzinfo=UTC),
+                       ended_at=datetime(2026, 10, 10, 2, tzinfo=UTC), duration_minutes=120),
+        ProjectWorkLog(task_id=task.id, user_id=manager_id, started_at=start, is_timer=True),
+        ProjectAssignmentRequest(
+            project_id=project["id"], requested_department_id=department.id,
+            requested_by_user_id=manager_id, created_at=start,
+        ),
+    ])
+    database.commit()
+
+    route = "/api/v1/project-analytics/project-effort?period_start=2026-11-01&period_end=2026-11-30"
+    assert client.get(route).status_code == 401
+    response = client.get(f"{route}&client_id={project['client_id']}", headers=admin_headers)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["projects"]) == 1
+    assert body["projects"][0]["minutes"] == body["projects"][0]["owning_department_minutes"] == 60
+    assert body["projects"][0]["intake_requests_sent"] == 1
+    assert sum(week["owning_department_minutes"] for week in body["weeks"]) == 60
+    assert sum(week["other_department_minutes"] for week in body["weeks"]) == 0
 
 
 def test_projection_and_drilldown_reconcile_exactly(client, admin_headers, database):

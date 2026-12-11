@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Alert, Avatar, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import axios from 'axios'
@@ -27,7 +28,7 @@ export function EditUserPage() {
   const [resetSuccess, setResetSuccess] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
   const query = useQuery({ queryKey: ['user', id], queryFn: async () => (await api.get<User>(`/users/${id}`)).data })
-  const employees = useQuery({ queryKey: ['users', 'manager-options'], queryFn: async () => (await api.get<User[]>('/users?limit=200')).data })
+  const employees = useQuery({ queryKey: ['users', 'manager-options'], queryFn: ({ signal }) => getAllOptionPages<User>('/users', signal) })
   const departments = useQuery({ queryKey: ['departments'], queryFn: async () => (await api.get<Department[]>('/departments')).data })
   const assignments = useQuery({ queryKey: ['user-profiles', id], queryFn: async () => (await api.get<Assignment[]>(`/users/${id}/profiles`)).data, enabled: hasPermission('profile.manage') })
   const permissionAccess = useQuery({ queryKey: ['user-permission-access', id], queryFn: async () => (await api.get<PermissionAccess>(`/users/${id}/permission-access`)).data, enabled: hasPermission('profile.manage') })

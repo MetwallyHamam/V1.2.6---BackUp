@@ -93,6 +93,11 @@ def _api_user(
     return user
 
 
+def _require_integration_permission(db: Session, actor: User, code: str) -> None:
+    if code not in effective_permissions(db, actor).permissions:
+        raise AuthorizationError(details={"required_permission": code})
+
+
 def _authorize_client(db: Session, actor: User, client_id: int | None, branch_id: int | None) -> None:
     if client_id is None:
         if branch_id is not None:
@@ -210,8 +215,9 @@ def integration_token(
         db.add(AuthenticationEvent(user_id=user.id if user else None, username_attempted=data.username, event_type="INTEGRATION_LOGIN_FAILED", ip_address=ip))
         db.commit()
         raise AuthenticationError()
-    if "integration.pre_ticket.create" not in effective_permissions(db, user).permissions:
-        raise AuthorizationError("The API profile does not allow Pre-Ticket creation.")
+    permissions = set(effective_permissions(db, user).permissions)
+    if not permissions.intersection({"integration.pre_ticket.create", "integration.form.create"}):
+        raise AuthorizationError("The API profile does not allow integration intake.")
     user.failed_login_count = 0
     user.locked_until = None
     user.last_login_at = now
@@ -283,6 +289,7 @@ def create_external_pre_ticket(
     db: Session = Depends(get_db),
     actor: User = Depends(_api_user),
 ) -> dict[str, object]:
+    _require_integration_permission(db, actor, "integration.pre_ticket.create")
     item, token, created = _create_pre_ticket(db, actor, data, idempotency_key)
     return {"pre_ticket_id": item.id, "pre_ticket_number": item.pre_ticket_number,
             "status": item.status, "transaction_token": token, "created": created,
@@ -310,6 +317,7 @@ def create_form_session(
     actor: User = Depends(_api_user),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, object]:
+    _require_integration_permission(db, actor, "integration.form.create")
     _authorize_client(db, actor, data.client_id, data.branch_id)
     raw_token = secrets.token_urlsafe(32)
     db.add(ExternalFormSession(

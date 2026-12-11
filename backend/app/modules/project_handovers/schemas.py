@@ -28,9 +28,17 @@ class SourceTemplateLine(BaseModel):
     template_version: int = Field(ge=1)
 
 
+class HandoverCustomizations(BaseModel):
+    ui: str | None = Field(default=None, max_length=5000)
+    reports: str | None = Field(default=None, max_length=5000)
+    integrations: str | None = Field(default=None, max_length=5000)
+    other: str | None = Field(default=None, max_length=5000)
+
+
 class HandoverCreate(BaseModel):
     project_number: str | None = Field(default=None, min_length=2, max_length=50)
     project_name: str = Field(min_length=3, max_length=200)
+    company_project_number: str | None = Field(default=None, min_length=1, max_length=50)
     client_id: int
     source_template_id: int | None = None
     source_template_version: int | None = None
@@ -47,6 +55,7 @@ class HandoverCreate(BaseModel):
     pending_points: str | None = Field(default=None, max_length=10000)
     current_status: Literal["DRAFT", "READY", "DELIVERED", "ACCEPTED", "ON_HOLD"] = "DRAFT"
     notes: str | None = Field(default=None, max_length=10000)
+    customizations: HandoverCustomizations | None = None
     products: list[ProductLine] = Field(default_factory=list, max_length=100)
     structured_pending_points: list[PendingPointLine] = Field(default_factory=list, max_length=200)
 
@@ -75,6 +84,7 @@ class HandoverRead(BaseModel):
     id: int
     project_number: str
     project_name: str
+    company_project_number: str | None = None
     client_id: int
     client_name: str
     source_template_id: int | None
@@ -93,9 +103,17 @@ class HandoverRead(BaseModel):
     pending_points: str | None
     current_status: str
     notes: str | None
+    customizations: HandoverCustomizations | None = None
     created_at: datetime
     recipients: list[dict[str, object]]
     products: list[dict[str, object]]
     structured_pending_points: list[dict[str, object]]
     comments: list[dict[str, object]]
     documents: list[dict[str, object]]
+
+
+class HandoverWarrantyTerm(BaseModel):
+    id: int
+    number: str
+    start_date: date
+    end_date: date

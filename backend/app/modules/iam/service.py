@@ -1,13 +1,15 @@
 import uuid
 from datetime import datetime, timedelta
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, cast, or_, select
+from sqlalchemy.dialects.mssql import DATETIME2
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from app.core.clock import server_now, server_timezone, server_today
 from app.core.config import Settings
 from app.core.exceptions import AuthenticationError, ConflictError, NotFoundError
+from app.db.session import normalize_database_datetime
 from app.modules.clients.hierarchy import get_scope_ids
 from app.modules.clients.models import Branch
 from app.modules.iam.models import (
@@ -42,6 +44,19 @@ def effective_permissions(db: Session, user: User, now: datetime | None = None) 
     now = now or server_now()
     if not user.is_active:
         return EffectivePermissions(user_id=user.id, permissions=[], client_scope_ids=[], branch_scope_ids=[])
+    is_mssql = db.get_bind().dialect.name == "mssql"
+
+    def active_window(
+        valid_from: InstrumentedAttribute[datetime], valid_to: InstrumentedAttribute[datetime | None]
+    ) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+        if is_mssql:
+            # These fields store server-local wall times, with or without a driver-supplied offset.
+            wall_now = normalize_database_datetime(now, "mssql")
+            return cast(valid_from, DATETIME2) <= wall_now, or_(
+                valid_to.is_(None), cast(valid_to, DATETIME2) > wall_now
+            )
+        return valid_from <= now, or_(valid_to.is_(None), valid_to > now)
+
     profile_codes = set(
         db.scalars(
             select(Permission.code)
@@ -51,8 +66,7 @@ def effective_permissions(db: Session, user: User, now: datetime | None = None) 
             .where(
                 UserProfile.user_id == user.id,
                 UserProfile.is_active.in_([True]),
-                UserProfile.valid_from <= now,
-                or_(UserProfile.valid_to.is_(None), UserProfile.valid_to > now),
+                *active_window(UserProfile.valid_from, UserProfile.valid_to),
                 Profile.is_active.in_([True]),
                 Permission.is_active.in_([True]),
             )
@@ -63,11 +77,7 @@ def effective_permissions(db: Session, user: User, now: datetime | None = None) 
         .join(Permission, Permission.id == UserPermissionOverride.permission_id)
         .where(
             UserPermissionOverride.user_id == user.id,
-            UserPermissionOverride.valid_from <= now,
-            or_(
-                UserPermissionOverride.valid_to.is_(None),
-                UserPermissionOverride.valid_to > now,
-            ),
+            *active_window(UserPermissionOverride.valid_from, UserPermissionOverride.valid_to),
         )
     ).all()
     allowed = profile_codes | {code for effect, code in overrides if effect == Effect.ALLOW}

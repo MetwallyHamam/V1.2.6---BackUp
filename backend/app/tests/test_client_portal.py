@@ -1,13 +1,16 @@
 from datetime import UTC, date, datetime, timedelta
+from urllib.parse import parse_qs, urlparse
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.modules.clients.models import ClientStatus
-from app.modules.contracts.models import BusinessCalendar
+from app.modules.clients.models import ClientStatus, ClientWorkActivity
+from app.modules.contracts.models import BusinessCalendar, SlaPolicy, SlaTarget
 from app.modules.iam.models import (
     AuditLog,
+    Department,
     Permission,
     Profile,
     ProfilePermission,
@@ -18,14 +21,18 @@ from app.modules.iam.models import (
 from app.modules.iam.security import hash_password
 from app.modules.knowledge_base.models import Article
 from app.modules.service_management.models import ChangeRequestDetail, Problem, ProblemTicketLink
+from app.modules.ticket_flags.help import apply_development
 from app.modules.tickets.models import (
     Ticket,
     TicketSatisfaction,
     TicketStatus,
     TicketStatusHistory,
     TicketType,
+    TicketWorklog,
 )
 from app.modules.tickets.satisfaction_tokens import decrypt_satisfaction_token
+from app.modules.uat.models import DeploymentPlan, DeploymentStep, UatCycle, UatCycleTest, UatTestAttempt
+from app.modules.work_assignments.models import WorkAssignment, WorkAssignmentClient
 
 
 def create_client_record(
@@ -192,6 +199,189 @@ def test_portal_client_profile_uses_independent_permission_and_client_scope(
     assert denied.status_code == 403
 
 
+def test_client_working_hours_use_actual_effort_and_share_the_historical_total(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_client_record(client, admin_headers, database, "HOURS")
+    other_client = create_client_record(client, admin_headers, database, "OTHER-HOURS")
+    portal_user = create_portal_user(database, client_id)
+    login = client.post("/api/v1/auth/login", json={"login": "portal", "password": "PortalPassword!123"})
+    portal_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    employee_id = database.scalar(select(User.id).where(User.username == "admin"))
+    when = datetime(2026, 1, 2, 10)
+    later = when + timedelta(hours=1)
+    ticket = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "CHANGE_REQUEST")),
+        "client_id": client_id, "impact": "LOW", "urgency": "LOW",
+        "subject": "Change for working hours", "description": "Report customization.",
+    })
+    assert ticket.status_code == 201, ticket.text
+    ticket_id = ticket.json()["id"]
+    help_ticket = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "SERVICE_REQUEST")),
+        "client_id": client_id, "impact": "LOW", "urgency": "LOW",
+        "subject": "Development help", "description": "Investigate reporting issue.",
+    })
+    assert help_ticket.status_code == 201, help_ticket.text
+    child = database.get(Ticket, help_ticket.json()["id"])
+    department = Department(code="HOURS_DEV", name="Development Hours")
+    database.add(department)
+    database.flush()
+    child.escalation_parent_ticket_id = ticket_id
+    child.routed_department_id = department.id
+    apply_development(database, child, employee_id, "Routed to Development during SLA pause.")
+    database.add_all([
+        ChangeRequestDetail(ticket_id=ticket_id, request_kind="UPDATE_EXISTING_FEATURE",
+                            purpose="Reporting", detailed_description="Report edits",
+                            business_impact="Client reporting", expected_result="Updated report"),
+        TicketWorklog(ticket_id=ticket_id, user_id=employee_id, started_at=when, ended_at=later,
+                      duration_minutes=60, notes="Customization", status="APPROVED"),
+        TicketWorklog(ticket_id=ticket_id, user_id=employee_id, started_at=when, ended_at=later,
+                      duration_minutes=60, notes="Pending approval", status="DRAFT"),
+        TicketWorklog(ticket_id=child.id, user_id=employee_id, started_at=when, ended_at=later,
+                      duration_minutes=30, notes="Development investigation", status="APPROVED"),
+    ])
+    plan = DeploymentPlan(client_id=client_id, code="HOURS", name="Deployment", owner_user_id=employee_id,
+                          created_by_user_id=employee_id, planned_start_at=when, planned_end_at=later,
+                          actual_started_at=when, actual_finished_at=later)
+    cycle = UatCycle(client_id=client_id, code="UAT-HOURS", title="Acceptance", release_version="1",
+                     environment="TEST", coordinator_user_id=employee_id, created_by_user_id=employee_id)
+    work = WorkAssignment(title="Investigation", description="Support", created_by_user_id=employee_id,
+                          actual_minutes=20, completed_at=when, status="COMPLETED")
+    converted = WorkAssignment(title="Converted to ticket", description="Support", created_by_user_id=employee_id,
+                               actual_minutes=60, completed_at=when, status="COMPLETED",
+                               kpi_source_type="TICKET", kpi_source_id=ticket_id)
+    database.add_all([plan, cycle, work, converted])
+    database.flush()
+    test = UatCycleTest(cycle_id=cycle.id, snapshot_json="{}")
+    database.add_all([
+        test, DeploymentStep(plan_id=plan.id, title="Deploy", display_order=1,
+                             actual_started_at=when, actual_finished_at=when + timedelta(minutes=30)),
+        WorkAssignmentClient(client_id=client_id, assignment_id=work.id),
+        WorkAssignmentClient(client_id=client_id, assignment_id=converted.id),
+    ])
+    database.flush()
+    database.add_all([
+        UatTestAttempt(cycle_test_id=test.id, attempt_number=1, tested_by_user_id=employee_id,
+                       tested_at=when, work_minutes=40, result="PASS", actual_result="OK"),
+        UatTestAttempt(cycle_test_id=test.id, attempt_number=2, tested_by_user_id=portal_user.id,
+                       tested_at=when, work_minutes=40, execution_source="CLIENT",
+                       result="PASS", actual_result="OK"),
+    ])
+    database.commit()
+
+    internal = f"/api/v1/clients/{client_id}/working-hours"
+    portal = "/api/v1/portal/client-profile/working-hours"
+    log = client.post(f"/api/v1/tickets/{child.id}/worklogs", headers=admin_headers, json={
+        "started_at": later.isoformat(), "ended_at": (later + timedelta(minutes=10)).isoformat(),
+        "work_category": "INVESTIGATION", "notes": "Investigated the cause.",
+    })
+    assert log.status_code == 201, log.text
+    assert log.json()["work_category"] == "INVESTIGATION"
+    log_url = f"/api/v1/tickets/{child.id}/worklogs/{log.json()['id']}"
+    submitted = client.post(f"{log_url}/submit", headers=admin_headers)
+    assert submitted.status_code == 200, submitted.text
+    approved = client.post(f"{log_url}/decision", headers=admin_headers,
+                           json={"approved": True, "version": submitted.json()["version"]})
+    assert approved.status_code == 200, approved.text
+    new_activity = {"work_date": "2026-01-02", "category": "MEETINGS", "minutes": 15, "description": "Private notes"}
+    assert client.post(internal, headers=admin_headers, json=new_activity).status_code == 201
+    expected = {
+        "year": 2026, "total_minutes": 205, "historical": False,
+        "change_request_minutes": 100,
+        "categories": {"SUPPORT": 50, "MEETINGS": 15, "CUSTOMIZATION": 60, "IMPLEMENTATION": 40,
+                       "DEVELOPMENT": 30, "INVESTIGATION": 10},
+    }
+    assert client.get(internal, params={"year": 2026}, headers=admin_headers).json() == expected
+    assert client.get(portal, params={"client_id": client_id, "year": 2026}, headers=portal_headers).json() == expected
+    day = {"date_from": "2026-01-02", "date_to": "2026-01-02"}
+    daily_summary = client.get(internal, params=day, headers=admin_headers).json()
+    assert daily_summary["total_minutes"] == 205
+    assert sum(daily_summary["sources"].values()) == 205
+    assert daily_summary["sources"]["TICKET_WORKLOGS"] == 100
+    portal_day = client.get(portal, params={"client_id": client_id, **day}, headers=portal_headers).json()
+    assert portal_day["total_minutes"] == 205
+    assert portal_day["change_request_minutes"] == 100
+    for category, minutes in expected["categories"].items():
+        portal_detail = client.get(
+            portal, params={"client_id": client_id, "category": category, **day}, headers=portal_headers,
+        )
+        assert portal_detail.status_code == 200, portal_detail.text
+        assert sum(entry["minutes"] for entry in portal_detail.json()["entries"]) == minutes
+    portal_development = client.get(
+        portal, params={"client_id": client_id, "category": "DEVELOPMENT", **day}, headers=portal_headers,
+    ).json()["entries"][0]
+    assert portal_development["ticket_id"] == ticket_id
+    assert portal_development["description"] is None
+    staff_development = client.get(
+        internal, params={"category": "DEVELOPMENT", **day}, headers=admin_headers,
+    ).json()["entries"][0]
+    assert staff_development["ticket_id"] == child.id
+    assert staff_development["description"] == "Development help"
+    portal_meetings = client.get(
+        portal, params={"client_id": client_id, "category": "MEETINGS", **day}, headers=portal_headers,
+    )
+    assert "Private notes" not in portal_meetings.text
+    assert client.get(f"/api/v1/tickets/{ticket_id}", headers=portal_headers).status_code == 403
+    assert client.get(f"/api/v1/tickets/{ticket_id}/worklogs", headers=portal_headers).status_code == 403
+    assert client.get(internal, params={**day, "date_from": "2026-01-03"}, headers=admin_headers).status_code == 409
+    assert client.get(portal, params={"client_id": other_client}, headers=portal_headers).status_code == 404
+    assert client.post(internal, headers=portal_headers, json=new_activity).status_code == 403
+
+    fallback = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "SERVICE_REQUEST")),
+        "client_id": client_id, "impact": "LOW", "urgency": "LOW",
+        "subject": "Legacy support request", "description": "No approved worklog exists.",
+    })
+    assert fallback.status_code == 201, fallback.text
+    fallback_id = fallback.json()["id"]
+    resolved = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "RESOLVED"))
+    for ticket in database.scalars(select(Ticket).where(Ticket.id.in_([ticket_id, fallback_id]))):
+        ticket.status_id = resolved
+        ticket.created_at = when
+        ticket.resolved_at = later
+    database.commit()
+
+    updated = client.get(internal, params=day, headers=admin_headers).json()
+    assert updated["total_minutes"] == 205
+    assert updated["sources"]["TICKET_WORKLOGS"] == 100
+
+    database.add(ClientWorkActivity(client_id=client_id, year=2026, category="SUPPORT",
+                                    minutes=7500, description="Confirmed annual hours", source_key="historical:test",
+                                    created_at=datetime(2026, 1, 3)))
+    database.commit()
+    expected.update(total_minutes=7515, historical=True, change_request_minutes=0,
+                    categories={"SUPPORT": 7500, "MEETINGS": 15, "CUSTOMIZATION": 0, "IMPLEMENTATION": 0,
+                                "DEVELOPMENT": 0, "INVESTIGATION": 0})
+    assert client.get(portal, params={"client_id": client_id, "year": 2026}, headers=portal_headers).json() == expected
+    partial = client.get(internal, params=day, headers=admin_headers).json()
+    assert partial["total_minutes"] == 15
+    assert partial["historical_excluded_through"] == ["2026-01-03"]
+    full = client.get(internal, params={"date_from": "2026-01-01", "date_to": "2026-01-03"},
+                      headers=admin_headers).json()
+    assert full["total_minutes"] == 7515
+    assert full["historical"] is True
+    database.add(ClientWorkActivity(client_id=client_id, year=2026, work_date=date(2026, 1, 3),
+                                    category="SUPPORT", minutes=7500, description="Estimated allocation",
+                                    source_key=f"monthly-allocation:test:ticket:{ticket_id}"))
+    database.commit()
+    allocated = client.get(internal, params={"date_from": "2026-01-03", "date_to": "2026-01-03"},
+                           headers=admin_headers).json()
+    assert allocated["total_minutes"] == 7500
+    assert allocated["estimated"] is True
+    assert allocated["sources"]["ESTIMATED"] == 7500
+    assert allocated["historical_excluded_through"] == []
+    linked_estimate = client.get(
+        portal, params={"client_id": client_id, "date_from": "2026-01-03", "date_to": "2026-01-03", "category": "SUPPORT"},
+        headers=portal_headers,
+    ).json()["entries"]
+    assert [(entry["source"], entry["minutes"], entry["ticket_id"]) for entry in linked_estimate] == [
+        ("ESTIMATED", 7500, ticket_id),
+    ]
+    assert linked_estimate[0]["reference"] == database.get(Ticket, ticket_id).ticket_number
+    assert client.get(internal, params={"year": 2026}, headers=admin_headers).json()["total_minutes"] == 7515
+
+
 def test_portal_user_can_create_change_request(
     client: TestClient,
     admin_headers: dict[str, str],
@@ -232,6 +422,7 @@ def test_portal_user_can_create_change_request(
     )
 
     assert response.status_code == 201, response.text
+    assert "estimated_effort_minutes" not in response.json()
     created = database.get(Ticket, response.json()["id"])
     assert created is not None
     assert created.ticket_type_id == change_type.id
@@ -242,6 +433,149 @@ def test_portal_user_can_create_change_request(
     assert detail is not None
     assert detail.change_status == "SUBMITTED"
     assert detail.purpose == "Improve the controlled client configuration."
+
+    staff_request = client.post(
+        "/api/v1/tickets",
+        headers=admin_headers,
+        json={
+            "ticket_type_id": change_type.id, "client_id": portal_client,
+            "impact": "MEDIUM", "urgency": "MEDIUM",
+            "subject": "Improve reporting configuration",
+            "description": "Change the configuration to support reporting.",
+            "estimated_effort_minutes": 90,
+            "creation_idempotency_key": "staff-change-wizard-test",
+            "change_request": {
+                "request_kind": "UPDATE_EXISTING_FEATURE",
+                "purpose": "Simplify reporting.",
+                "detailed_description": "Add the selected report options.",
+                "business_impact": "Fewer manual report changes.",
+                "expected_result": "The new options are available.",
+            },
+        },
+    )
+    assert staff_request.status_code == 201, staff_request.text
+    assert staff_request.json()["estimated_effort_minutes"] == 90
+    staff_detail = client.get(
+        f"/api/v1/tickets/{staff_request.json()['id']}/change-request", headers=admin_headers,
+    )
+    assert staff_detail.status_code == 200, staff_detail.text
+    assert staff_detail.json()["expected_result"] == "The new options are available."
+
+
+@pytest.mark.parametrize(("create_uat", "legacy_approved"), [(False, False), (True, False), (False, True)])
+def test_guided_change_development_optional_uat_and_live_update(
+    client: TestClient, admin_headers: dict[str, str], database: Session, create_uat: bool, legacy_approved: bool,
+) -> None:
+    client_id = create_client_record(client, admin_headers, database, "GUIDED-CR")
+    tester = create_portal_user(database, client_id)
+    login = client.post("/api/v1/auth/login", json={"login": "portal", "password": "PortalPassword!123"})
+    portal_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    department = Department(code="GUIDED-DEV", name="Guided Development")
+    database.add(department)
+    database.commit()
+    created = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "CHANGE_REQUEST")),
+        "client_id": client_id, "impact": "MEDIUM", "urgency": "MEDIUM",
+        "subject": "Improve the reporting workflow",
+        "description": "Private instructions for the implementation team.",
+        "change_request": {
+            "guided_workflow": True, "request_kind": "UPDATE_EXISTING_FEATURE",
+            "purpose": "Improve reporting.", "detailed_description": "Add a client report.",
+            "business_impact": "Reduce manual work.", "expected_result": "The report is available.",
+        },
+    })
+    assert created.status_code == 201, created.text
+    ticket_id = created.json()["id"]
+    path = f"/api/v1/tickets/{ticket_id}/change-request/guided"
+
+    def state():
+        response = client.get(path, headers=admin_headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def move(target, **options):
+        response = client.post(path, headers=admin_headers, json={
+            "status": target, "version": state()["version"], **options,
+        })
+        assert response.status_code == 200, response.text
+        return response.json()["change_status"]
+
+    if legacy_approved:
+        detail = database.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket_id))
+        assert detail is not None
+        detail.change_status = "APPROVED"
+        database.commit()
+        assert state()["status"] == "BUSINESS_APPROVED"
+        assert state()["targets"] == ["DEVELOPING"]
+        database.refresh(detail)
+        assert detail.change_status == "APPROVED"
+    else:
+        assert state()["status"] == "CREATED"
+        assert move("BUSINESS_REVIEW") == "BUSINESS_REVIEW"
+        assert move("BUSINESS_APPROVED") == "BUSINESS_APPROVED"
+    assert move("DEVELOPING", department_id=department.id, reason="Implement the client report.") == "DEVELOPING"
+    child_id = state()["work_ticket_id"]
+    assert child_id
+    child = database.get(Ticket, child_id)
+    assert child.subject.startswith("CR request: ")
+    assert child.routed_department_id == department.id
+    assert client.get(f"/api/v1/portal/tickets/{child_id}", headers=portal_headers).status_code == 403
+    listing = client.get("/api/v1/portal/change-requests", headers=portal_headers, params={"search": "reporting"})
+    assert listing.status_code == 200, listing.text
+    assert listing.json()["total"] == 1
+    assert listing.json()["items"][0]["id"] == ticket_id
+    assert listing.json()["items"][0]["change_status"] == "DEVELOPING"
+    assert "estimated_effort_minutes" not in listing.json()["items"][0]
+    other_client = create_client_record(client, admin_headers, database, "OTHER-GUIDED-CR")
+    other_change = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "CHANGE_REQUEST")),
+        "client_id": other_client, "impact": "LOW", "urgency": "LOW",
+        "subject": "Private reporting request", "description": "Change the other client's reporting.",
+    })
+    assert other_change.status_code == 201, other_change.text
+    all_changes = client.get("/api/v1/portal/change-requests", headers=portal_headers).json()
+    assert [item["id"] for item in all_changes["items"]] == [ticket_id]
+
+    options = {"reason": "Development finished.", "create_uat": create_uat}
+    if create_uat:
+        options["client_tester_id"] = tester.id
+    assert move("UAT_APPROVAL", **options) == ("UAT_APPROVAL" if create_uat else "WAITING_FOR_DEPLOYMENT")
+    if create_uat:
+        cycle_id = state()["uat_cycle_id"]
+        portal_cycle = client.get(f"/api/v1/portal/uat/cycles/{cycle_id}", headers=portal_headers)
+        assert portal_cycle.status_code == 200, portal_cycle.text
+        test = database.scalar(select(UatCycleTest).where(UatCycleTest.cycle_id == cycle_id))
+        signoff_url = f"/api/v1/portal/uat/cycles/{cycle_id}/signoff"
+        rejection = client.post(signoff_url, headers=portal_headers, json={
+            "decision": "REJECTED", "comment": "The export is incomplete.",
+        })
+        assert rejection.status_code == 201, rejection.text
+        assert state()["status"] == "DEVELOPING"
+        assert state()["work_ticket_id"] == child_id
+        assert move("UAT_APPROVAL", **options) == "UAT_APPROVAL"
+        assert state()["uat_cycle_id"] == cycle_id
+        attempt = client.post(f"/api/v1/portal/uat/tests/{test.id}/attempts", headers=portal_headers, json={
+            "result": "PASS", "actual_result": "The export includes all required data.",
+        })
+        assert attempt.status_code == 201, attempt.text
+        approved = client.post(signoff_url, headers=portal_headers, json={"decision": "APPROVED"})
+        assert approved.status_code == 201, approved.text
+        assert state()["status"] == "WAITING_FOR_DEPLOYMENT"
+    else:
+        assert state()["uat_cycle_id"] is None
+
+    assert move("CLOSED", reason="Deployment verified in production.") == "CLOSED"
+    link = client.post(f"/api/v1/tickets/{ticket_id}/live-update-link", headers=admin_headers)
+    assert link.status_code == 200, link.text
+    token = parse_qs(urlparse(link.json()["url"]).query)["token"][0]
+    public = client.get("/api/v1/public/ticket-updates", params={"token": token})
+    assert public.status_code == 200, public.text
+    assert public.json()["status"] == "Closed"
+    assert public.json()["description"] == ""
+    codes = [stage["code"] for stage in public.json()["status_flow"]]
+    assert codes[0] == "CREATED" and codes[-1] == "CLOSED"
+    assert ("UAT_APPROVAL" in codes) == create_uat
+    assert "Deployment verified in production" not in public.text
 
 
 def test_portal_service_advisories_expose_only_client_safe_content(
@@ -1123,6 +1457,36 @@ def test_portal_catalog_honors_client_scoped_bulk_assignments(
     legacy_ticket = database.get(Ticket, used_allowance.json()["id"])
     assert legacy_ticket is not None
     legacy_ticket.contract_id = None
+    policy = SlaPolicy(
+        code="PORTAL-SCOPE-SLA",
+        name="Portal SLA",
+        contract_id=contract_id,
+        calendar_id=calendar_id,
+    )
+    alternate_policy = SlaPolicy(
+        code="PORTAL-ALTERNATE-SLA",
+        name="Alternate portal SLA",
+        contract_id=contract_id,
+        calendar_id=calendar_id,
+    )
+    database.add_all([policy, alternate_policy])
+    database.flush()
+    database.add_all(
+        [
+            SlaTarget(
+                policy_id=policy_id,
+                product_id=product_id,
+                priority="P1",
+                first_response_minutes=15,
+                resolution_minutes=resolution,
+            )
+            for policy_id, product_id, resolution in (
+                (policy.id, None, 40),
+                (policy.id, visible_product["id"], 40),
+                (alternate_policy.id, visible_product["id"], 50),
+            )
+        ]
+    )
     database.commit()
     ticket_date = legacy_ticket.created_at.replace(tzinfo=UTC).date().isoformat()
     insights = client.get(
@@ -1134,6 +1498,15 @@ def test_portal_catalog_honors_client_scoped_bulk_assignments(
     assert insights.json()["contracts"][0]["number"] == "PORTAL-SCOPED-ALL"
     assert insights.json()["coverage"]["products"] == ["Portal Scoped Product"]
     assert insights.json()["coverage"]["services"] == ["All Client Service"]
+    assert insights.json()["sla_targets"] == [
+        {
+            "service": "All services",
+            "priority": "P1",
+            "first_response_minutes": 15,
+            "resolution_minutes": resolution,
+        }
+        for resolution in (40, 50)
+    ]
     assert insights.json()["metrics"]["total_requests"] == 1
     assert insights.json()["metrics"]["incident_count"] == 1
     # NEW/RESOLVED/open tickets are not "pending"; only PENDING_* workflow states count.

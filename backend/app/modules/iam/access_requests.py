@@ -26,6 +26,7 @@ from app.modules.iam.models import (
     UserPermissionOverride,
     UserProfile,
 )
+from app.modules.iam.permission_lifecycle import NON_GRANTABLE, ensure_grantable
 from app.modules.iam.security import verify_password
 from app.modules.iam.service import effective_permissions, normalize
 from app.modules.notifications.models import Notification
@@ -106,6 +107,7 @@ def _read(row: AccessRequest, db: Session) -> dict[str, object]:
 def _permission(db: Session, code: str, resource: str) -> Permission:
     permission = db.scalar(select(Permission).where(Permission.code == code, Permission.is_active.in_([True])))
     if not permission: raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown or inactive capability.")
+    ensure_grantable([code])
     registered = RESOURCE_PERMISSIONS.get(resource)
     if registered != permission.code and resource != f"action:{permission.code}": raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The resource and capability are not registered together.")
     if permission.is_high_risk or permission.code.startswith(HIGH_RISK_PREFIXES): raise HTTPException(status.HTTP_409_CONFLICT, "High-risk access is managed only in Profiles & Privileges.")
@@ -160,7 +162,7 @@ def grant_impact(permission_code: str, db: Session = Depends(get_db), actor: Use
     if not permission: raise HTTPException(status.HTTP_404_NOT_FOUND, "Capability not found.")
     profile, affected = _profile_impact(db, actor, server_now())
     already_assigned = db.get(ProfilePermission, {"profile_id":profile.id,"permission_id":permission.id}) is not None
-    return {"profile_id":profile.id,"profile_name":profile.name,"affected_user_count":affected,"permission_code":permission.code,"capability":permission.description,"already_assigned":already_assigned,"eligible":not permission.is_high_risk and not permission.code.startswith(HIGH_RISK_PREFIXES)}
+    return {"profile_id":profile.id,"profile_name":profile.name,"affected_user_count":affected,"permission_code":permission.code,"capability":permission.description,"already_assigned":already_assigned,"eligible":permission.code not in NON_GRANTABLE and not permission.is_high_risk and not permission.code.startswith(HIGH_RISK_PREFIXES)}
 
 @router.post("/direct-profile-grant", status_code=201)
 def direct_profile_grant(data: DirectProfileGrantBody, db: Session = Depends(get_db), settings: Settings = Depends(get_settings), requester: User = Depends(current_user)) -> dict[str, object]:
@@ -219,6 +221,7 @@ def _request_for_decision(request_id: int, db: Session) -> AccessRequest:
 @router.post("/{request_id}/approve")
 def approve(request_id: int, data: DecisionBody, db: Session = Depends(get_db), actor: User = Depends(require_permission("permission.grant.in_context"))) -> dict[str, object]:
     row = _request_for_decision(request_id, db); now = server_now()
+    ensure_grantable([row.permission.code])
     if row.requester_user_id == actor.id: raise HTTPException(status.HTTP_403_FORBIDDEN, "Self-approval is not allowed.")
     if row.permission.is_high_risk or row.permission.code.startswith(HIGH_RISK_PREFIXES): raise HTTPException(status.HTTP_409_CONFLICT, "High-risk access must be granted in Profiles & Privileges.")
     if row.permission.code not in effective_permissions(db, actor).permissions: raise HTTPException(status.HTTP_403_FORBIDDEN, "You cannot grant a capability you do not hold.")

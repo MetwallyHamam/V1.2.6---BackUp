@@ -316,6 +316,8 @@ class BulkVisitRow(BaseModel):
             or self.ends_at <= self.starts_at
         ):
             raise ValueError("Visit timestamps require offsets and a positive duration.")
+        self.starts_at = as_server_time(self.starts_at)
+        self.ends_at = as_server_time(self.ends_at)
         self.user_ids = list(dict.fromkeys(self.user_ids))
         return self
 
@@ -345,6 +347,8 @@ class SelfFieldVisitCreate(BaseModel):
             or self.ends_at <= self.starts_at
         ):
             raise ValueError("Visit timestamps require offsets and a positive duration.")
+        self.starts_at = as_server_time(self.starts_at)
+        self.ends_at = as_server_time(self.ends_at)
         return self
 
 

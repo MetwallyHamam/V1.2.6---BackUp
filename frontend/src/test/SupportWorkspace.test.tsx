@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import "../i18n/config";
 
@@ -36,18 +36,104 @@ function authMe() {
   };
 }
 
-function renderWorkspace() {
+function CurrentPath() {
+  return <output aria-label="Current path">{useLocation().pathname}</output>;
+}
+
+function renderWorkspace(path = "/support-workspace") {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>
         <SupportWorkspacePage />
+        <CurrentPath />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+test("Call Center opens the intake queue without the engineer workspace", async () => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.pre_ticket_queue.view",
+    "support_assistant.call_center.created_tickets.view",
+    "support_assistant.queue.view",
+    "ticket.pre_ticket.queue.view",
+    "ticket.create",
+    "ticket.view.own",
+  ]);
+  state.get.mockResolvedValue({ data: [], headers: { "x-total-count": "0" } });
+  renderWorkspace();
+
+  expect(screen.getByRole("heading", { name: "Call Center Assistant" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Create ticket" })).toHaveAttribute("href", "/tickets/create");
+  expect(screen.getAllByRole("tab")).toHaveLength(2);
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith("/pre-tickets/queue", expect.anything()));
+  expect(state.get.mock.calls.map(([path]) => path)).not.toContain("/tickets");
+  expect(state.get.mock.calls.map(([path]) => path)).not.toContain("/pre-tickets/mine");
+  fireEvent.click(screen.getByRole("tab", { name: "Tickets I created" }));
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith("/tickets", {
+    params: { created_by_user_id: "41", limit: 20 },
+  }));
+});
+
+test("Call Center tabs require their own display and underlying access permissions", () => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.pre_ticket_queue.view",
+    "support_assistant.call_center.own_pre_tickets.view",
+    "ticket.pre_ticket.queue.view",
+    "ticket.view.own",
+  ]);
+  state.get.mockImplementation((url: string) =>
+    Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
+  );
+  renderWorkspace("/support-assistant-app?cc_view=recent");
+
+  expect(screen.getAllByRole("tab")).toHaveLength(1);
+  expect(screen.getByRole("tab")).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByRole("tab", { name: "Tickets I created" })).not.toBeInTheDocument();
+  expect(state.get.mock.calls.map(([path]) => path)).not.toContain("/pre-tickets/mine");
+});
+
+test("standalone Call Center uses the familiar assistant and keeps ticket creation in the app", () => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "ticket.create",
+    "ticket.view.own",
+  ]);
+  state.get.mockImplementation((url: string) =>
+    Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
+  );
+  renderWorkspace("/support-assistant-app");
+
+  expect(screen.getByText("Support Assistant", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Call Center Assistant" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
+  expect(screen.getByRole("status", { name: "Current path" })).toHaveTextContent("/support-assistant-app/tickets/create");
+});
+
+test("standalone Call Center shows the quick-action menu with intake actions only", () => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "ticket.create",
+    "ticket.pre_ticket.create",
+    "work_assignment.create",
+    "visit.field.create.self",
+  ]);
+  state.get.mockImplementation((url: string) =>
+    Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
+  );
+  renderWorkspace("/support-assistant-app");
+
+  fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+  expect(screen.getByRole("menuitem", { name: "Create ticket" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "Create Pre-Ticket" })).toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Add task" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Request field visit" })).not.toBeInTheDocument();
+});
 
 test("a Pre-Ticket-only user opens the available module without loading tickets", async () => {
   state.permissions = new Set([

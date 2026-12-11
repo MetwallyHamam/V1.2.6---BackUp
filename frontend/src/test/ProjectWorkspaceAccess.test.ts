@@ -31,6 +31,16 @@ describe("Project Workspace access", () => {
     }
   });
 
+  it("keeps delivery handovers accessible from restricted workspaces with the handover grant", () => {
+    for (const workspace of [projectWorkspacePermission, implementationWorkspacePermission]) {
+      const grants = new Set([workspace]);
+      const has = (permission: string) => grants.has(permission);
+      expect(isAllowedDeliveryRoute("/project-handovers", has)).toBe(false);
+      grants.add("project_handover.view");
+      expect(isAllowedDeliveryRoute("/project-handovers", has)).toBe(true);
+    }
+  });
+
   it("remembers the chosen workspace per user and ignores a withdrawn grant", () => {
     const values = new Map<string, string>();
     const restoreStorage = vi.spyOn(window, "localStorage", "get").mockReturnValue({

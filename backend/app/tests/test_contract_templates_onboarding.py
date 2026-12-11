@@ -355,3 +355,101 @@ def test_project_handover_keeps_multiple_template_versions(
         (first["id"], first["version"]),
         (second["id"], second["version"]),
     }
+
+
+def test_handover_filters_employee_roles_and_saves_scope_and_customizations(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    from app.modules.iam.models import User
+
+    status, other, _ = setup_catalog(database)
+    support = Department(code="SUPPORT", name="Support", is_active=True)
+    pmo = Department(code="PMO", name="Project Management", is_active=True)
+    database.add_all([support, pmo])
+    database.flush()
+    staff = {}
+    for code, department_id, active in (
+        ("support", support.id, True), ("manager", pmo.id, True),
+        ("other", other.id, True), ("inactive", support.id, False),
+    ):
+        email = f"delivery-{code}@example.com"
+        employee = User(
+            full_name=f"Delivery {code}", username=email, username_normalized=email,
+            email=email, email_normalized=email, password_hash="unused", department_id=department_id,
+            phone_number="555-0101", is_active=active,
+        )
+        database.add(employee)
+        staff[code] = employee
+    database.commit()
+
+    root = "/api/v1/project-handovers"
+    engineers = client.get(f"{root}/options/engineers", headers=admin_headers)
+    managers = client.get(f"{root}/options/project-managers", headers=admin_headers)
+    assert engineers.status_code == managers.status_code == 200
+    engine_ids = {row["id"] for row in engineers.json()}
+    assert staff["support"].id in engine_ids
+    assert engine_ids.isdisjoint(staff[role].id for role in ("manager", "other", "inactive"))
+    assert {row["id"] for row in managers.json()} == {staff["manager"].id}
+
+    customer = client.post("/api/v1/clients", headers=admin_headers, json={
+        "name": "Delivery Wizard Customer", "status_id": status.id, "owner_department_id": other.id,
+    })
+    assert customer.status_code == 201, customer.text
+    matching_clients = client.get(
+        f"{root}/options/clients", headers=admin_headers, params={"search": "  wizard CUSTOMER  "},
+    )
+    assert matching_clients.status_code == 200, matching_clients.text
+    assert [row["id"] for row in matching_clients.json()] == [customer.json()["id"]]
+    product = client.post("/api/v1/products", headers=admin_headers, json={"name": "Delivery Product"})
+    assert product.status_code == 201, product.text
+    product_id = product.json()["id"]
+    modules = []
+    for name in ("Module Alpha", "Module Beta"):
+        result = client.post(
+            f"/api/v1/products/{product_id}/modules", headers=admin_headers, json={"name": name},
+        )
+        assert result.status_code == 201, result.text
+        modules.append(result.json()["id"])
+
+    payload = {
+        "project_name": "Multi-module delivery", "client_id": customer.json()["id"],
+        "project_manager_user_id": staff["manager"].id, "recipient_user_ids": [staff["support"].id],
+        "current_status": "READY", "customizations": {
+            "ui": "Custom intake screen", "reports": "Daily audit report", "integrations": "ERP interface",
+        },
+        "products": [
+            {"product_id": product_id, "product_module_id": module, "delivery_status": "DELIVERED"}
+            for module in modules
+        ],
+        "structured_pending_points": [{
+            "product_id": product_id, "product_module_id": modules[1], "description": "Confirm report access",
+        }],
+    }
+    wrong_recipient = client.post(root, headers=admin_headers, json={
+        **payload, "recipient_user_ids": [staff["manager"].id],
+    })
+    assert wrong_recipient.status_code == 409, wrong_recipient.text
+    wrong_manager = client.post(root, headers=admin_headers, json={
+        **payload, "project_manager_user_id": staff["support"].id,
+    })
+    assert wrong_manager.status_code == 409, wrong_manager.text
+
+    handover = client.post(root, headers=admin_headers, json=payload)
+    assert handover.status_code == 201, handover.text
+    result = handover.json()
+    assert result["project_manager_name"] == staff["manager"].full_name
+    assert result["project_manager_email"] == staff["manager"].email
+    assert result["project_manager_phone"] == staff["manager"].phone_number
+    assert set(row["product_module_id"] for row in result["products"]) == set(modules)
+    assert result["structured_pending_points"][0]["product_module_id"] == modules[1]
+    assert result["customizations"]["integrations"] == "ERP interface"
+
+    handover_url = f"{root}/{result['id']}"
+    updated = client.patch(handover_url, headers=admin_headers, json={
+        **payload, "customizations": {"other": "Deployment runbook"},
+    })
+    assert updated.status_code == 200, updated.text
+    reloaded = client.get(handover_url, headers=admin_headers)
+    assert reloaded.status_code == 200, reloaded.text
+    assert reloaded.json()["customizations"]["other"] == "Deployment runbook"
+    assert reloaded.json()["customizations"]["ui"] is None

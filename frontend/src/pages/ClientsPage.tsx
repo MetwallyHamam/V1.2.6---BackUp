@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Add, Assessment, Business, DeleteOutline, Edit, FilterAlt, NoteAdd, Refresh, Search, VpnKey } from '@mui/icons-material'
 import {
   Alert,
@@ -103,6 +104,38 @@ export function ClientsPage() {
   const [selectedClientIds, setSelectedClientIds] = useState<number[]>([])
   const [bulkCountry, setBulkCountry] = useState<Country | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [organizationAccountId, setOrganizationAccountId] = useState('')
+  const [organizationId, setOrganizationId] = useState('')
+  const [organizationDraft, setOrganizationDraft] = useState({ code: '', name: '' })
+  const [showOrganizationForm, setShowOrganizationForm] = useState(false)
+  const organizations = useQuery({
+    queryKey: ['organizations', 'client-create', organizationAccountId],
+    enabled: dialogOpen && Boolean(organizationAccountId),
+    queryFn: async () => (await api.get<Catalog[]>('/organizations', {
+      params: { account_id: Number(organizationAccountId) },
+    })).data,
+  })
+  const organizationAccounts = useQuery({
+    queryKey: ['accounts', 'client-create'],
+    enabled: dialogOpen,
+    queryFn: async () => (await api.get<Catalog[]>('/accounts')).data,
+  })
+  const createOrganization = useMutation({
+    mutationFn: async () => (await api.post<Catalog>('/organizations', {
+      account_id: Number(organizationAccountId),
+      code: organizationDraft.code.trim(),
+      name: organizationDraft.name.trim(),
+    })).data,
+    onSuccess: (organization) => {
+      queryClient.setQueryData<Catalog[]>(['organizations', 'client-create', organizationAccountId], (items) =>
+        [...(items ?? []).filter((item) => item.id !== organization.id), organization])
+      setOrganizationId(String(organization.id))
+      setShowOrganizationForm(false)
+      setOrganizationDraft({ code: '', name: '' })
+      void queryClient.invalidateQueries({ queryKey: ['organizations'] })
+      void queryClient.invalidateQueries({ queryKey: ['project-options'] })
+    },
+  })
   const [projectClientOpen, setProjectClientOpen] = useState(false)
   const projectClientOptions = useQuery({
     queryKey: ['project-client-organizations'],
@@ -135,12 +168,18 @@ export function ClientsPage() {
   const [contractClient, setContractClient] = useState<Client | null>(null)
   const [ownerDepartmentId, setOwnerDepartmentId] = useState('')
   const [sharedDepartments, setSharedDepartments] = useState<Department[]>([])
+  const [parentClient, setParentClient] = useState<Client | null>(null)
+  const [parentClientSearch, setParentClientSearch] = useState('')
   const clients = useQuery({
     queryKey: ['clients-page', search, accountStatus, clientStatusId, countryId, cleanupFilter, page],
     queryFn: async () =>
       (await api.get<ClientPage>('/clients/search-page', { params: { search: search || undefined, account_status: accountStatus, active_only: false, status_id: clientStatusId || undefined, country_id: countryId || undefined, missing_region: cleanupFilter === 'MISSING_REGION' || cleanupFilter === 'MISSING_BOTH' || undefined, missing_access: cleanupFilter === 'MISSING_ACCESS' || cleanupFilter === 'MISSING_BOTH' || undefined, limit: 20, offset: page * 20 } })).data,
   })
-  const parentClients = useQuery({ queryKey: ['clients', 'parent-options'], queryFn: async () => (await api.get<Client[]>('/clients', { params: { active_only: false, limit: 200 } })).data, enabled: dialogOpen })
+  const parentClients = useQuery({
+    queryKey: ['clients', 'parent-options', parentClientSearch.trim()],
+    queryFn: ({ signal }) => getAllOptionPages<Client>('/clients', signal, { search: parentClientSearch.trim() || undefined, active_only: false }),
+    enabled: dialogOpen,
+  })
   const statuses = useQuery({
     queryKey: ['client-statuses'],
     queryFn: async () => (await api.get<Catalog[]>('/client-statuses')).data,
@@ -181,6 +220,8 @@ export function ClientsPage() {
       setAccesses([])
       setOwnerDepartmentId('')
       setSharedDepartments([])
+      setParentClient(null)
+      setParentClientSearch('')
       await queryClient.invalidateQueries({ queryKey: ['clients'] })
       await queryClient.invalidateQueries({ queryKey: ['clients-page'] })
     },
@@ -208,6 +249,7 @@ export function ClientsPage() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (createOrganization.isPending || (organizationAccountId && !organizationId)) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     const client = {
       code: null,
@@ -222,8 +264,9 @@ export function ClientsPage() {
       address: String(data.address).trim() || null,
       status_id: Number(data.status_id),
       owner_department_id: Number(data.owner_department_id),
+      organization_id: organizationId ? Number(organizationId) : null,
       shared_department_ids: sharedDepartments.map(department => department.id).filter(id => id !== Number(data.owner_department_id)),
-      parent_client_id: data.parent_client_id ? Number(data.parent_client_id) : null,
+      parent_client_id: parentClient?.id ?? null,
       is_active: true,
     }
     const template = contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))
@@ -282,7 +325,16 @@ export function ClientsPage() {
           <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
             {canManageClients && <Button variant="outlined" onClick={() => setCountryOpen(true)}>{t('clients.countryMaster')}</Button>}
             <Button variant="contained" startIcon={<Add />} onClick={() => {
-              if (canManageClients) setDialogOpen(true)
+              if (canManageClients) {
+                setOrganizationAccountId('')
+                setOrganizationId('')
+                setShowOrganizationForm(false)
+                setOrganizationDraft({ code: '', name: '' })
+                createOrganization.reset()
+                setParentClient(null)
+                setParentClientSearch('')
+                setDialogOpen(true)
+              }
               else { createProjectClient.reset(); setProjectClientOpen(true) }
             }}>{t('clients.addClient')}</Button>
           </Stack>
@@ -415,11 +467,59 @@ export function ClientsPage() {
             {create.isError && <Alert severity="error" sx={{ mb: 2 }}>{createError}</Alert>}
             <Alert severity="info" sx={{ mt: 1 }}>{t('clients.codeAutomatic')}</Alert>
             <TextField name="name" label={t('clients.clientName')} required fullWidth margin="normal" />
+            <TextField select fullWidth margin="normal" label={t('clients.organizationAccount', { defaultValue: 'Account' })}
+              disabled={createOrganization.isPending} value={organizationAccountId} onChange={(event) => {
+                setOrganizationAccountId(event.target.value)
+                setOrganizationId('')
+                setOrganizationDraft({ code: '', name: '' })
+                setShowOrganizationForm(false)
+                createOrganization.reset()
+              }}>
+              <MenuItem value="">{t('clients.noAccount', { defaultValue: 'No account' })}</MenuItem>
+              {organizationAccounts.data?.map((item) => <MenuItem key={item.id} value={String(item.id)}>{item.name} ({item.code})</MenuItem>)}
+            </TextField>
+            {organizationAccounts.isError && <Alert severity="error">{apiErrorMessage(organizationAccounts.error)}</Alert>}
+            <TextField label={t('clients.organization', { defaultValue: 'Organization' })} select fullWidth margin="normal"
+              disabled={!organizationAccountId || organizations.isLoading || createOrganization.isPending}
+              required={Boolean(organizationAccountId)} value={organizationId} onChange={(event) => setOrganizationId(event.target.value)}>
+              <MenuItem value="" disabled>{t('clients.selectOrganization', { defaultValue: 'Select an organization' })}</MenuItem>
+              {organizations.data?.map((item) => <MenuItem key={item.id} value={String(item.id)}>{item.name} ({item.code})</MenuItem>)}
+            </TextField>
+            {organizations.isError && <Alert severity="error">{apiErrorMessage(organizations.error)}</Alert>}
+            <Button type="button" disabled={!organizationAccountId || createOrganization.isPending}
+              onClick={() => setShowOrganizationForm(!showOrganizationForm)}>
+              {showOrganizationForm ? t('clients.cancel') : t('clients.createOrganization', { defaultValue: 'Create organization' })}
+            </Button>
+            {showOrganizationForm && <Stack spacing={1.5} sx={{ my: 1 }}>
+              {createOrganization.isError && <Alert severity="error">{apiErrorMessage(createOrganization.error)}</Alert>}
+              <TextField label={t('clients.organizationCode', { defaultValue: 'Organization code' })} value={organizationDraft.code}
+                onChange={(event) => setOrganizationDraft({ ...organizationDraft, code: event.target.value })} />
+              <TextField label={t('clients.organizationName', { defaultValue: 'Organization name' })} value={organizationDraft.name}
+                onChange={(event) => setOrganizationDraft({ ...organizationDraft, name: event.target.value })} />
+              <Button type="button" variant="outlined" disabled={createOrganization.isPending || !organizationAccountId ||
+                !/^[A-Za-z0-9_-]{2,50}$/.test(organizationDraft.code.trim()) || organizationDraft.name.trim().length < 2 ||
+                organizationDraft.name.trim().length > 200} onClick={() => createOrganization.mutate()}>
+                {t('clients.saveOrganization', { defaultValue: 'Save and select organization' })}
+              </Button>
+            </Stack>}
             <TextField name="owner_department_id" label={t('clients.ownerDepartment')} select required fullWidth margin="normal" value={ownerDepartmentId} onChange={event => { setOwnerDepartmentId(event.target.value); setSharedDepartments(current => current.filter(department => department.id !== Number(event.target.value))) }}>
               {departments.data?.map(department => <MenuItem key={department.id} value={department.id}>{getLocalizedName(department, language)}</MenuItem>)}
             </TextField>
             <MobileMultiAutocomplete options={(departments.data ?? []).filter(department => department.id !== Number(ownerDepartmentId))} value={sharedDepartments} onChange={(_, value) => setSharedDepartments(value)} getOptionLabel={department => getLocalizedName(department, language)} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={params => <TextField {...params} label={t('clients.sharedDepartments')} margin="normal" helperText={t('clients.sharedHint')} />} />
-            <TextField name="parent_client_id" label={t('clients.parentOptional')} select fullWidth margin="normal" defaultValue=""><MenuItem value="">{t('clients.rootClient')}</MenuItem>{parentClients.data?.map(item=><MenuItem key={item.id} value={item.id}>{item.name} ({item.code})</MenuItem>)}</TextField>
+            <Autocomplete
+              fullWidth
+              options={parentClients.data ?? []}
+              value={parentClient}
+              onChange={(_, value) => setParentClient(value)}
+              onInputChange={(_, value, reason) => {
+                setParentClientSearch(reason === 'input' ? value : '')
+              }}
+              getOptionLabel={item => `${item.name} (${item.code})`}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              filterOptions={options => options}
+              loading={parentClients.isLoading}
+              renderInput={params => <TextField {...params} label={t('clients.parentOptional')} margin="normal" helperText={t('clients.rootClient')} />}
+            />
             <TextField name="status_id" label={t('clients.status')} select required fullWidth margin="normal" defaultValue="">
               {statuses.data?.map((status) => <MenuItem key={status.id} value={status.id}>{getLocalizedName(status, language)}</MenuItem>)}
             </TextField>
@@ -470,8 +570,8 @@ export function ClientsPage() {
             </Paper>)}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setSharedDepartments([]) }}>{t('clients.cancel')}</Button>
-            <Button type="submit" variant="contained" disabled={create.isPending}>{t('clients.saveClient')}</Button>
+            <Button onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setSharedDepartments([]); setParentClient(null); setParentClientSearch('') }}>{t('clients.cancel')}</Button>
+            <Button type="submit" variant="contained" disabled={create.isPending || createOrganization.isPending || Boolean(organizationAccountId && !organizationId)}>{t('clients.saveClient')}</Button>
           </DialogActions>
         </Box>
       </Dialog>

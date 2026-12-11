@@ -1,16 +1,17 @@
 import io
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from docx import Document
 from docx.enum.section import WD_ORIENT
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.clients.models import Client, ClientStatus
 from app.modules.contracts.models import SlaPolicy, TicketSlaClock
 from app.modules.iam.models import AuditLog, Permission, Profile, ProfilePermission, User
-from app.modules.tickets.models import Ticket, TicketStatus, TicketType
+from app.modules.tickets.models import Ticket, TicketFlag, TicketFlagAssignment, TicketStatus, TicketType, TicketWorklog
 
 
 def test_client_hours_matches_profile_for_reopened_ticket(
@@ -143,7 +144,7 @@ def test_resolved_ticket_completed_sla_appears_in_client_profile(
     assert metrics["sla_compliance_percent"] == 100
     assert metrics["sla_target_business_hours"] == 0.5
     assert metrics["saved_business_hours"] == 0.2
-    assert metrics["total_working_hours"] == 0.3
+    assert metrics["total_working_hours"] == 0
     assert (
         response.json()["evidence"]["saved_business_hours"]["rows"][0]["reference"]
         == ticket.ticket_number
@@ -154,7 +155,7 @@ def test_resolved_ticket_completed_sla_appears_in_client_profile(
         params={"client_id": customer.id, "date_from": "2026-09-01", "date_to": "2026-09-20"},
     )
     assert hours.status_code == 200, hours.text
-    assert hours.json()["clients"][0]["working_hours"] == 0.3
+    assert hours.json()["clients"][0]["working_hours"] == 0
     assert hours.json()["clients"][0]["target_hours"] == 0.5
     assert hours.json()["clients"][0]["saved_hours"] == 0.2
     analytics = client.get(
@@ -168,7 +169,25 @@ def test_resolved_ticket_completed_sla_appears_in_client_profile(
         for widget in analytics.json()["dashboards"]["EXECUTIVE_OVERVIEW"]
         if widget["code"] == "customer_workhours"
     )
-    assert {row["key"]: row["value"] for row in workhours}[str(customer.id)] == 0.3
+    assert str(customer.id) not in {row["key"] for row in workhours}
+
+    database.add(TicketWorklog(
+        ticket_id=ticket.id, user_id=actor_id, started_at=completed_at - timedelta(hours=1),
+        ended_at=completed_at, duration_minutes=60, notes="Recorded client support", status="APPROVED",
+    ))
+    inquiry = database.scalar(select(TicketFlag).where(TicketFlag.code == "INQUIRY_SLA_EXEMPT"))
+    assert inquiry is not None
+    database.add(TicketFlagAssignment(
+        ticket_id=ticket.id, flag_id=inquiry.id, flag_code_snapshot=inquiry.code,
+        flag_name_snapshot=inquiry.name, flag_color_snapshot=inquiry.color,
+        pauses_sla_snapshot=True, apply_reason="Inquiry for reporting test", applied_by_user_id=actor_id,
+    ))
+    database.commit()
+    flagged = client.get("/api/v1/reports/client-profile", headers=admin_headers,
+                         params={"client_id": customer.id, "date_from": "2026-09-01", "date_to": "2026-09-20"})
+    assert flagged.status_code == 200, flagged.text
+    assert flagged.json()["metrics"]["total_working_hours"] == 1
+    assert flagged.json()["metrics"]["saved_business_hours"] == 0
 
 
 def test_client_profile_preview_and_branded_word_export(
@@ -264,6 +283,30 @@ def test_client_profile_preview_and_branded_word_export(
     assert [item["id"] for item in operation_evidence.json()] == [operation.json()["id"]]
     assert "ticket_volume" in preview.json()["trends"]
     assert len(preview.json()["trends"]["ticket_volume"]) == 31
+    recorded = client.post(
+        f"/api/v1/clients/{client_id}/working-hours", headers=admin_headers,
+        json={"work_date": "2026-01-15", "category": "MEETINGS", "minutes": 75, "description": "Client meeting"},
+    )
+    assert recorded.status_code == 201, recorded.text
+    development = client.post(
+        f"/api/v1/clients/{client_id}/working-hours", headers=admin_headers,
+        json={"work_date": "2026-01-16", "category": "DEVELOPMENT", "minutes": 35,
+              "description": "Private development notes"},
+    )
+    assert development.status_code == 201, development.text
+    investigation = client.post(
+        f"/api/v1/clients/{client_id}/working-hours", headers=admin_headers,
+        json={"work_date": "2026-01-16", "category": "INVESTIGATION", "minutes": 10,
+              "description": "Confirmed investigation effort"},
+    )
+    assert investigation.status_code == 201, investigation.text
+    assert investigation.json()["categories"]["INVESTIGATION"] == 10
+    drilldown = client.get(
+        f"/api/v1/clients/{client_id}/working-hours", headers=admin_headers,
+        params={"date_from": "2026-01-01", "date_to": "2026-01-31", "category": "DEVELOPMENT"},
+    )
+    assert drilldown.status_code == 200, drilldown.text
+    assert [(item["source"], item["minutes"]) for item in drilldown.json()["entries"]] == [("MANUAL", 35)]
     exported = client.get(
         "/api/v1/reports/client-profile.docx", headers=admin_headers, params=params
     )
@@ -278,6 +321,20 @@ def test_client_profile_preview_and_branded_word_export(
     exported_text += "\n" + "\n".join(
         cell.text for table in word.tables for row in table.rows for cell in row.cells
     )
+    assert "1h 15m" in exported_text
+    assert "Working hours breakdown" in exported_text
+    assert "Meetings\n1h 15m" in exported_text
+    assert "Working hours detail" in exported_text
+    assert "Development\n2026-01-16\nManual activities\n—\n0h 35m" in exported_text
+    assert "Private development notes" not in exported_text
+    xlsx = client.get("/api/v1/portal/contract-report.xlsx", headers=admin_headers, params=params)
+    assert xlsx.status_code == 200, xlsx.text
+    sheet = load_workbook(io.BytesIO(xlsx.content), data_only=True)["Working Hours Detail"]
+    detail = list(sheet.values)
+    assert detail[0] == ("Client", "Category", "Work date", "Source", "Reference", "Minutes")
+    assert sum(row[-1] for row in detail[1:]) == 240
+    assert any(row[1] == "Development" and row[-1] == 35 for row in detail[1:])
+    assert any(row[1] == "Investigation" and row[-1] == 10 for row in detail[1:])
     for matching_section in (
         "Profile Report Client",
         "Total tickets",

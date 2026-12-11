@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   ArrowForwardIos,
@@ -34,6 +35,7 @@ import {
   Dialog,
   DialogActions,
   DialogContent,
+  LinearProgress,
   DialogTitle,
   Divider,
   Drawer,
@@ -61,7 +63,6 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
@@ -516,7 +517,6 @@ const filterKeys = [
   "resolved_only",
   "incomplete_resolution_only",
   "without_product",
-  "uat_defect_only",
   "ticket_type_id",
   "product_id",
   "product_module_id",
@@ -843,7 +843,37 @@ export const dateSelectionFromFilters = (filters: Filters) => {
   };
 };
 
+const escalationQueues = ["received", "sent", "returned"] as const;
+type EscalationQueue = (typeof escalationQueues)[number];
+
+export function escalationQueueFromFilters(filters: Filters): EscalationQueue {
+  if (filters.escalations_sent_only === "true") return "sent";
+  if (filters.routing_status === "RETURNED") return "returned";
+  if (filters.my_department_requests === "true" || filters.department_requests_only === "true") return "received";
+  return "sent";
+}
+
+export function withEscalationQueue(filters: Filters, queue?: EscalationQueue): Filters {
+  const departmentQueue = queue === "received" || queue === "returned";
+  return {
+    ...filters,
+    my_department_requests: departmentQueue ? "true" : "",
+    department_requests_only: departmentQueue ? "true" : "",
+    escalations_sent_only: queue === "sent" ? "true" : "",
+    routing_status: queue === "returned" ? "RETURNED" : queue === "received" ? "NEW,IN_PROGRESS" : "",
+  };
+}
+
+export function filtersForEscalationTransition(tab: TicketQueueTab): Filters {
+  const defaults = filtersFromSearchParams(new URLSearchParams(), tab === "all");
+  return tab === "escalations" ? withEscalationQueue(defaults, "sent") : defaults;
+}
+
 export function TicketsPage() {
+  const [exportingTickets, setExportingTickets] = useState(false);
+  const [ticketExportProgress, setTicketExportProgress] = useState<number | null>(null);
+  const ticketExportRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => ticketExportRequest.current?.abort(), []);
   const { i18n, t } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
   const filterLabel = (key: string) =>
@@ -875,9 +905,12 @@ export function TicketsPage() {
     navigate(`/tickets/${ticketId}${action ? `?action=${action}` : ""}`, {
       state: ticketLinkState,
     });
-  const [filters, setFilters] = useState<Filters>(() =>
-    filtersFromSearchParams(searchParams, true),
-  );
+  const [filters, setFilters] = useState<Filters>(() => {
+    const initial = filtersFromSearchParams(searchParams, true);
+    return searchParams.get("tab") === "escalations" && hasPermission("ticket.view.department")
+      ? withEscalationQueue(initial, escalationQueueFromFilters(initial))
+      : initial;
+  });
   const lastHandledSearchRef = useRef(searchParams.toString());
   const applyingExternalFiltersRef = useRef(false);
   const requestedSavedViewIdRef = useRef(
@@ -930,14 +963,6 @@ export function TicketsPage() {
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
   const [draggedTicketId, setDraggedTicketId] = useState<number | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
-  const ticketGridScrollRef = useRef<HTMLDivElement>(null);
-  const floatingGridScrollRef = useRef<HTMLDivElement>(null);
-  const [floatingGridScroll, setFloatingGridScroll] = useState({
-    visible: false,
-    left: 0,
-    width: 0,
-    contentWidth: 0,
-  });
   const [columnsOpen, setColumnsOpen] = useState(false);
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(false);
@@ -1116,9 +1141,7 @@ export function TicketsPage() {
                 ? "approvals"
                 : "all",
   );
-  const [escalationQueue, setEscalationQueue] = useState<
-    "received" | "sent" | "returned"
-  >("received");
+  const [escalationQueue, setEscalationQueue] = useState(() => escalationQueueFromFilters(filters));
   const approvalTab = queueTab === "approvals";
   const handoverTab = queueTab === "handovers";
   const trashTab = queueTab === "trash";
@@ -1139,10 +1162,16 @@ export function TicketsPage() {
     if (serialized === lastHandledSearchRef.current) return;
     lastHandledSearchRef.current = serialized;
     applyingExternalFiltersRef.current = true;
-    const nextFilters = filtersFromSearchParams(
+    let nextFilters = filtersFromSearchParams(
       searchParams,
       serialized.length === 0,
     );
+    const requestedTab = searchParams.get("tab");
+    if (requestedTab === "escalations" && hasPermission("ticket.view.department")) {
+      const nextQueue = escalationQueueFromFilters(nextFilters);
+      setEscalationQueue(nextQueue);
+      nextFilters = withEscalationQueue(nextFilters, nextQueue);
+    }
     const nextDateSelection = dateSelectionFromFilters(nextFilters);
     setFilters(nextFilters);
     setDateType(nextDateSelection.dateType);
@@ -1163,7 +1192,6 @@ export function TicketsPage() {
     setActiveSavedViewId(null);
     setSelectedIds([]);
     setPage(0);
-    const requestedTab = searchParams.get("tab");
     setQueueTab(
       requestedTab === "pre-tickets" && canViewPreTickets
         ? "pre-tickets"
@@ -1184,13 +1212,15 @@ export function TicketsPage() {
     );
   }, [canUseAssignmentFilters, canViewPreTickets, hasPermission, searchParams]);
 
+  const queueFilters = queueTab === "escalations" ? withEscalationQueue(filters, escalationQueue) : filters;
+
   useEffect(() => {
     if (applyingExternalFiltersRef.current) {
       applyingExternalFiltersRef.current = false;
       return;
     }
     const active = Object.fromEntries(
-      Object.entries(filters).filter(
+      Object.entries(queueTab === "escalations" ? withEscalationQueue(filters, escalationQueue) : filters).filter(
         ([key, value]) => value && key !== "entitlement_status",
       ),
     );
@@ -1214,29 +1244,16 @@ export function TicketsPage() {
     trashTab,
     queueTab,
     filters,
+    escalationQueue,
     searchParams,
     setSearchParams,
   ]);
 
-  function selectEscalationQueue(queue: "received" | "sent" | "returned") {
+  function selectEscalationQueue(queue: EscalationQueue) {
     setEscalationQueue(queue);
     setPage(0);
-    setFilters((current) => ({
-      ...current,
-      my_department_requests:
-        queue === "received" || queue === "returned" ? "true" : "",
-      department_requests_only:
-        queue === "received" || queue === "returned" ? "true" : "",
-      escalations_sent_only: queue === "sent" ? "true" : "",
-      routing_status:
-        queue === "returned"
-          ? "RETURNED"
-          : queue === "received"
-            ? "NEW,IN_PROGRESS"
-            : "",
-      created_from: "",
-      created_to: "",
-    }));
+    setSelectedIds([]);
+    setFilters((current) => withEscalationQueue(current, queue));
   }
 
   const updateFilter = (key: string, value: string) => {
@@ -1294,7 +1311,7 @@ export function TicketsPage() {
   };
   const activeFilters = {
     ...Object.fromEntries(
-      Object.entries(filters).filter(
+      Object.entries(queueFilters).filter(
         ([key, value]) => value && key !== "entitlement_status",
       ),
     ),
@@ -1305,6 +1322,29 @@ export function TicketsPage() {
         : {}),
     ...(handoverTab ? { shift_handover_only: "true" } : {}),
   };
+  const ticketListParams = {
+    ...(!filters.ticket_type_id ? { exclude_ticket_type_code: "CHANGE_REQUEST" } : {}),
+    timezone_offset_minutes: -new Date().getTimezoneOffset(),
+  };
+  const escalationCountFilters = Object.fromEntries(
+    Object.entries(withEscalationQueue(activeFilters)).filter(([, value]) => value),
+  );
+  const escalationCounts = useQuery({
+    queryKey: ["tickets", "escalation-counts", escalationCountFilters, ticketListParams],
+    enabled: ticketQueryReady && queueTab === "escalations",
+    queryFn: async ({ signal }) => Object.fromEntries(await Promise.all(
+      escalationQueues.map(async (queue) => {
+        const params = Object.fromEntries(
+          Object.entries(withEscalationQueue(escalationCountFilters, queue)).filter(([, value]) => value),
+        );
+        const { headers } = await api.get<Ticket[]>("/tickets", {
+          params: { ...params, ...ticketListParams, limit: 1, offset: 0 },
+          signal,
+        });
+        return [queue, headers["x-total-count"] == null ? undefined : Number(headers["x-total-count"])] as const;
+      }),
+    )),
+  });
   const tickets = useQuery({
     queryKey: [
       "tickets",
@@ -1323,10 +1363,7 @@ export function TicketsPage() {
             ? { limit: pageSize, offset: page * pageSize }
             : {
                 ...activeFilters,
-                ...(!filters.ticket_type_id
-                  ? { exclude_ticket_type_code: "CHANGE_REQUEST" }
-                  : {}),
-                timezone_offset_minutes: -new Date().getTimezoneOffset(),
+                ...ticketListParams,
                 limit: pageSize,
                 offset: page * pageSize,
                 sort_by: sortBy,
@@ -1356,8 +1393,7 @@ export function TicketsPage() {
   });
   const clients = useQuery({
     queryKey: ["clients"],
-    queryFn: async () =>
-      (await api.get<Client[]>("/clients", { params: { limit: 200 } })).data,
+    queryFn: ({ signal }) => getAllOptionPages<Client>("/clients", signal),
   });
   const products = useQuery({
     queryKey: ["products"],
@@ -1429,7 +1465,7 @@ export function TicketsPage() {
   });
   const assignees = useQuery({
     queryKey: ["ticket-assignees"],
-    queryFn: async () => (await api.get<Assignee[]>("/ticket-assignees")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal),
     enabled:
       hasPermission("ticket.assign.team") ||
       hasPermission("ticket.view.team") ||
@@ -1487,16 +1523,7 @@ export function TicketsPage() {
   });
   const cardKnowledgeArticles = useQuery({
     queryKey: ["ticket-card-knowledge-search", cardKnowledgeSearch],
-    queryFn: async () =>
-      (
-        await api.get<KnowledgeArticle[]>("/knowledge", {
-          params: {
-            search: cardKnowledgeSearch.trim(),
-            published_only: true,
-            limit: 8,
-          },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<KnowledgeArticle>("/knowledge", signal, { search: cardKnowledgeSearch.trim(), published_only: true }),
     enabled:
       hasPermission("knowledge.view") &&
       Boolean(cardTransitionTicket) &&
@@ -1759,41 +1786,6 @@ export function TicketsPage() {
       window.removeEventListener("beforeunload", remember);
     };
   }, [user?.id]);
-
-  useEffect(() => {
-    const grid = ticketGridScrollRef.current;
-    if (!grid || effectiveViewMode !== "GRID") {
-      setFloatingGridScroll((current) => ({ ...current, visible: false }));
-      return;
-    }
-    const updateFloatingScroll = () => {
-      const rect = grid.getBoundingClientRect();
-      const left = Math.max(0, rect.left);
-      const right = Math.min(window.innerWidth, rect.right);
-      setFloatingGridScroll({
-        visible:
-          grid.scrollWidth > grid.clientWidth + 1 &&
-          rect.top < window.innerHeight &&
-          rect.bottom > 0,
-        left,
-        width: Math.max(0, right - left),
-        contentWidth: grid.scrollWidth,
-      });
-      if (floatingGridScrollRef.current)
-        floatingGridScrollRef.current.scrollLeft = grid.scrollLeft;
-    };
-    const observer = new ResizeObserver(updateFloatingScroll);
-    observer.observe(grid);
-    if (grid.firstElementChild) observer.observe(grid.firstElementChild);
-    window.addEventListener("resize", updateFloatingScroll);
-    document.addEventListener("scroll", updateFloatingScroll, true);
-    updateFloatingScroll();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", updateFloatingScroll);
-      document.removeEventListener("scroll", updateFloatingScroll, true);
-    };
-  }, [columnWidths, effectiveViewMode, tickets.data?.items.length, visibleColumns]);
 
   useEffect(() => {
     if (defaultApplied) return;
@@ -2380,16 +2372,68 @@ export function TicketsPage() {
           team.member_user_ids?.includes(user?.id ?? -1)),
     ) ?? [];
   async function exportTickets() {
-    const response = await api.get("/reports/tickets.csv", {
-      params: { ...activeFilters, columns: listColumns.join(",") },
-      responseType: "blob",
-    });
-    const url = URL.createObjectURL(response.data);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `tickets-${serverDateInput()}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    if (ticketExportRequest.current) return;
+    const controller = new AbortController();
+    ticketExportRequest.current = controller;
+    setExportingTickets(true);
+    setTicketExportProgress(null);
+    let offset = 0;
+    try {
+      const response = await api.get<string>("/reports/tickets.xlsx/progress", {
+        params: {
+          ...activeFilters,
+          ...(queueTab === "escalations" ? ticketListParams : {}),
+          columns: listColumns.join(","),
+        },
+        responseType: "text",
+        signal: controller.signal,
+        timeout: 300_000,
+        onDownloadProgress: ({ event }) => {
+          const xhr = event?.target;
+          if (!(xhr instanceof XMLHttpRequest)) return;
+          if (xhr.status !== 200) return;
+          const text = xhr.responseText;
+          let end = text.indexOf("\n", offset);
+          while (end !== -1) {
+            const line = text.slice(offset, end);
+            offset = end + 1;
+            if (line.startsWith('{"rows"')) {
+              const { rows, total } = JSON.parse(line) as { rows: number; total: number };
+              setTicketExportProgress(total ? Math.min(99, Math.floor(100 * rows / total)) : 0);
+            }
+            end = text.indexOf("\n", offset);
+          }
+        },
+      });
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let completed = false;
+      for (const line of response.data.trim().split("\n")) {
+        const event = JSON.parse(line) as { data?: string; done?: boolean; error?: string };
+        if (event.error) {
+          window.alert(event.error);
+          return;
+        }
+        if (event.data) {
+          chunks.push(Uint8Array.from(atob(event.data), (byte) => byte.charCodeAt(0)));
+        }
+        if (event.done) completed = true;
+      }
+      if (!completed || !chunks.length) {
+        window.alert("The Excel export was incomplete. Please retry.");
+        return;
+      }
+      const url = URL.createObjectURL(new Blob(chunks, { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `tickets-${serverDateInput()}.xlsx`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      // The API client displays the request failure.
+    } finally {
+      ticketExportRequest.current = null;
+      setExportingTickets(false);
+    }
   }
 
   const selectableFilterKeys = filterKeys.filter(
@@ -2893,6 +2937,7 @@ export function TicketsPage() {
       case "contract":
         return ticket.contract_id ? `#${ticket.contract_id}` : "—";
       case "assigned_engineer":
+        if (ticket.is_shared_assignment) return t("ticketsList.unassigned");
         return (
           assignees.data?.find((item) => item.id === ticket.assigned_user_id)
             ?.full_name ?? "—"
@@ -3284,7 +3329,6 @@ export function TicketsPage() {
       sx={{
         p: 0,
         minWidth: 0,
-        overflow: "hidden",
         bgcolor: "transparent",
       }}
     >
@@ -3308,8 +3352,19 @@ export function TicketsPage() {
             setQueueTab(value);
             setSelectedIds([]);
             setPage(0);
-            if (value === "escalations") selectEscalationQueue("received");
-            else
+            if (value === "escalations" || queueTab === "escalations") {
+              if (value === "escalations") setEscalationQueue("sent");
+              const next = filtersForEscalationTransition(value);
+              const dateSelection = dateSelectionFromFilters(next);
+              setFilters(next);
+              setDateType(dateSelection.dateType);
+              setDatePreset(dateSelection.datePreset);
+              setActiveSavedViewId(null);
+              setFilterToAdd("");
+              setVisibleFilterKeys(defaultFilterKeys.filter(
+                (key) => key !== "assigned_user_id" || canUseAssignmentFilters,
+              ));
+            } else
               setFilters((current) => ({
                 ...current,
                 my_department_requests: "",
@@ -3453,14 +3508,16 @@ export function TicketsPage() {
               scrollButtons="auto"
               allowScrollButtonsMobile
               value={escalationQueue}
-              onChange={(_, value: "received" | "sent" | "returned") =>
+              onChange={(_, value: EscalationQueue) =>
                 selectEscalationQueue(value)
               }
               sx={{ mb: 2 }}
             >
-              <Tab value="received" label={t("ticketsList.received")} />
-              <Tab value="sent" label={t("ticketsList.sent")} />
-              <Tab value="returned" label={t("ticketsList.returned")} />
+              {escalationQueues.map((queue) => {
+                const count = escalationCounts.data?.[queue];
+                const label = t(`ticketsList.${queue}`);
+                return <Tab key={queue} value={queue} label={count == null ? label : `${label} (${count})`} />;
+              })}
             </Tabs>
           )}
           <Box
@@ -3652,8 +3709,8 @@ export function TicketsPage() {
                   {t("ticketsList.resolvedAwaitingClosure")}
                 </Button>
                 {hasPermission("report.export") && (
-                  <Button startIcon={<Download />} onClick={exportTickets}>
-                    {t("ticketsList.exportCsv")}
+                  <Button disabled={exportingTickets} startIcon={exportingTickets ? <CircularProgress size={16} /> : <Download />} onClick={exportTickets}>
+                    {t("ticketsList.exportExcel", { defaultValue: "Export Excel" })}
                   </Button>
                 )}
               </Stack>
@@ -3921,6 +3978,11 @@ export function TicketsPage() {
                     {t("preTickets.new")}
                   </Button>
                 )}
+                {hasPermission("ticket.create") && hasPermission("change_request.create") && (
+                  <Button size="small" variant="outlined" onClick={() => navigate("/change-requests/create")}>
+                    New Change Request
+                  </Button>
+                )}
                 {hasPermission("ticket.create") && (
                   <Button
                     size="small"
@@ -4086,10 +4148,10 @@ export function TicketsPage() {
                     startIcon={<Add />}
                     disabled={!filterToAdd}
                     onClick={() => {
-                      setVisibleFilterKeys((current) => [
-                        ...current,
-                        filterToAdd,
-                      ]);
+                      if (!selectableFilterKeys.includes(filterToAdd)) return;
+                      setVisibleFilterKeys((current) =>
+                        current.includes(filterToAdd) ? current : [...current, filterToAdd],
+                      );
                       setFilterToAdd("");
                     }}
                   >
@@ -4541,6 +4603,162 @@ export function TicketsPage() {
                   })}
                 </Button>
               </Stack>
+              {!trashTab && (
+                <Stack direction="row" gap={0.75} mb={1} flexWrap="wrap">
+                  <Chip
+                    clickable
+                    size="small"
+                    label="P1"
+                    color={filters.priority === "P1" ? "error" : "default"}
+                    onClick={() =>
+                      updateFilter(
+                        "priority",
+                        filters.priority === "P1" ? "" : "P1",
+                      )
+                    }
+                  />
+                  <Chip
+                    clickable
+                    size="small"
+                    label={t("ticketsList.todayTickets")}
+                    color={
+                      filters.created_from === today() &&
+                      filters.created_to === today() &&
+                      !filters.open_only &&
+                      !filters.assigned_user_id
+                        ? "primary"
+                        : "default"
+                    }
+                    onClick={() =>
+                      applyFastAction({
+                        created_from: today(),
+                        created_to: today(),
+                      })
+                    }
+                  />
+                  {hasPermission("ticket.assign.team") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.todayUnassigned")}
+                      color={
+                        filters.unassigned_only === "true"
+                          ? "warning"
+                          : "default"
+                      }
+                      onClick={() =>
+                        applyFastAction({
+                          created_from: today(),
+                          created_to: today(),
+                          unassigned_only: "true",
+                        })
+                      }
+                    />
+                  )}
+                  {hasPermission("ticket.assign.self") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.myQueue")}
+                      color={
+                        filters.assigned_user_id === String(user?.id) &&
+                        filters.open_only === "true"
+                          ? "primary"
+                          : "default"
+                      }
+                      onClick={() =>
+                        user &&
+                        applyFastAction({
+                          assigned_user_id: String(user.id),
+                          open_only: "true",
+                        })
+                      }
+                    />
+                  )}
+                  {hasPermission("dashboard.online_engineers.view") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.engineerQueues")}
+                      onClick={() => navigate("/")}
+                    />
+                  )}
+                  <Chip
+                    clickable
+                    size="small"
+                    label={t("ticketsList.myTeamTickets")}
+                    color={filters.my_teams_only === "true" ? "primary" : "default"}
+                    onClick={() => applyFastAction({ my_teams_only: "true" })}
+                  />
+                  {hasPermission("ticket.view.department") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.myDepartmentRequests")}
+                      color={
+                        filters.my_department_requests === "true"
+                          ? "primary"
+                          : "default"
+                      }
+                      onClick={() =>
+                        applyFastAction({
+                          my_department_requests: "true",
+                          department_requests_only: "true",
+                        })
+                      }
+                    />
+                  )}
+                  {hasPermission("ticket.view.team") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.dueSoon")}
+                      color={filters.due_soon === "true" ? "warning" : "default"}
+                      onClick={() => applyFastAction({ due_soon: "true" })}
+                    />
+                  )}
+                  {hasPermission("ticket.view.team") && (
+                    <Chip
+                      clickable
+                      size="small"
+                      label={t("ticketsList.slaBreached")}
+                      color={filters.breached_only === "true" ? "error" : "default"}
+                      onClick={() => applyFastAction({ breached_only: "true" })}
+                    />
+                  )}
+                  <Chip
+                    clickable
+                    size="small"
+                    label={t("ticketsList.resolvedAwaitingClosure")}
+                    color={
+                      filters.status_code === "RESOLVED" &&
+                      filters.assigned_user_id === String(user?.id ?? "")
+                        ? "success"
+                        : "default"
+                    }
+                    onClick={() => {
+                      if (!user) return;
+                      applyFastAction({
+                        status_code: "RESOLVED",
+                        assigned_user_id: String(user.id),
+                        incomplete_resolution_only: "true",
+                      });
+                      setSortBy("resolved_at");
+                      setSortDirection("asc");
+                    }}
+                  />
+                  {hasPermission("report.export") && (
+                    <Chip
+                      clickable
+                      disabled={exportingTickets}
+                      size="small"
+                      icon={exportingTickets ? <CircularProgress size={16} /> : <Download />}
+                      label={t("ticketsList.exportExcel", { defaultValue: "Export Excel" })}
+                      onClick={exportTickets}
+                    />
+                  )}
+                </Stack>
+              )}
               {effectiveViewMode === "CARDS" && (
                 <>
                   {moveTicketToStatus.isError && (
@@ -4571,165 +4789,15 @@ export function TicketsPage() {
                       {boardMessage}
                     </Alert>
                   )}
-                  <Stack direction="row" gap={0.75} mb={1} flexWrap="wrap">
-                    <Chip
-                      clickable
-                      size="small"
-                      label="P1"
-                      color={filters.priority === "P1" ? "error" : "default"}
-                      onClick={() =>
-                        updateFilter(
-                          "priority",
-                          filters.priority === "P1" ? "" : "P1",
-                        )
-                      }
-                    />
-                    <Chip
-                      clickable
-                      size="small"
-                      label={t("ticketsList.todayTickets")}
-                      color={
-                        filters.created_from === today() &&
-                        filters.created_to === today() &&
-                        !filters.open_only &&
-                        !filters.assigned_user_id
-                          ? "primary"
-                          : "default"
-                      }
-                      onClick={() =>
-                        applyFastAction({
-                          created_from: today(),
-                          created_to: today(),
-                        })
-                      }
-                    />
-                    {hasPermission("ticket.assign.team") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.todayUnassigned")}
-                        color={
-                          filters.unassigned_only === "true"
-                            ? "warning"
-                            : "default"
-                        }
-                        onClick={() =>
-                          applyFastAction({
-                            created_from: today(),
-                            created_to: today(),
-                            unassigned_only: "true",
-                          })
-                        }
-                      />
-                    )}
-                    {hasPermission("ticket.assign.self") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.myQueue")}
-                        color={
-                          filters.assigned_user_id === String(user?.id) &&
-                          filters.open_only === "true"
-                            ? "primary"
-                            : "default"
-                        }
-                        onClick={() =>
-                          user &&
-                          applyFastAction({
-                            assigned_user_id: String(user.id),
-                            open_only: "true",
-                          })
-                        }
-                      />
-                    )}
-                    {hasPermission("dashboard.online_engineers.view") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.engineerQueues")}
-                        onClick={() => navigate("/")}
-                      />
-                    )}
-                    <Chip
-                      clickable
-                      size="small"
-                      label={t("ticketsList.myTeamTickets")}
-                      color={filters.my_teams_only === "true" ? "primary" : "default"}
-                      onClick={() => applyFastAction({ my_teams_only: "true" })}
-                    />
-                    {hasPermission("ticket.view.department") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.myDepartmentRequests")}
-                        color={
-                          filters.my_department_requests === "true"
-                            ? "primary"
-                            : "default"
-                        }
-                        onClick={() =>
-                          applyFastAction({
-                            my_department_requests: "true",
-                            department_requests_only: "true",
-                          })
-                        }
-                      />
-                    )}
-                    {hasPermission("ticket.view.team") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.dueSoon")}
-                        color={filters.due_soon === "true" ? "warning" : "default"}
-                        onClick={() => applyFastAction({ due_soon: "true" })}
-                      />
-                    )}
-                    {hasPermission("ticket.view.team") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        label={t("ticketsList.slaBreached")}
-                        color={filters.breached_only === "true" ? "error" : "default"}
-                        onClick={() => applyFastAction({ breached_only: "true" })}
-                      />
-                    )}
-                    <Chip
-                      clickable
-                      size="small"
-                      label={t("ticketsList.resolvedAwaitingClosure")}
-                      color={
-                        filters.status_code === "RESOLVED" &&
-                        filters.assigned_user_id === String(user?.id ?? "")
-                          ? "success"
-                          : "default"
-                      }
-                      onClick={() => {
-                        if (!user) return;
-                        applyFastAction({
-                          status_code: "RESOLVED",
-                          assigned_user_id: String(user.id),
-                          incomplete_resolution_only: "true",
-                        });
-                        setSortBy("resolved_at");
-                        setSortDirection("asc");
-                      }}
-                    />
-                    {hasPermission("report.export") && (
-                      <Chip
-                        clickable
-                        size="small"
-                        icon={<Download />}
-                        label={t("ticketsList.exportCsv")}
-                        onClick={exportTickets}
-                      />
-                    )}
-                  </Stack>
                   <Box
+                    role="region"
+                    aria-label={t("ticketsList.horizontalScroll", { defaultValue: "Scroll ticket columns horizontally" })}
+                    tabIndex={0}
                     sx={{
                       display: "grid",
                       gridAutoFlow: "column",
                       gridAutoColumns: {
-                        xs: "calc(100vw - 48px)",
+                        xs: "min(100%, 320px)",
                         sm: 320,
                         lg: 340,
                       },
@@ -5606,31 +5674,20 @@ export function TicketsPage() {
                 ))}
               </Stack>
               <Box
-                ref={ticketGridScrollRef}
-                onScroll={(event) => {
-                  if (floatingGridScrollRef.current)
-                    floatingGridScrollRef.current.scrollLeft =
-                      event.currentTarget.scrollLeft;
-                }}
+                role="region"
+                aria-label={t("ticketsList.horizontalScroll", { defaultValue: "Scroll ticket columns horizontally" })}
+                tabIndex={0}
                 sx={{
-                  overflow: "auto",
                   display: {
                     xs: "none",
                     md: effectiveViewMode === "GRID" ? "block" : "none",
                   },
                   maxWidth: "100%",
-                  maxHeight: {
-                    xs: "calc(100dvh - 190px)",
-                    md: "calc(100dvh - 220px)",
-                  },
-                  minHeight: 280,
-                  overscrollBehavior: "contain",
-                  scrollbarGutter: "stable",
-                  WebkitOverflowScrolling: "touch",
+                  overflowX: "auto",
+                  overscrollBehaviorInline: "contain",
                 }}
               >
                 <Table
-                  stickyHeader
                   size="small"
                   sx={{
                     display: "table",
@@ -5965,43 +6022,6 @@ export function TicketsPage() {
                   </TableBody>
                 </Table>
               </Box>
-              {floatingGridScroll.visible &&
-                createPortal(
-                  <Box
-                    ref={floatingGridScrollRef}
-                    role="scrollbar"
-                    aria-label={t("ticketsList.horizontalScroll", {
-                      defaultValue: "Scroll ticket columns horizontally",
-                    })}
-                    onScroll={(event) => {
-                      if (ticketGridScrollRef.current)
-                        ticketGridScrollRef.current.scrollLeft =
-                          event.currentTarget.scrollLeft;
-                    }}
-                    sx={{
-                      position: "fixed",
-                      left: floatingGridScroll.left,
-                      bottom: 0,
-                      width: floatingGridScroll.width,
-                      height: 18,
-                      overflowX: "scroll",
-                      overflowY: "hidden",
-                      bgcolor: "background.paper",
-                      border: 1,
-                      borderColor: "divider",
-                      boxShadow: "0 -3px 10px rgba(15, 23, 42, .16)",
-                      zIndex: 1600,
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        width: floatingGridScroll.contentWidth,
-                        height: 1,
-                      }}
-                    />
-                  </Box>,
-                  document.body,
-                )}
               <Stack
                 direction="row"
                 spacing={1}
@@ -6578,6 +6598,20 @@ export function TicketsPage() {
           Open contact info
         </MenuItem>
       </Menu>
+      <Dialog open={exportingTickets} fullWidth maxWidth="xs" aria-labelledby="ticket-export-title">
+        <DialogTitle id="ticket-export-title">Exporting tickets</DialogTitle>
+        <DialogContent>
+          <Typography role="status" sx={{ mb: 2 }}>
+            {ticketExportProgress === null ? "Preparing export…" : `${ticketExportProgress}% exported`}
+          </Typography>
+          <LinearProgress aria-label="Ticket export progress"
+            variant={ticketExportProgress === null ? "indeterminate" : "determinate"}
+            value={ticketExportProgress ?? undefined} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => ticketExportRequest.current?.abort()}>Cancel export</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog
         open={flagDialogTicket !== null}
         onClose={() => setFlagDialogTicket(null)}
@@ -6612,7 +6646,7 @@ export function TicketsPage() {
                       sx={{ color: option.color, mr: 1 }}
                     />
                     {option.name}
-                    {option.pauses_sla ? " — pauses SLA" : ""}
+                    {option.pauses_sla ? " — pauses a running SLA" : ""}
                   </MenuItem>
                 ))}
             </Select>

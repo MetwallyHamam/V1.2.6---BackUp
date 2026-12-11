@@ -3,12 +3,27 @@ from datetime import date, datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class PortalChangeRequestSummary(BaseModel):
+    id: int
+    ticket_number: str
+    subject: str
+    client_name: str
+    change_status: str
+    updated_at: datetime
+
+
+class PortalChangeRequestPage(BaseModel):
+    items: list[PortalChangeRequestSummary]
+    total: int
+
+
 class PortalTicketRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     ticket_number: str
     ticket_type_id: int
+    change_request_status: str | None = None
     client_id: int
     branch_id: int | None
     product_id: int | None

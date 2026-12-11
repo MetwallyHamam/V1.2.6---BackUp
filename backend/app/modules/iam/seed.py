@@ -26,13 +26,21 @@ from app.modules.contracts.models import (
 )
 from app.modules.escalations.models import EscalationRule
 from app.modules.iam.models import Permission, Profile, ProfilePermission, User, UserProfile
+from app.modules.iam.permission_lifecycle import NON_GRANTABLE
 from app.modules.iam.security import hash_password
 from app.modules.iam.service import normalize
 from app.modules.outlook_email.models import OutlookEmailTemplate
 from app.modules.shifts.models import ShiftType
-from app.modules.tickets.models import TicketStatus, TicketType
+from app.modules.ticket_flags.help import DEVELOPMENT_FLAG_CODE, DEVELOPMENT_FLAG_DEFAULTS
+from app.modules.tickets.inquiry import INQUIRY_FLAG_CODE, INQUIRY_FLAG_DEFAULTS
+from app.modules.tickets.models import TicketFlag, TicketStatus, TicketType
 from app.modules.uat.models import UatImplementationTask
 from app.modules.visits.models import VisitType
+
+TICKET_REPORT_ACTIONS = {
+    "ticket_report.publish": "Publish a ticket report version.",
+    "ticket_report.share.manage": "Create, view, and revoke external ticket report links.",
+}
 
 PERMISSIONS = [
     "analytics.dictionary.view",
@@ -162,6 +170,11 @@ PERMISSIONS = [
     "support_assistant.sla_risk.view",
     "support_assistant.follow_up.view",
     "support_assistant.pre_ticket.view",
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.pre_ticket_queue.view",
+    "support_assistant.call_center.created_tickets.view",
+    "support_assistant.call_center.own_pre_tickets.view",
+    "support_assistant.call_center.create_pre_ticket.view",
     "support_assistant.ops.view",
     "onboarding.view.own",
     "onboarding.item.update.own",
@@ -188,7 +201,9 @@ PERMISSIONS = [
     "client.view",
     "client.profile.view",
     "client.manage",
+    "customer_structure.access",
     "customer_structure.policy.view",
+    "work_assignment.access",
     "customer_structure.policy.manage",
     "project.portfolio.view",
     "project.create",
@@ -273,6 +288,8 @@ PERMISSIONS = [
     "dashboard.manage_widgets",
     "report.view",
     "report.export",
+    "ticket_report.publish",
+    "ticket_report.share.manage",
     "user.manage",
     "profile.manage",
     "configuration.manage",
@@ -351,6 +368,9 @@ PERMISSIONS = [
 
 PROFILE_MAP = {
     "CALL_CENTER": {
+        "support_assistant.call_center.access",
+        "support_assistant.call_center.pre_ticket_queue.view",
+        "support_assistant.call_center.created_tickets.view",
         "ticket.pre_ticket.queue.view",
         "ticket.pre_ticket.queue.process",
         "ticket.pre_ticket.convert_assign",
@@ -720,7 +740,7 @@ PROFILE_MAP = {
         "handover.review",
         "handover.accept",
     },
-    "ADMINISTRATOR": set(PERMISSIONS),
+    "ADMINISTRATOR": {code for code in PERMISSIONS if not code.startswith("support_assistant.call_center.")},
     "CLIENT_PORTAL": {
         "uat.portal.view",
         "uat.portal.execute",
@@ -814,6 +834,7 @@ PROFILE_MAP["SUPPORT_MANAGER"].update({"analytics.dictionary.view", "analytics.s
 PROFILE_MAP["TOP_MANAGEMENT"].update({"analytics.dictionary.view", "analytics.project.view", "analytics.support_readiness.view", "analytics.executive.view"})
 for _profile_code in ("SUPPORT_MANAGER", "TOP_MANAGEMENT", "PROJECT_HANDOVER"):
     PROFILE_MAP[_profile_code].update({"customer_structure.policy.view", "project.portfolio.view"})
+    PROFILE_MAP[_profile_code].add("customer_structure.access")
 PROFILE_MAP["PROJECT_HANDOVER"].update({"project.create", "project.manage", "project.assignment.request", "project.assignment.respond"})
 PROFILE_MAP["PROJECT_HANDOVER"].update({"implementation.task.view", "implementation.task.manage", "implementation.task.assign", "implementation.task.worklog", "implementation.task.review", "implementation.unplanned.create", "implementation.unplanned.approve"})
 PROFILE_MAP["PROJECT_HANDOVER"].update({"implementation.task.execute", "implementation.task.blocker.manage", "implementation.task.evidence.create"})
@@ -891,6 +912,12 @@ def seed(db: Session) -> None:
             if not db.scalar(select(VisitType.id).where(VisitType.code == code)):
                 db.add(VisitType(code=code, name=name, is_active=True))
         db.flush()
+    for code, defaults in (
+        (INQUIRY_FLAG_CODE, INQUIRY_FLAG_DEFAULTS),
+        (DEVELOPMENT_FLAG_CODE, DEVELOPMENT_FLAG_DEFAULTS),
+    ):
+        if not db.scalar(select(TicketFlag.id).where(TicketFlag.code == code)):
+            db.add(TicketFlag(code=code, **defaults))
     for spec in FEATURE_SPECS:
         definition = db.get(FeatureDefinition, spec.key)
         if not definition:
@@ -920,14 +947,15 @@ def seed(db: Session) -> None:
             permission = Permission(
                 code=code,
                 module=code.split(".")[0],
-                description=code.replace(".", " ").title(),
-                is_high_risk=code in {"user.manage", "profile.manage", "configuration.manage", "data_migration.manage", "permission.grant.in_context"},
+                description=TICKET_REPORT_ACTIONS.get(code, code.replace(".", " ").title()),
+                is_high_risk=code in TICKET_REPORT_ACTIONS or code in {"user.manage", "profile.manage", "configuration.manage", "data_migration.manage", "permission.grant.in_context"},
             )
             db.add(permission)
             db.flush()
         permissions[code] = permission
     for code, codes in PROFILE_MAP.items():
         profile = db.scalar(select(Profile).where(Profile.code == code))
+        new_profile = profile is None
         if not profile:
             profile = Profile(
                 code=code,
@@ -951,9 +979,16 @@ def seed(db: Session) -> None:
                 )
             )
         )
+        # Migration preserves existing export access once. A routine reseed
+        # must not restore a report action an administrator later removes.
+        grant_codes = codes - TICKET_REPORT_ACTIONS.keys() - NON_GRANTABLE.keys() - {"visit.assign"}
+        if new_profile and "report.export" in grant_codes:
+            grant_codes = grant_codes | TICKET_REPORT_ACTIONS.keys()
+        if new_profile and "visit.schedule" in grant_codes:
+            grant_codes = grant_codes | {"visit.assign"}
         db.add_all(
             ProfilePermission(profile_id=profile.id, permission_id=permissions[x].id)
-            for x in codes
+            for x in grant_codes
             if permissions[x].id not in existing
         )
     api_profile = db.scalar(select(Profile).where(Profile.code == "VENDOR_PRE_TICKET_API"))
@@ -969,15 +1004,10 @@ def seed(db: Session) -> None:
         )
         db.add(api_profile)
         db.flush()
-    api_permission_ids = {
-        permissions["integration.pre_ticket.create"].id,
-        permissions["integration.form.create"].id,
-    }
-    existing_api_permissions = set(db.scalars(select(ProfilePermission.permission_id).where(
-        ProfilePermission.profile_id == api_profile.id
-    )))
-    db.add_all(ProfilePermission(profile_id=api_profile.id, permission_id=permission_id)
-               for permission_id in api_permission_ids - existing_api_permissions)
+        db.add_all(
+            ProfilePermission(profile_id=api_profile.id, permission_id=permissions[code].id)
+            for code in ("integration.pre_ticket.create", "integration.form.create")
+        )
     for code, name, portal_allowed, ticket_allowed in (
         ("PROSPECT", "Prospect", False, False),
         ("IMPLEMENTATION", "Implementation", True, True),

@@ -229,6 +229,7 @@ class UatTestAttempt(Base):
     execution_source: Mapped[str] = mapped_column(String(20), default="INTERNAL")
     tested_by_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
     tested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    work_minutes: Mapped[int | None] = mapped_column(Integer)
     result: Mapped[str] = mapped_column(String(30))
     actual_result: Mapped[str] = mapped_column(UnicodeText)
     failure_reason: Mapped[str | None] = mapped_column(UnicodeText)

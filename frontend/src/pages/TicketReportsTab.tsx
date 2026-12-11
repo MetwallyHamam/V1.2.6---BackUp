@@ -37,6 +37,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
 
 type Report = {
   id: number;
@@ -149,6 +150,9 @@ function downloadBlob(path: string, name: string) {
 }
 
 export function TicketReportsTab() {
+  const { hasPermission } = useAuth();
+  const canPublish = hasPermission("ticket_report.publish");
+  const canShare = hasPermission("ticket_report.share.manage");
   const cache = useQueryClient(),
     [searchParams, setSearchParams] = useSearchParams(),
     [search, setSearch] = useState(""),
@@ -178,7 +182,7 @@ export function TicketReportsTab() {
   });
   const links = useQuery({
     queryKey: ["ticket-report-share-links", share?.id],
-    enabled: !!share,
+    enabled: !!share && canShare,
     queryFn: async () =>
       (await api.get<ShareLink[]>(`/ticket-reports/${share?.id}/share-links`))
         .data,
@@ -429,14 +433,14 @@ At the end, add ENGINEER CONFIRMATION REQUIRED and list only material statements
                       >
                         Edit
                       </Button>
-                      <Button
+                      {canPublish && <Button
                         size="small"
                         startIcon={<Publish />}
                         disabled={row.template_mismatch}
                         onClick={() => publish.mutate(row)}
                       >
                         Publish
-                      </Button>
+                      </Button>}
                       {row.published_version && (
                         <>
                           <Button
@@ -462,7 +466,7 @@ At the end, add ENGINEER CONFIRMATION REQUIRED and list only material statements
                           >
                             PDF
                           </Button>
-                          <Button
+                          {canShare && <Button
                             size="small"
                             startIcon={<Link />}
                             onClick={() => {
@@ -471,7 +475,7 @@ At the end, add ENGINEER CONFIRMATION REQUIRED and list only material statements
                             }}
                           >
                             Share
-                          </Button>
+                          </Button>}
                         </>
                       )}
                     </Stack>
@@ -570,7 +574,7 @@ At the end, add ENGINEER CONFIRMATION REQUIRED and list only material statements
         <DialogActions><Button onClick={() => setPromptOpen(false)}>Close</Button><Button variant="contained" startIcon={<ContentCopy />} onClick={() => navigator.clipboard.writeText(aiPrompt)}>Copy prompt</Button></DialogActions>
       </Dialog>
       <Dialog
-        open={!!share}
+        open={!!share && canShare}
         onClose={() => setShare(null)}
         fullWidth
         maxWidth="sm"

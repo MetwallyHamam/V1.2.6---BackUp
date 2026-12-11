@@ -3,6 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -21,6 +22,30 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.base import Base, utc_now
 
 IdType = BigInteger().with_variant(Integer, "sqlite")
+
+
+class ClientWorkActivity(Base):
+    __tablename__ = "client_work_activities"
+    __table_args__ = (
+        Index("ix_client_work_activities_client_year", "client_id", "year"),
+        UniqueConstraint("client_id", "year", "source_key", name="uq_client_work_activity_source"),
+        CheckConstraint("minutes > 0", name="ck_client_work_activity_minutes"),
+        CheckConstraint(
+            "category IN ('SUPPORT', 'MEETINGS', 'CUSTOMIZATION', 'IMPLEMENTATION', 'DEVELOPMENT', 'INVESTIGATION')",
+            name="ck_client_work_activity_category",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
+    year: Mapped[int] = mapped_column(Integer)
+    work_date: Mapped[date | None] = mapped_column(Date)
+    category: Mapped[str] = mapped_column(String(20))
+    minutes: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Unicode(500))
+    source_key: Mapped[str] = mapped_column(String(80))
+    created_by_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
 class ClientStatus(Base):
@@ -493,6 +518,7 @@ class ServiceCatalogItem(Base):
     description_ar: Mapped[str | None] = mapped_column(Unicode(1000))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_default_resolution_service: Mapped[bool] = mapped_column(Boolean, default=False)
+    estimated_effort_minutes: Mapped[int | None] = mapped_column(Integer)
     modules: Mapped[list[ProductModule]] = relationship(secondary="service_module_links")
 
     @property

@@ -4,13 +4,130 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+class ProjectDeliveryScopeCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: int = Field(gt=0)
+    branch_id: int | None = Field(default=None, gt=0)
+    product_id: int | None = Field(default=None, gt=0)
+    product_module_id: int | None = Field(default=None, gt=0)
+    environment_id: int | None = Field(default=None, gt=0)
+    installation_id: int | None = Field(default=None, gt=0)
+
+
+class ProjectDeliveryScopeRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    client_id: int | None
+    branch_id: int | None
+    product_id: int | None
+    product_module_id: int | None
+    environment_id: int | None
+    installation_id: int | None
+    contract_id: int | None = None
+    contract_number: str | None = None
+    contract_status: str | None = None
+    contract_start_date: date | None = None
+    contract_end_date: date | None = None
+    client_name: str | None = None
+    branch_name: str | None = None
+    product_name: str | None = None
+    product_module_name: str | None = None
+    environment_name: str | None = None
+    installation_name: str | None = None
+
+
+class UnassignedDeliveryScopeRead(BaseModel):
+    id: int
+    project_id: int
+    project_name: str
+    client_name: str
+    branch_name: str | None
+    product_name: str | None
+    module_name: str | None
+    environment_name: str | None
+
+
+class ProjectDeliveryContractWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    contract_id: int | None = Field(gt=0)
+    expected_contract_id: int | None = Field(gt=0)
+
+
+class DeliveryCoverageRequestWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    contract_id: int = Field(gt=0)
+    effective_from: date
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class DeliveryCoverageDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    decision: Literal["APPROVED", "REJECTED"]
+    note: str = Field(min_length=5, max_length=1000)
+
+
+class DeliveryCoverageRequestRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    scope_id: int
+    contract_id: int
+    requested_by_user_id: int
+    requested_effective_from: date
+    reason: str
+    status: str
+    created_at: datetime
+    reviewed_at: datetime | None
+    review_note: str | None
+    applied_effective_from: date | None
+    applied_coverage_id: int | None
+    contract_number: str | None = None
+    project_id: int | None = None
+    project_name: str | None = None
+    client_name: str | None = None
+    branch_name: str | None = None
+    product_name: str | None = None
+    module_name: str | None = None
+    environment_name: str | None = None
+
+
+class ProjectDeliveryContractDraftTerms(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    contract_number: str = Field(min_length=2, max_length=80)
+    name: str = Field(min_length=2, max_length=200)
+    contract_type_id: int = Field(gt=0)
+    calendar_id: int = Field(gt=0)
+    start_date: date
+    end_date: date
+    sla_policy_id: int | None = Field(default=None, gt=0)
+    renewal_owner_user_id: int | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "ProjectDeliveryContractDraftTerms":
+        if self.end_date <= self.start_date:
+            raise ValueError("Contract end date must be after start date.")
+        return self
+
+
+class ProjectDeliveryContractDraft(ProjectDeliveryContractDraftTerms):
+    expected_contract_id: int | None = Field(gt=0)
+
+
 class ProjectCreate(BaseModel):
     project_number: str = Field(min_length=1, max_length=50)
     name: str = Field(min_length=1, max_length=200)
     description: str | None = None
-    account_id: int
-    organization_id: int
-    client_id: int
+    kind: Literal["CUSTOMER", "INTERNAL"] = "CUSTOMER"
+    account_id: int | None = None
+    organization_id: int | None = None
+    client_id: int | None = None
     branch_ids: list[int] = []
     owning_department_id: int
     project_manager_user_id: int
@@ -20,6 +137,13 @@ class ProjectCreate(BaseModel):
 
     @model_validator(mode="after")
     def dates_are_ordered(self) -> "ProjectCreate":
+        customer_ids = (self.account_id, self.organization_id, self.client_id)
+        if self.kind == "CUSTOMER" and any(value is None for value in customer_ids):
+            raise ValueError("Customer projects require an account, organization, and client.")
+        if self.kind == "INTERNAL" and (
+            any(value is not None for value in customer_ids) or self.branch_ids
+        ):
+            raise ValueError("Internal projects cannot include customer references.")
         if (
             self.planned_start_date
             and self.planned_end_date
@@ -47,9 +171,10 @@ class ProjectRead(BaseModel):
     project_number: str
     name: str
     description: str | None
-    account_id: int
-    organization_id: int
-    client_id: int
+    kind: Literal["CUSTOMER", "INTERNAL"]
+    account_id: int | None
+    organization_id: int | None
+    client_id: int | None
     primary_branch_id: int | None
     owning_department_id: int
     project_manager_user_id: int
@@ -244,15 +369,35 @@ class ProjectWizardCheckpointWrite(BaseModel):
     checkpoint: dict[str, object]
 
 
+class ProjectWizardContractAssignment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: int = Field(gt=0)
+    branch_id: int | None = Field(default=None, gt=0)
+    product_id: int | None = Field(default=None, gt=0)
+    product_module_id: int | None = Field(default=None, gt=0)
+    contract_id: int | None = Field(default=None, gt=0)
+    draft: ProjectDeliveryContractDraftTerms | None = None
+
+    @model_validator(mode="after")
+    def validate_assignment(self) -> "ProjectWizardContractAssignment":
+        if (self.contract_id is None) == (self.draft is None):
+            raise ValueError("Select an existing contract or provide draft terms.")
+        return self
+
+
 class ProjectWizardCreate(BaseModel):
+    contract_assignments: list[ProjectWizardContractAssignment] = Field(default_factory=list, max_length=100)
+    additional_client_ids: list[int] = Field(default_factory=list, max_length=50)
     checkpoint_version: int | None = Field(default=None, ge=1)
     source_template_version_id: int | None = Field(default=None, gt=0)
     project_number: str = Field(default="", max_length=50)
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
-    account_id: int
-    organization_id: int
-    client_id: int
+    kind: Literal["CUSTOMER", "INTERNAL"] = "CUSTOMER"
+    account_id: int | None = None
+    organization_id: int | None = None
+    client_id: int | None = None
     branch_ids: list[int] = Field(default_factory=list, max_length=500)
     product_ids: list[int] = Field(min_length=1, max_length=100)
     module_ids: list[int] = Field(default_factory=list, max_length=500)
@@ -271,6 +416,14 @@ class ProjectWizardCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_wizard(self) -> "ProjectWizardCreate":
+        customer_ids = (self.account_id, self.organization_id, self.client_id)
+        if self.kind == "CUSTOMER" and any(value is None for value in customer_ids):
+            raise ValueError("Customer projects require an account, organization, and client.")
+        if self.kind == "INTERNAL" and (
+            any(value is not None for value in customer_ids) or self.branch_ids
+            or self.additional_client_ids or self.contract_assignments
+        ):
+            raise ValueError("Internal projects cannot include customer references.")
         if self.planned_end_date < self.planned_start_date:
             raise ValueError("Project end cannot precede project start.")
         product_ids = set(self.product_ids)

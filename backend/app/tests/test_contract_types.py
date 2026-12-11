@@ -1,5 +1,7 @@
 from datetime import date, timedelta
+from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -7,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.clock import server_now
 from app.modules.clients.models import Client, ClientStatus
 from app.modules.configuration.models import FeaturePolicy
+from app.modules.contracts import routes as contract_routes
 from app.modules.contracts.models import (
     BusinessCalendar,
     Contract,
@@ -53,7 +56,7 @@ def test_contract_type_catalog_management(client: TestClient, admin_headers: dic
 
 
 def test_contract_type_clients_are_counted_searched_and_paginated(
-    client: TestClient, admin_headers: dict[str, str], database: Session
+    client: TestClient, admin_headers: dict[str, str], database: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     primary, calendar = setup_contract_context(database)
     status = database.get(ClientStatus, primary.status_id)
@@ -77,6 +80,21 @@ def test_contract_type_clients_are_counted_searched_and_paginated(
     assert searched.status_code == 200
     assert searched.json()["total"] == 1
     assert searched.json()["items"][0]["code"] == "TYPE_LINKED"
+
+    contract.applies_to_all_clients = True
+    database.commit()
+    portal_actor = User(user_type="CLIENT_PORTAL")
+    monkeypatch.setattr(
+        contract_routes, "effective_permissions",
+        lambda *_: SimpleNamespace(client_scope_ids=[linked.id]),
+    )
+    scoped_page = contract_routes.list_contract_type_clients(
+        kind.id, search=None, limit=10, offset=0, db=database, actor=portal_actor,
+    )
+    assert scoped_page.total == 1
+    assert [row.id for row in scoped_page.items] == [linked.id]
+    scoped_types = contract_routes.list_contract_types(db=database, actor=portal_actor)
+    assert next(row for row in scoped_types if row["id"] == kind.id)["linked_client_count"] == 1
 
 
 def test_off_mode_preserves_legacy_contract_creation(client: TestClient, admin_headers: dict[str, str], database: Session) -> None:
@@ -189,3 +207,46 @@ def test_warranty_to_support_transition_uses_effective_dates(database: Session) 
     status, contract, _ = evaluate_entitlement(database, client_id=scoped_client.id, on_date=today)
     assert status == "COVERED"
     assert contract is not None and contract.contract_number == "CURRENT-SUPPORT"
+
+
+def test_warranty_activation_rejects_equal_priority_overlap(client, admin_headers, database):
+    customer, calendar = setup_contract_context(database)
+    warranty_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    options = {"contract_type_id": warranty_id, "coverage_validation_level": "CONTRACT", "has_sla": False}
+    active = client.post("/api/v1/contracts", headers=admin_headers, json=contract_payload(
+        customer.id, calendar.id, "PEER-ACTIVE", **options,
+    ))
+    assert active.status_code == 201, active.text
+    draft = client.post("/api/v1/contracts", headers=admin_headers, json=contract_payload(
+        customer.id, calendar.id, "PEER-DRAFT", status="DRAFT", **options,
+    ))
+    assert draft.status_code == 201, draft.text
+    result = client.patch(f"/api/v1/contracts/{draft.json()['id']}", headers=admin_headers, json={"status": "ACTIVE"})
+    assert result.status_code == 409, result.text
+    assert "CONTRACT_ACTIVATION_OVERLAP" in result.text
+    assert "PEER-ACTIVE" in result.text and "PEER-DRAFT" in result.text
+    assert database.get(Contract, draft.json()["id"]).status == "DRAFT"
+
+
+def test_contract_register_paginates_equal_end_dates_and_keeps_detail_addresses(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    customer, calendar = setup_contract_context(database)
+    ids = []
+    for number in ("PAGE-FIRST", "PAGE-SECOND"):
+        response = client.post(
+            "/api/v1/contracts", headers=admin_headers,
+            json=contract_payload(customer.id, calendar.id, number),
+        )
+        assert response.status_code == 201, response.text
+        ids.append(response.json()["id"])
+    for offset, expected_id in enumerate(reversed(ids)):
+        page = client.get(
+            "/api/v1/contracts", headers=admin_headers,
+            params={"client_id": customer.id, "limit": 1, "offset": offset},
+        )
+        assert page.status_code == 200, page.text
+        assert [row["id"] for row in page.json()] == [expected_id]
+    detail = client.get(f"/api/v1/contracts/{ids[0]}", headers=admin_headers)
+    assert detail.status_code == 200
+    assert detail.json()["id"] == ids[0]

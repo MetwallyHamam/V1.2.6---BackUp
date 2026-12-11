@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -18,7 +18,13 @@ from app.modules.clients.models import (
     Organization,
 )
 from app.modules.contracts.models import Contract
-from app.modules.projects.models import CompanyProject
+from app.modules.projects.models import (
+    CompanyProject,
+    ProjectBranchScope,
+    ProjectDeliveryScope,
+    ProjectModuleScope,
+    ProjectProductScope,
+)
 from app.modules.tickets.models import Ticket
 
 Report = dict[str, Any]
@@ -28,7 +34,8 @@ def _counts_by_client(db: Session, model: Any) -> dict[int, int]:
     return {
         int(client_id): int(count)
         for client_id, count in db.execute(
-            select(model.client_id, func.count(model.id)).group_by(model.client_id)
+            select(model.client_id, func.count(model.id))
+            .where(model.client_id.is_not(None)).group_by(model.client_id)
         )
     }
 
@@ -64,6 +71,15 @@ def _database_counts(db: Session) -> dict[str, int]:
             or 0
         ),
     }
+
+
+def _project_scope_values(db: Session, model: Any, value_column: Any) -> dict[int, list[int]]:
+    values: dict[int, list[int]] = defaultdict(list)
+    for project_id, value in db.execute(
+        select(model.project_id, value_column).order_by(model.project_id, value_column)
+    ):
+        values[project_id].append(value)
+    return values
 
 
 def _exception(
@@ -107,6 +123,15 @@ def build_migration_reconciliation_report(db: Session) -> Report:
     branches = {row.id: row for row in db.scalars(select(Branch))}
     projects = list(db.scalars(select(CompanyProject).order_by(CompanyProject.id)))
     clients_by_id = {row.id: row for row in clients}
+    schema = inspect(db.connection())
+    delivery_scope_table_exists = schema.has_table(ProjectDeliveryScope.__tablename__)
+    delivery_ids = (
+        _project_scope_values(db, ProjectDeliveryScope, ProjectDeliveryScope.id)
+        if delivery_scope_table_exists else {}
+    )
+    branch_ids = _project_scope_values(db, ProjectBranchScope, ProjectBranchScope.branch_id)
+    product_ids = _project_scope_values(db, ProjectProductScope, ProjectProductScope.product_id)
+    module_ids = _project_scope_values(db, ProjectModuleScope, ProjectModuleScope.product_module_id)
 
     reference_maps = {
         "tickets": _counts_by_client(db, Ticket),
@@ -206,18 +231,40 @@ def build_migration_reconciliation_report(db: Session) -> Report:
         project_client = clients_by_id.get(project.client_id)
         organization = organizations.get(project.organization_id)
         issues: list[str] = []
-        if project_client is None:
+        if project.kind == "INTERNAL":
+            pass
+        elif project_client is None:
             issues.append("PROJECT_CLIENT_NOT_FOUND")
         elif project_client.organization_id != project.organization_id:
             issues.append("PROJECT_CLIENT_ORGANIZATION_MISMATCH")
-        if organization is None:
+        if project.kind == "CUSTOMER" and organization is None:
             issues.append("PROJECT_ORGANIZATION_NOT_FOUND")
-        elif organization.account_id != project.account_id:
+        elif organization is not None and organization.account_id != project.account_id:
             issues.append("PROJECT_ORGANIZATION_ACCOUNT_MISMATCH")
         if project.primary_branch_id is not None:
             branch = branches.get(project.primary_branch_id)
             if branch is None or branch.client_id != project.client_id:
                 issues.append("PROJECT_BRANCH_CLIENT_MISMATCH")
+        selected_branches = branch_ids.get(project.id, [])
+        selected_products = product_ids.get(project.id, [])
+        selected_modules = module_ids.get(project.id, [])
+        existing_scopes = delivery_ids.get(project.id, [])
+        invalid_branches = [
+            branch_id for branch_id in selected_branches
+            if branch_id not in branches or branches[branch_id].client_id != project.client_id
+        ]
+        if invalid_branches:
+            issues.append("PROJECT_BRANCH_SCOPE_CLIENT_MISMATCH")
+        if issues:
+            scope_status = "REVIEW_INVALID_HIERARCHY"
+        elif project.kind == "INTERNAL":
+            scope_status = "INTERNAL_PROJECT"
+        elif existing_scopes:
+            scope_status = "EXISTING_SCOPES_PRESENT"
+        elif project.primary_branch_id or selected_branches or selected_products or selected_modules:
+            scope_status = "REVIEW_LEGACY_SELECTIONS"
+        else:
+            scope_status = "REVIEW_CLIENT_ONLY"
         for code in issues:
             exceptions.append(
                 _exception(
@@ -240,15 +287,22 @@ def build_migration_reconciliation_report(db: Session) -> Report:
                 "primary_branch_id": project.primary_branch_id,
                 "status": "EXCEPTION" if issues else "RECONCILED",
                 "issues": issues,
+                "delivery_scope_review": {
+                    "status": scope_status,
+                    "existing_scope_ids": existing_scopes,
+                    "legacy_branch_ids": selected_branches,
+                    "legacy_product_ids": selected_products,
+                    "legacy_module_ids": selected_modules,
+                    "invalid_branch_ids": invalid_branches,
+                },
             }
         )
 
     severity_counts = Counter(row["severity"] for row in exceptions)
     exception_code_counts = Counter(row["code"] for row in exceptions)
-    bind = db.get_bind()
     revision = (
         db.scalar(text("SELECT version_num FROM alembic_version"))
-        if inspect(bind).has_table("alembic_version")
+        if schema.has_table("alembic_version")
         else "UNVERSIONED_TEST_SCHEMA"
     )
     after = _database_counts(db)
@@ -258,6 +312,7 @@ def build_migration_reconciliation_report(db: Session) -> Report:
             "generated_at": datetime.now(UTC).isoformat(),
             "database_revision": revision,
             "automatic_changes": 0,
+            "delivery_scope_table_exists": delivery_scope_table_exists,
         },
         "summary": {
             "before_counts": before,
@@ -266,6 +321,9 @@ def build_migration_reconciliation_report(db: Session) -> Report:
                 "reconciled": sum(row["status"] == "RECONCILED" for row in project_reconciliation),
                 "exceptions": sum(row["status"] == "EXCEPTION" for row in project_reconciliation),
             },
+            "delivery_scope_review_counts": dict(sorted(Counter(
+                row["delivery_scope_review"]["status"] for row in project_reconciliation
+            ).items())),
             "exception_severity_counts": dict(sorted(severity_counts.items())),
             "exception_code_counts": dict(sorted(exception_code_counts.items())),
             "after_counts": after,
@@ -311,4 +369,9 @@ def report_markdown(report: Report) -> str:
         )
     if not report["exceptions"]:
         lines.append("| — | NONE | — | — | No reconciliation exceptions found. |")
+    lines.extend(["", "## Delivery scope review", ""])
+    for status, count in summary["delivery_scope_review_counts"].items():
+        lines.append(f"- `{status}` — {count}")
+    lines.append("")
+    lines.append("Existing scope IDs confirm presence. Confirm coverage and legacy mappings separately.")
     return "\n".join(lines) + "\n"

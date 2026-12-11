@@ -1,138 +1,54 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, test, vi } from "vitest";
-import "../i18n/config";
-
-const apiMock = vi.hoisted(() => ({
-  get: vi.fn(),
-  put: vi.fn(),
-  post: vi.fn(),
-}));
-vi.mock("../api/client", () => ({
-  api: apiMock,
-  apiErrorMessage: () => "Save failed",
-}));
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { expect, it, vi } from "vitest";
+import { api } from "../api/client";
 import { ContractRenewalsPanel } from "../pages/ContractRenewalsPanel";
 
-beforeEach(() => {
-  vi.clearAllMocks();
-  apiMock.get.mockImplementation((url: string) =>
-    Promise.resolve({
-      data: url.endsWith("/renewal-opportunities")
-        ? [
-            {
-              id: 4,
-              stage: "NEGOTIATION",
-              outcome: null,
-              owner_user_id: 7,
-              target_close_date: "2027-01-01",
-              reason: "Signed next term",
-              version: 3,
-              lines: [{ id: 9, coverage_id: 10, outcome: "PENDING" }],
-            },
-          ]
-        : url.endsWith("/renewal-owners")
-          ? [{ id: 7, full_name: "Renewal manager" }]
-          : url === "/contracts"
-            ? [
-                {
-                  id: 1,
-                  client_id: 2,
-                  contract_number: "SOURCE",
-                  start_date: "2026-01-01",
-                  end_date: "2026-12-31",
-                  status: "ACTIVE",
-                  is_active: true,
-                },
-                {
-                  id: 2,
-                  client_id: 2,
-                  contract_number: "NEXT",
-                  start_date: "2027-01-01",
-                  end_date: "2027-12-31",
-                  status: "DRAFT",
-                  is_active: true,
-                },
-                {
-                  id: 3,
-                  client_id: 2,
-                  contract_number: "OVERLAP",
-                  start_date: "2026-12-01",
-                  end_date: "2027-12-31",
-                  status: "ACTIVE",
-                  is_active: true,
-                },
-              ]
-            : [{ id: 20, product_id: 5, service_id: 8, is_covered: true }],
-    }),
-  );
-  apiMock.put.mockResolvedValue({ data: {} });
-});
+const renewal = {
+  id: 3,
+  stage: "IDENTIFIED",
+  owner_user_id: 5,
+  target_close_date: "2026-12-20",
+  reason: "Prepare the Service term",
+  version: 1,
+  lines: [{ id: 7, coverage_id: 10, outcome: "PENDING" }, { id: 8, coverage_id: 11, outcome: "PENDING" }],
+};
 
-function mount() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+vi.mock("../api/client", () => ({
+  api: {
+    get: vi.fn(async (path: string) => ({
+      data: path.endsWith("/renewal-opportunities") ? [renewal]
+        : path.endsWith("/renewal-owners") ? [{ id: 5, full_name: "Renewal owner" }] : [],
+    })),
+    post: vi.fn(async () => ({ data: {} })),
+  },
+  apiErrorMessage: String,
+}));
+
+it("starts the next Service term with the selected warranty branch", async () => {
   render(
-    <QueryClientProvider client={queryClient}>
-      <ContractRenewalsPanel contractId={1} coverage={[{ id: 10 }]} canManage />
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter>
+        <ContractRenewalsPanel contractId={2} canManage warrantyEnd="2026-12-31" coverage={[
+          { id: 10, label: "North branch", is_covered: true },
+          { id: 11, label: "South branch", is_covered: true },
+        ]} />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
-}
-
-async function choose(label: string, option: string) {
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
-  fireEvent.click(await screen.findByRole("option", { name: option }));
-}
-
-test("successful renewal sends reviewed successor mappings and optimistic version", async () => {
-  mount();
-  await screen.findByRole("button", { name: "Save renewal" });
-  await choose("Stage", "CLOSED");
-  await choose("Final outcome", "RENEWED");
-  fireEvent.mouseDown(
-    screen.getByRole("combobox", { name: "Successor contract" }),
-  );
-  expect(
-    screen.queryByRole("option", { name: /OVERLAP/ }),
-  ).not.toBeInTheDocument();
-  fireEvent.click(await screen.findByRole("option", { name: /NEXT/ }));
-  await choose("Coverage outcome", "RENEWED");
-  await choose(
-    "Successor coverage",
-    "#20 · Product 5 · Module Any · Service 8",
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Save renewal" }));
-  await waitFor(() =>
-    expect(apiMock.put).toHaveBeenCalledWith(
-      "/contracts/1/renewal-opportunities/4",
-      expect.objectContaining({
-        stage: "CLOSED",
-        outcome: "RENEWED",
-        successor_contract_id: 2,
-        version: 3,
-        lines: [
-          expect.objectContaining({
-            coverage_id: 10,
-            outcome: "RENEWED",
-            successor_coverage_id: 20,
-          }),
-        ],
-      }),
-    ),
-  );
-});
-
-test("failed saves preserve editable renewal values and show an error", async () => {
-  apiMock.put.mockRejectedValue(new Error("Conflict"));
-  mount();
-  await screen.findByRole("button", { name: "Save renewal" });
-  fireEvent.change(screen.getByLabelText(/Reason for this update/), {
-    target: { value: "Keep my update reason" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save renewal" }));
-  expect(await screen.findByText("Save failed")).toBeInTheDocument();
-  expect(screen.getByLabelText(/Reason for this update/)).toHaveValue(
-    "Keep my update reason",
-  );
+  fireEvent.click(await screen.findByRole("button", { name: "Create Service contract draft" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Create Service contract draft" }));
+  expect(dialog.getByLabelText("Service start date")).toHaveValue("2027-01-01");
+  fireEvent.click(dialog.getByRole("checkbox", { name: "South branch" }));
+  fireEvent.change(dialog.getByLabelText("Service contract number"), { target: { value: "SERVICE-NORTH" } });
+  fireEvent.change(dialog.getByLabelText("Service contract name"), { target: { value: "North Service" } });
+  fireEvent.change(dialog.getByLabelText("Service end date"), { target: { value: "2027-12-31" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Create and link draft" }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith("/contracts/2/renewal-opportunities/3/service-draft", {
+    contract_number: "SERVICE-NORTH", name: "North Service",
+    start_date: "2027-01-01", end_date: "2027-12-31", coverage_ids: [10], version: 1,
+  }));
 });

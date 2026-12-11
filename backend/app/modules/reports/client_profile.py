@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
 from app.core.clock import server_now, server_timezone
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.client_portal.routes import portal_contract_insights
 from app.modules.clients.models import (
@@ -33,6 +33,8 @@ from app.modules.clients.models import (
     ServiceCatalogItem,
 )
 from app.modules.contracts.models import BusinessCalendarDay, Contract
+from app.modules.clients.routes import require_client_hours_access
+from app.modules.clients.working_hours import WORKING_HOUR_SOURCES, working_hours_for_period
 from app.modules.iam.models import AuditLog, User
 from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
 from app.modules.service_checklists.models import (
@@ -100,7 +102,12 @@ def _add_panel_title(document: Any, title: str) -> None:
     run.font.color.rgb = RGBColor.from_string(NAVY)
 
 
-def _add_kpi_cards(document: Any, metrics: dict[str, Any]) -> None:
+def _format_working_hours(minutes: int) -> str:
+    hours, remainder = divmod(minutes, 60)
+    return f"{hours}h {remainder}m" if remainder else f"{hours}h"
+
+
+def _add_kpi_cards(document: Any, metrics: dict[str, Any], working_hours: dict | None) -> None:
     cards = (
         ("Total tickets", metrics.get("total_requests", 0)),
         (
@@ -111,10 +118,11 @@ def _add_kpi_cards(document: Any, metrics: dict[str, Any]) -> None:
         ),
         ("SLA breaches", metrics.get("sla_breached", 0)),
         ("Critical incidents", metrics.get("critical_incidents", 0)),
-        ("Business hours saved", metrics.get("saved_business_hours", 0)),
+        ("SLA time saved (h)", metrics.get("saved_business_hours", 0)),
         ("Services provided", metrics.get("services_provided", 0)),
-        ("Total working hours", metrics.get("total_working_hours", 0)),
     )
+    if working_hours is not None:
+        cards += (("Total working hours", _format_working_hours(working_hours["total_minutes"])),)
     table = document.add_table(rows=3, cols=3)
     for index, (label, value) in enumerate(cards):
         cell = table.cell(index // 3, index % 3)
@@ -401,16 +409,16 @@ def client_profile_data(
             )
         )
     )
-    working_hours = round(
-        sum(
-            max(0.0, (item.ends_at - item.starts_at).total_seconds() / 3600)
-            * max(1, assignee_counts[item.id])
-            for item in completed_operations
-        ),
-        1,
-    )
-    ticket_working_hours = round(float(metrics.get("spent_business_hours") or 0), 1)
-    total_working_hours = round(ticket_working_hours + working_hours, 1)
+    try:
+        require_client_hours_access(db, actor, client_id)
+    except (AuthorizationError, NotFoundError):
+        effort_sources: dict[str, int] = {}
+    else:
+        effort = working_hours_for_period(db, client_id, date_from.year, date_from, date_to)
+        effort_sources = cast(dict[str, int], effort["sources"])
+    working_hours = round(effort_sources.get("OPERATIONS", 0) / 60, 1)
+    ticket_working_hours = round(effort_sources.get("TICKET_WORKLOGS", 0) / 60, 1)
+    total_working_hours = round(sum(effort_sources.values()) / 60, 1)
     delivered_tickets = [
         item
         for item in tickets
@@ -625,21 +633,18 @@ def client_profile_data(
         for item in tickets
         if item.id in closed_ticket_ids and item.id in sla_results
     ]
-    operation_work_rows = [
+    effort_rows = [
         {
-            "source": "Internal operation",
-            "reference": f"Operation #{item.id}",
-            "description": item.title,
-            "service": item.operation_type.replace("_", " ").title(),
-            "hours": round(
-                max(0.0, (item.ends_at - item.starts_at).total_seconds() / 3600)
-                * max(1, assignee_counts[item.id]),
-                2,
-            ),
+            "source": "Internal operation" if source == "OPERATIONS" else WORKING_HOUR_SOURCES[source],
+            "reference": "Selected reporting period",
+            "description": WORKING_HOUR_SOURCES[source],
+            "service": None,
+            "hours": round(minutes / 60, 2),
             "saved_hours": None,
-            "route": f"/internal-operations?client_id={client_id}&date_from={date_from}&date_to={date_to}&status=COMPLETED",
+            "route": f"/internal-operations?client_id={client_id}&date_from={date_from}&date_to={date_to}&status=COMPLETED"
+            if source == "OPERATIONS" else None,
         }
-        for item in completed_operations
+        for source, minutes in effort_sources.items() if minutes > 0
     ]
     return {
         **base,
@@ -758,12 +763,10 @@ def client_profile_data(
             },
             "total_working_hours": {
                 "title": "Total working hours",
-                "definition": "Accountable ticket business hours plus completed operation duration multiplied by assigned engineers.",
-                "total": round(
-                    sum(float(row["hours"] or 0) for row in sla_rows + operation_work_rows), 1
-                ),
+                "definition": "Approved worklogs and other recorded client effort, including applicable historical allocations.",
+                "total": total_working_hours,
                 "unit": "hours",
-                "rows": sla_rows + operation_work_rows,
+                "rows": effort_rows,
             },
         },
         "previous_period": {
@@ -868,7 +871,8 @@ def build_client_profile_docx(data: dict[str, Any]) -> io.BytesIO:
     right.paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
 
     document.add_paragraph()
-    _add_kpi_cards(document, metrics)
+    working_hours = data.get("working_hours")
+    _add_kpi_cards(document, metrics, working_hours)
     _add_panel_title(document, "Client delivery lifecycle")
     lifecycle = cast(dict[str, dict[str, Any]], data["lifecycle"])
     lifecycle_table = document.add_table(rows=1, cols=3)
@@ -988,11 +992,77 @@ def build_client_profile_docx(data: dict[str, Any]) -> io.BytesIO:
                 "In-hours / out-of-hours tickets",
                 f"{metrics['in_hours_tickets']} / {metrics['out_of_hours_tickets']}",
             ),
-            ("Ticket spent business hours", metrics["ticket_working_hours"]),
-            ("Operation engineer-hours", metrics["operation_working_hours"]),
-            ("Combined working hours", metrics["total_working_hours"]),
         ],
     )
+    _add_panel_title(document, "Ticket SLA business hours")
+    document.add_paragraph(
+        "SLA time measures how long eligible closed tickets took to resolve on the SLA business calendar. "
+        "The ticket count covers tickets opened in the selected dates."
+    )
+    _add_key_values(document, [
+        ("Eligible closed tickets evaluated", metrics.get("sla_evaluated", 0)),
+        ("SLA target time (h)", metrics.get("sla_target_business_hours", 0)),
+        ("SLA time used (h)", metrics.get("spent_business_hours", 0)),
+        ("SLA time saved (h)", metrics.get("saved_business_hours", 0)),
+    ])
+    document.add_paragraph("SLA time saved is the target time minus the time used. Negative values show time over target.")
+    if working_hours is not None:
+        _add_panel_title(document, "Working hours breakdown")
+        document.add_paragraph("Working hours measure time spent on client work and include any historical allocations for the selected dates.")
+        _add_key_values(document, [
+            (label, _format_working_hours(working_hours["categories"][category]))
+            for category, label in (
+                ("SUPPORT", "Support"), ("MEETINGS", "Meetings"),
+                ("CUSTOMIZATION", "Customization"), ("IMPLEMENTATION", "Implementation"),
+                ("DEVELOPMENT", "Development"), ("INVESTIGATION", "Investigation"),
+            )
+        ])
+        source_rows = [
+            (label, _format_working_hours(minutes))
+            for source, label in WORKING_HOUR_SOURCES.items()
+            if (minutes := working_hours.get("sources", {}).get(source, 0)) > 0
+        ]
+        if source_rows:
+            _add_panel_title(document, "Where the hours came from")
+            _add_key_values(document, source_rows)
+        _add_panel_title(document, "Working hours detail")
+        if entries := working_hours.get("entries"):
+            table = document.add_table(rows=1, cols=5)
+            table.style = "Light Shading Accent 1"
+            header_row = table.rows[0]
+            header_row._tr.get_or_add_trPr().append(OxmlElement("w:tblHeader"))
+            for cell, label in zip(
+                header_row.cells, ("Category", "Work date", "Source", "Reference", "Time"), strict=True,
+            ):
+                cell.text = label
+                _shade(cell, NAVY)
+                paragraph = cell.paragraphs[0]
+                paragraph.paragraph_format.keep_with_next = True
+                paragraph.runs[0].font.color.rgb = RGBColor(255, 255, 255)
+            for entry in entries:
+                row = table.add_row()
+                row._tr.get_or_add_trPr().append(OxmlElement("w:cantSplit"))
+                values = (
+                    entry["category"].title(), str(entry["work_date"] or "Historical total"),
+                    WORKING_HOUR_SOURCES[entry["source"]], entry["reference"] or "—",
+                    _format_working_hours(entry["minutes"]),
+                )
+                for cell, value in zip(row.cells, values, strict=True):
+                    cell.text = value
+                row.cells[-1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        else:
+            document.add_paragraph("No working hours were recorded for this period.")
+        if working_hours["historical"]:
+            document.add_paragraph("Includes confirmed historical hours for the selected period.")
+        if working_hours.get("estimated"):
+            document.add_paragraph(
+                "Includes estimated monthly allocations of confirmed historical hours. "
+                "Estimates are recorded at month end or on the import date for the final month."
+            )
+        for cutoff in working_hours["historical_excluded_through"]:
+            document.add_paragraph(
+                f"The imported totals have no daily breakdown. Select {cutoff.year}-01-01 through {cutoff} to include them."
+            )
     _add_panel_title(document, "Contracts and coverage")
     for contract in cast(list[dict[str, Any]], data["contracts"]):
         document.add_paragraph(
@@ -1043,6 +1113,14 @@ def export_client_profile(
     actor: User = Depends(require_permission("report.export")),
 ) -> StreamingResponse:
     data = client_profile_data(db, client_id, date_from, date_to, actor)
+    try:
+        require_client_hours_access(db, actor, client_id)
+    except (AuthorizationError, NotFoundError):
+        pass
+    else:
+        data["working_hours"] = working_hours_for_period(
+            db, client_id, date_from.year, date_from, date_to, include_entries=True, portal=True,
+        )
     db.add(
         AuditLog(
             actor_user_id=actor.id,

@@ -283,6 +283,7 @@ class Ticket(Base):
     product_module_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("product_modules.id"))
     environment_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("environments.id"))
     service_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("service_catalog_items.id"))
+    estimated_effort_minutes: Mapped[int | None] = mapped_column(Integer)
     category_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("ticket_categories.id"))
     subcategory_id: Mapped[int | None] = mapped_column(
         IdType, ForeignKey("ticket_subcategories.id")
@@ -534,6 +535,7 @@ class TicketWorklog(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     duration_minutes: Mapped[int] = mapped_column(Integer)
+    work_category: Mapped[str | None] = mapped_column(String(20))
     notes: Mapped[str] = mapped_column(String(2000))
     status: Mapped[str] = mapped_column(String(20), default="DRAFT")
     approved_by_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))

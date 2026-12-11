@@ -14,6 +14,7 @@ from app.modules.iam.service import effective_permissions
 from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
 from app.modules.knowledge_base.models import Article
 from app.modules.kpis.models import KpiReview, KpiTemplate
+from app.modules.tickets.inquiry import inquiry_sla_exempt
 from app.modules.tickets.models import (
     Ticket,
     TicketFollower,
@@ -140,7 +141,7 @@ def calculate_metrics(db: Session, user_id: int, start: datetime, end: datetime)
     resolved_codes = {"RESOLVED", "CLOSED"}
     resolved = sum(statuses.get(item.status_id) in resolved_codes for item in tickets)
     priority_points = sum({"P1": 4, "P2": 3, "P3": 2, "P4": 1}.get(item.priority, 1) for item in tickets)
-    clocks = list(db.scalars(select(TicketSlaClock).where(TicketSlaClock.ticket_id.in_(ticket_ids or [-1]))))
+    clocks = list(db.scalars(select(TicketSlaClock).where(TicketSlaClock.ticket_id.in_(ticket_ids or [-1]), ~inquiry_sla_exempt(TicketSlaClock.ticket_id))))
     response_clocks = [item for item in clocks if item.clock_type == "FIRST_RESPONSE" and item.state in {"COMPLETED", "BREACHED"}]
     resolution_clocks = [item for item in clocks if item.clock_type == "RESOLUTION" and item.state in {"COMPLETED", "BREACHED"}]
     def compliance(items: list[TicketSlaClock]) -> float | None:

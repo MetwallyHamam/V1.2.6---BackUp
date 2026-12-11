@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
-from app.core.clock import server_now, server_timezone
+from app.core.clock import as_server_time, server_now, server_timezone
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, NotFoundError
 from app.db.session import get_db
@@ -37,7 +37,7 @@ from app.modules.tickets.satisfaction_tokens import (
     decrypt_satisfaction_token,
     encrypt_satisfaction_token,
 )
-from app.modules.tickets.service import ensure_ticket_access
+from app.modules.tickets.service import CHANGE_DEVELOPMENT_SOURCE, ensure_ticket_access
 
 public_router = APIRouter(prefix="/public/ticket-updates", tags=["public ticket updates"])
 management_router = APIRouter(prefix="/tickets", tags=["tickets"])
@@ -112,6 +112,8 @@ def issue_live_update_link(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    if ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE:
+        raise ConflictError("INTERNAL_CHANGE_WORK_ITEM", "Generate the live update link from the parent Change Request.")
     selected_contact_id = data.contact_id or ticket.requester_contact_id
     contact = db.get(Contact, selected_contact_id) if selected_contact_id else None
     if contact and not contact_belongs_to_client(db, contact, ticket.client_id):
@@ -271,26 +273,45 @@ def read_live_update(token: str, db: Session = Depends(get_db)) -> dict[str, obj
             }
         )
     flow.sort(key=lambda item: item["reached_at"])
+    from app.modules.service_management.lifecycle import GUIDED_CHANGE_LABELS
+    from app.modules.service_management.models import ChangeRequestDetail, ChangeRequestStatusHistory
+
+    change = db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket.id))
+    guided = change is not None and change.change_status in GUIDED_CHANGE_LABELS
+    current_status_code = status.code if status else None
+    current_status_name = status.name if status else None
+    updated_at = ticket.updated_at
+    if change is not None and guided:
+        current_status_code = change.change_status
+        current_status_name = GUIDED_CHANGE_LABELS[change.change_status]
+        updated_at = change.updated_at
+        milestones = db.execute(select(ChangeRequestStatusHistory.to_status, ChangeRequestStatusHistory.changed_at)
+            .where(ChangeRequestStatusHistory.change_request_id == change.id)
+            .order_by(ChangeRequestStatusHistory.changed_at, ChangeRequestStatusHistory.id))
+        flow = [{"code": "CREATED", "name": "Created", "reached_at": change.created_at, "description": None}]
+        flow.extend({"code": code, "name": GUIDED_CHANGE_LABELS[code], "reached_at": at, "description": None}
+                    for code, at in milestones if code in GUIDED_CHANGE_LABELS)
     satisfaction_state, satisfaction = _satisfaction_state(
         db, ticket, status.code if status else None
     )
     return {
         "ticket_number": ticket.ticket_number,
         "subject": ticket.subject,
-        "description": ticket.description,
+        "description": "" if guided else ticket.description,
         "client_name": client.name if client else None,
-        "status": status.name if status else None,
-        "status_code": status.code if status else None,
+        "status": current_status_name,
+        "status_code": current_status_code,
+        "change_request_workflow": guided,
         "closed_poll_seconds": _closed_poll_seconds(db),
         "priority": ticket.priority,
         "created_at": ticket.created_at,
-        "updated_at": ticket.updated_at,
+        "updated_at": updated_at,
         "resolved_at": ticket.resolved_at,
         "closed_at": ticket.closed_at,
         "resolution_seconds": int(
             (
-                (ticket.resolved_at or ticket.closed_at or server_now())
-                - ticket.created_at.replace(tzinfo=server_timezone())
+                as_server_time(ticket.resolved_at or ticket.closed_at or server_now())
+                - as_server_time(ticket.created_at)
             ).total_seconds()
         ),
         "status_flow": flow,
@@ -300,7 +321,7 @@ def read_live_update(token: str, db: Session = Depends(get_db)) -> dict[str, obj
                 "occurred_at": escalation_at,
                 "description": "Additional support attention was requested for this ticket.",
             }
-            if escalation_at
+            if escalation_at and not guided
             else None
         ),
         "satisfaction": {

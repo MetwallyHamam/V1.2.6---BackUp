@@ -9,18 +9,25 @@ import { ContractTypesPanel } from './ContractTypesPanel'
 import { ContractLifecycleBoard } from './ContractLifecycleBoard'
 import { VisitTypesPanel } from './VisitTypesPanel'
 import { ContractNotificationSettings } from './ContractNotificationSettings'
+import { ContractClientCoveragePage } from './ContractClientCoveragePage'
+import { ContractCoverageRequestsPage } from './ContractCoverageRequestsPage'
 
-export type ContractWorkspaceSection = 'lifecycle' | 'contracts' | 'types' | 'templates' | 'sla-templates' | 'visit-types' | 'notifications'
+export type ContractWorkspaceSection = 'lifecycle' | 'contracts' | 'types' | 'templates' | 'sla-templates' | 'visit-types' | 'notifications' | 'client-coverage' | 'coverage-requests'
 
-export function resolveContractWorkspaceSection(requested: string | null, canViewContracts: boolean, canViewTemplates: boolean, canManageNotifications = false): ContractWorkspaceSection {
+export function resolveContractWorkspaceSection(requested: string | null, canViewContracts: boolean, canViewTemplates: boolean, canManageNotifications = false, canViewVisitTypes = false, canViewClientCoverage = false, canReviewCoverage = false): ContractWorkspaceSection | false {
+  if (requested === 'coverage-requests' && canViewContracts && canViewClientCoverage && canReviewCoverage) return 'coverage-requests'
+  if (requested === 'client-coverage' && canViewContracts && canViewClientCoverage) return 'client-coverage'
   if (requested === 'notifications' && canManageNotifications) return 'notifications'
   if (requested === 'lifecycle' && canViewContracts) return 'lifecycle'
-  if (requested === 'visit-types' && canViewContracts) return 'visit-types'
+  if (requested === 'visit-types' && canViewVisitTypes) return 'visit-types'
   if (requested === 'templates' && canViewTemplates) return 'templates'
   if (requested === 'types' && canViewContracts) return 'types'
   if (requested === 'sla-templates' && canViewContracts) return 'sla-templates'
   if (requested === 'contracts' && canViewContracts) return 'contracts'
-  return canViewContracts ? 'lifecycle' : 'templates'
+  if (canViewContracts) return 'lifecycle'
+  if (canViewTemplates) return 'templates'
+  if (canViewVisitTypes) return 'visit-types'
+  return canManageNotifications ? 'notifications' : false
 }
 
 export function ContractWorkspacePage() {
@@ -28,10 +35,13 @@ export function ContractWorkspacePage() {
   const { hasPermission } = useAuth()
   const [searchParams, setSearchParams] = useSearchParams()
   const canViewContracts = hasPermission('contract.view')
+  const canViewClientCoverage = hasPermission('client.view')
+  const canReviewCoverage = hasPermission('contract.manage')
   const canViewTemplates = hasPermission('contract.template.view')
   const canManageNotifications = hasPermission('contract.notification_rules.manage')
+  const canViewVisitTypes = hasPermission('visit.entitlement.view')
   const requestedSection = searchParams.get('section') ?? (searchParams.has('contract_id') ? 'contracts' : null)
-  const section = resolveContractWorkspaceSection(requestedSection, canViewContracts, canViewTemplates, canManageNotifications)
+  const section = resolveContractWorkspaceSection(requestedSection, canViewContracts, canViewTemplates, canManageNotifications, canViewVisitTypes, canViewClientCoverage, canReviewCoverage)
 
   const selectSection = (nextSection: ContractWorkspaceSection) => {
     setSearchParams(current => {
@@ -57,20 +67,24 @@ export function ContractWorkspacePage() {
       <Tabs value={section} onChange={(_, value: ContractWorkspaceSection) => selectSection(value)} variant="scrollable" scrollButtons="auto" aria-label={t('contractWorkspace.navigation')}>
         {canViewContracts && <Tab value="lifecycle" label="Lifecycle board" />}
         {canViewContracts && <Tab value="contracts" label={t('contractWorkspace.contractsSla')} />}
+        {canViewContracts && canViewClientCoverage && <Tab value="client-coverage" label="Client coverage" />}
+        {canViewContracts && canViewClientCoverage && canReviewCoverage && <Tab value="coverage-requests" label="Coverage requests" />}
         {canViewContracts && <Tab value="types" label={t('contractTypes.title')} />}
         {canViewTemplates && <Tab value="templates" label={t('contractWorkspace.templates')} />}
         {canViewContracts && <Tab value="sla-templates" label="SLA templates" />}
-        {canViewContracts && <Tab value="visit-types" label="Visit types" />}
+        {canViewVisitTypes && <Tab value="visit-types" label="Visit types" />}
         {canManageNotifications && <Tab value="notifications" label="Notifications" />}
       </Tabs>
     </Paper>
-    {!canViewContracts && !canViewTemplates && <Alert severity="warning">{t('contractWorkspace.accessDenied')}</Alert>}
+    {!section && <Alert severity="warning">{t('contractWorkspace.accessDenied')}</Alert>}
     {section === 'lifecycle' && canViewContracts && <ContractLifecycleBoard />}
     {section === 'contracts' && canViewContracts && <ContractsPage embedded />}
+    {section === 'client-coverage' && canViewContracts && canViewClientCoverage && <ContractClientCoveragePage />}
+    {section === 'coverage-requests' && <ContractCoverageRequestsPage />}
     {section === 'types' && canViewContracts && <Paper variant="outlined" sx={{ p:2 }}><ContractTypesPanel canManage={hasPermission('contract.manage')} /></Paper>}
     {section === 'templates' && canViewTemplates && <ContractTemplatesPage embedded />}
     {section === 'sla-templates' && canViewContracts && <SlaTemplatesPage />}
-    {section === 'visit-types' && canViewContracts && <Paper variant="outlined" sx={{ p:2 }}><VisitTypesPanel canManage={hasPermission('visit.entitlement.manage')} /></Paper>}
+    {section === 'visit-types' && canViewVisitTypes && <Paper variant="outlined" sx={{ p:2 }}><VisitTypesPanel canManage={hasPermission('visit.entitlement.manage')} /></Paper>}
     {section === 'notifications' && canManageNotifications && <ContractNotificationSettings />}
   </Box>
 }

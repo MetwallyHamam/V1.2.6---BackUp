@@ -17,7 +17,7 @@ from app.modules.contracts.models import (
     SlaTarget,
 )
 from app.modules.contracts.schemas import RenewalOpportunityUpdate
-from app.modules.contracts.service import CONTEXT_FIELDS
+from app.modules.contracts.service import CONTEXT_FIELDS, validate_warranty_service_activation
 from app.modules.iam.models import User
 from app.modules.notifications.models import Notification
 from app.modules.visits.models import ClientVisitEntitlement
@@ -220,6 +220,7 @@ def apply_renewal_update(
         task.completed_at = item.closed_at
     # Signing a future renewal must not remove the current term's entitlement.
     if closing and successor:
+        validate_warranty_service_activation(db, successor)
         successor.status = "ACTIVE"
     if closing and contract.end_date < server_today():
         contract.status, contract.is_active = "EXPIRED", False

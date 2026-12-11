@@ -1,4 +1,5 @@
 from datetime import UTC, date, datetime
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, true
@@ -7,13 +8,25 @@ from sqlalchemy.orm import Session
 
 from app.modules.clients.models import Client, ClientStatus
 from app.modules.contracts.models import BusinessCalendar, Contract, ContractClientLink
-from app.modules.iam.models import User
+from app.modules.iam.models import Permission, User, UserPermissionOverride
 from app.modules.shifts.models import Shift, ShiftType
 from app.modules.visits.models import (
     ClientVisitEntitlement,
     VisitEntitlementLedgerEntry,
     VisitType,
 )
+from app.modules.visits.routes import lock_visit_entitlement
+
+
+def test_ledger_lock_is_present_in_sql_server_statement() -> None:
+    db = Mock(spec=Session)
+    db.scalar.return_value = 1
+
+    lock_visit_entitlement(db, 1)
+
+    statement = db.scalar.call_args.args[0]
+    sql = str(statement.compile(dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "WITH (UPDLOCK, HOLDLOCK)" in sql
 
 
 def test_visit_type_active_filter_is_sql_server_safe() -> None:
@@ -299,6 +312,7 @@ def test_completion_consumes_once_and_reopen_compensates(
         },
     )
     assert completed.status_code == 200, completed.text
+    completion_version = completed.json()["version"]
     repeated = client.post(
         f"/api/v1/visits/occurrences/{occurrence['id']}/complete",
         headers=admin_headers,
@@ -308,16 +322,17 @@ def test_completion_consumes_once_and_reopen_compensates(
             "actual_ended_at": "2026-03-20T11:00:00+00:00",
             "outcome_code": "SUCCESSFUL",
             "result": "Preventive checks completed.",
-            "expected_version": 2,
+            "expected_version": 1,
         },
     )
     assert repeated.status_code == 200
+    assert repeated.json()["version"] == completion_version
     database.expire_all()
     count = database.scalar(
         select(func.count())
         .select_from(VisitEntitlementLedgerEntry)
         .where(
-            VisitEntitlementLedgerEntry.idempotency_key == f"visit-completion:{occurrence['id']}"
+            VisitEntitlementLedgerEntry.idempotency_key == f"visit-completion:{occurrence['id']}:v1"
         )
     )
     assert count == 1
@@ -337,6 +352,65 @@ def test_completion_consumes_once_and_reopen_compensates(
         ).json()["remaining"]
         == 4
     )
+
+
+    corrected = client.post(
+        f"/api/v1/visits/occurrences/{occurrence['id']}/complete",
+        headers=admin_headers,
+        json={
+            "actual_visit_date": "2026-03-20",
+            "actual_started_at": "2026-03-20T09:00:00+00:00",
+            "actual_ended_at": "2026-03-20T11:00:00+00:00",
+            "outcome_code": "SUCCESSFUL",
+            "result": "Corrected evidence.",
+            "expected_version": reopened.json()["version"],
+        },
+    )
+    assert corrected.status_code == 200, corrected.text
+    summary = client.get(
+        f"/api/v1/visits/entitlements/{item['id']}/summary", headers=admin_headers
+    ).json()
+    assert summary["remaining"] == 3
+
+
+def test_contract_updates_preserve_visit_terms_and_block_suspended_bookings(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    item = _entitlement(client, admin_headers, database)
+    contract_url = f"/api/v1/contracts/{item['contract_id']}"
+    generation_url = f"/api/v1/visits/entitlements/{item['id']}/generate"
+    shortened = client.patch(contract_url, headers=admin_headers, json={"end_date": "2026-06-01"})
+    assert shortened.status_code == 409, shortened.text
+    assert shortened.json()["error"]["code"] == "CONTRACT_DATES_CONFLICT_WITH_VISITS"
+
+    contract = database.get(Contract, item["contract_id"])
+    assert contract is not None
+    template = client.post(
+        "/api/v1/contract-templates", headers=admin_headers,
+        json={"name": "Short term", "calendar_id": contract.calendar_id, "default_duration_months": 6},
+    )
+    assert template.status_code == 201, template.text
+    applied = client.post(
+        f"{contract_url}/apply-template", headers=admin_headers,
+        json={
+            "template_id": template.json()["id"],
+            "expected_template_version": template.json()["version"],
+            "sections": ["DURATION"],
+            "reason": "Review a shorter term.",
+        },
+    )
+    assert applied.status_code == 409, applied.text
+    assert applied.json()["error"]["code"] == "CONTRACT_DATES_CONFLICT_WITH_VISITS"
+
+    extended = client.patch(contract_url, headers=admin_headers, json={"end_date": "2027-01-31"})
+    assert extended.status_code == 200, extended.text
+    assert client.post(generation_url, headers=admin_headers).status_code == 200
+
+    suspended = client.patch(contract_url, headers=admin_headers, json={"status": "SUSPENDED"})
+    assert suspended.status_code == 200, suspended.text
+    denied = client.post(generation_url, headers=admin_headers)
+    assert denied.status_code == 409, denied.text
+    assert denied.json()["error"]["code"] == "VISIT_ENTITLEMENT_NOT_AVAILABLE"
 
 
 def test_visit_planner_checks_shift_and_visit_overlap(
@@ -389,6 +463,46 @@ def test_visit_planner_checks_shift_and_visit_overlap(
     )
     assert overridden.status_code == 200, overridden.text
     assert "VISIT_OVERLAP" in overridden.json()["assignments"][0]["conflict_codes"]
+
+
+def test_visit_assignment_grant_is_separate_from_rescheduling(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    item = _entitlement(client, admin_headers, database)
+    occurrence = client.post(
+        f"/api/v1/visits/entitlements/{item['id']}/generate", headers=admin_headers
+    ).json()[0]
+    actor = database.scalar(select(User).where(User.username == "admin"))
+    assign_permission = database.scalar(select(Permission).where(Permission.code == "visit.assign"))
+    assert actor is not None and assign_permission is not None
+    denial = UserPermissionOverride(
+        user_id=actor.id, permission_id=assign_permission.id, effect="DENY", reason="Scheduler only",
+    )
+    database.add(denial)
+    database.commit()
+    path = f"/api/v1/visits/occurrences/{occurrence['id']}/schedule"
+    payload = {
+        "starts_at": "2026-02-10T09:00:00+00:00",
+        "ends_at": "2026-02-10T11:00:00+00:00",
+        "timezone": "UTC", "user_ids": [actor.id], "expected_version": occurrence["version"],
+    }
+    denied = client.post(path, headers=admin_headers, json=payload)
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["error"]["details"]["required_permission"] == "visit.assign"
+    database.delete(denial)
+    database.commit()
+    assigned = client.post(path, headers=admin_headers, json=payload)
+    assert assigned.status_code == 200, assigned.text
+    database.add(UserPermissionOverride(
+        user_id=actor.id, permission_id=assign_permission.id, effect="DENY", reason="Scheduler only",
+    ))
+    database.commit()
+    rescheduled = client.post(path, headers=admin_headers, json={
+        **payload, "starts_at": "2026-02-11T09:00:00+00:00",
+        "ends_at": "2026-02-11T11:00:00+00:00", "expected_version": assigned.json()["version"],
+    })
+    assert rescheduled.status_code == 200, rescheduled.text
+    assert [row["user_id"] for row in rescheduled.json()["assignments"]] == [actor.id]
 
 
 def test_visit_schedule_without_shift_creates_approved_visit_shift(

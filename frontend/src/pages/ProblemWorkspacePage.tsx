@@ -1,3 +1,5 @@
+import { TicketOptionPicker } from "../components/TicketOptionPicker";
+import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack, AttachFile, Edit, LinkOff } from "@mui/icons-material";
 import {
   Alert,
@@ -184,27 +186,14 @@ export function ProblemWorkspacePage() {
       (await api.get<Option[]>(`/problems/${problemId}/root-causes`)).data,
     enabled: !!problem.data,
   });
-  const ticketOptions = useQuery({
-    queryKey: ["problem-ticket-options"],
-    queryFn: async () =>
-      (await api.get<Option[]>("/tickets", { params: { limit: 200 } })).data,
-    enabled: relationOpen && relationKind === "ticket",
-  });
   const changeOptions = useQuery({
     queryKey: ["problem-change-options"],
-    queryFn: async () =>
-      (await api.get<Option[]>("/change-requests", { params: { limit: 200 } }))
-        .data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/change-requests", signal),
     enabled: relationOpen && relationKind === "change",
   });
   const knowledgeOptions = useQuery({
     queryKey: ["problem-knowledge-options"],
-    queryFn: async () =>
-      (
-        await api.get<Option[]>("/knowledge", {
-          params: { published_only: true, limit: 200 },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/knowledge", signal, { published_only: true }),
     enabled: relationOpen && relationKind === "knowledge",
   });
   const rootCauseOptions = useQuery({
@@ -348,13 +337,9 @@ export function ProblemWorkspacePage() {
     );
   const row = problem.data;
   const relationOptions =
-    relationKind === "ticket"
-      ? ticketOptions.data
-      : relationKind === "change"
-        ? changeOptions.data
-        : relationKind === "knowledge"
-          ? knowledgeOptions.data
-          : rootCauseOptions.data;
+    relationKind === "change" ? changeOptions.data
+      : relationKind === "knowledge" ? knowledgeOptions.data
+        : rootCauseOptions.data;
   const submitEdit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
@@ -876,35 +861,36 @@ export function ProblemWorkspacePage() {
                   </MenuItem>
                 )}
               </TextField>
-              <TextField
-                key={relationKind}
-                select
-                name="selected_id"
-                label={
-                  relationKind === "root_cause"
-                    ? "Root cause"
-                    : relationKind === "knowledge"
-                      ? "Published article"
-                      : relationKind === "change"
-                        ? "Change Request"
-                        : "Ticket"
-                }
-                required
-                defaultValue={relationKind === "ticket" ? [] : ""}
-                SelectProps={{ multiple: relationKind === "ticket" }}
-              >
-                {relationOptions?.map((item) => {
-                  const value =
-                    relationKind === "change" ? item.ticket_id : item.id;
-                  return (
-                    <MenuItem key={value} value={value}>
-                      {item.ticket_number
-                        ? `${item.ticket_number} · ${item.subject ?? item.title ?? ""}`
-                        : (item.name ?? item.title)}
-                    </MenuItem>
-                  );
-                })}
-              </TextField>
+              {relationKind === "ticket" ? (
+                relationOpen && <TicketOptionPicker name="selected_id" label="Ticket" multiple />
+              ) : (
+                <TextField
+                  key={relationKind}
+                  select
+                  name="selected_id"
+                  label={
+                    relationKind === "root_cause"
+                      ? "Root cause"
+                      : relationKind === "knowledge"
+                        ? "Published article"
+                        : "Change Request"
+                  }
+                  required
+                  defaultValue=""
+                >
+                  {relationOptions?.map((item) => {
+                    const value =
+                      relationKind === "change" ? item.ticket_id : item.id;
+                    return (
+                      <MenuItem key={value} value={value}>
+                        {item.ticket_number
+                          ? `${item.ticket_number} · ${item.subject ?? item.title ?? ""}`
+                          : (item.name ?? item.title)}
+                      </MenuItem>
+                    );
+                  })}
+                </TextField>
+              )}
               {relationKind === "ticket" && (
                 <TextField
                   select

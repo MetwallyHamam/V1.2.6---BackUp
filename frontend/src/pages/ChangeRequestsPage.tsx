@@ -67,6 +67,14 @@ const inputDate = (value: Date) => {
 const statuses = [
   "",
   "DETAILS_REQUIRED",
+  "CREATED",
+  "BUSINESS_REVIEW",
+  "BUSINESS_APPROVED",
+  "DEVELOPING",
+  "UAT_APPROVAL",
+  "WAITING_FOR_DEPLOYMENT",
+  "CLOSED",
+  "BUSINESS_REJECTED",
   "SUBMITTED",
   "UNDER_ASSESSMENT",
   "AWAITING_APPROVAL",
@@ -82,10 +90,8 @@ const statuses = [
   "CANCELLED",
 ];
 const transitions: Record<string, string[]> = {
-  SUBMITTED: ["UNDER_ASSESSMENT", "CANCELLED"],
   UNDER_ASSESSMENT: ["AWAITING_APPROVAL", "CANCELLED"],
   AWAITING_APPROVAL: ["APPROVED", "REJECTED", "UNDER_ASSESSMENT"],
-  APPROVED: ["PLANNED", "CANCELLED"],
   PLANNED: ["PENDING_DEPLOYMENT", "CANCELLED"],
   PENDING_DEPLOYMENT: ["IMPLEMENTING", "CANCELLED"],
   IMPLEMENTING: ["VALIDATION", "FAILED", "ROLLED_BACK"],
@@ -124,18 +130,18 @@ type BoardLane = {
   color: string;
 };
 const activeBoardLanes: BoardLane[] = [
-  { key: "INTAKE", title: "Intake", statuses: ["DETAILS_REQUIRED", "SUBMITTED"], color: "#607d8b" },
-  { key: "ASSESSMENT", title: "Assessment", statuses: ["UNDER_ASSESSMENT"], color: "#0288d1" },
-  { key: "APPROVAL", title: "Approval", statuses: ["AWAITING_APPROVAL"], color: "#ed6c02" },
-  { key: "PLANNING", title: "Planning", statuses: ["APPROVED", "PLANNED"], color: "#7b1fa2" },
-  { key: "DEPLOYMENT", title: "Deployment", statuses: ["PENDING_DEPLOYMENT", "IMPLEMENTING"], color: "#1565c0" },
-  { key: "VALIDATION", title: "Validation", statuses: ["VALIDATION"], color: "#00897b" },
-  { key: "EXCEPTIONS", title: "Exceptions", statuses: ["REJECTED", "FAILED", "ROLLED_BACK"], color: "#c62828" },
+  { key: "INTAKE", title: "Created", statuses: ["CREATED", "DETAILS_REQUIRED", "SUBMITTED"], color: "#607d8b" },
+  { key: "REVIEW", title: "Business Review", statuses: ["BUSINESS_REVIEW", "UNDER_ASSESSMENT", "AWAITING_APPROVAL"], color: "#ed6c02" },
+  { key: "APPROVED", title: "Business Approved", statuses: ["BUSINESS_APPROVED", "APPROVED", "PLANNED"], color: "#7b1fa2" },
+  { key: "DEVELOPMENT", title: "Developing", statuses: ["DEVELOPING", "IMPLEMENTING"], color: "#1565c0" },
+  { key: "VALIDATION", title: "UAT Approval", statuses: ["UAT_APPROVAL", "VALIDATION"], color: "#00897b" },
+  { key: "DEPLOYMENT", title: "Waiting for Deployment", statuses: ["WAITING_FOR_DEPLOYMENT", "PENDING_DEPLOYMENT"], color: "#5d4037" },
+  { key: "EXCEPTIONS", title: "Exceptions", statuses: ["BUSINESS_REJECTED", "REJECTED", "FAILED", "ROLLED_BACK"], color: "#c62828" },
 ];
 const closedBoardLane: BoardLane = {
   key: "CLOSED",
   title: "Closed",
-  statuses: ["COMPLETED", "CANCELLED"],
+  statuses: ["CLOSED", "COMPLETED", "CANCELLED"],
   color: "#455a64",
 };
 const label = (value?: string | null) =>
@@ -221,6 +227,11 @@ export function ChangeRequestsPage() {
           <Typography variant="h4" sx={{ flexGrow: 1 }}>
             Change Requests
           </Typography>
+          {hasPermission("ticket.create") && hasPermission("change_request.create") && (
+            <Button variant="contained" onClick={() => navigate("/change-requests/create")}>
+              New Change Request
+            </Button>
+          )}
           <Button variant="outlined" onClick={() => void exportExcel()}>
             Export Excel
           </Button>

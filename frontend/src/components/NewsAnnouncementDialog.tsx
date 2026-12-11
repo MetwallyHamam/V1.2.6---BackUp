@@ -94,7 +94,7 @@ export function NewsAnnouncementDialog() {
   const totalVotes = post.poll_options.reduce((sum, option) => sum + option.votes, 0)
   const mentionMatch = comment.match(/(?:^|\s)@([^@]*)$/)
   const mentionQuery = mentionMatch?.[1].trim().toLocaleLowerCase() ?? ''
-  const mentionOptions = mentionMatch ? (mentionCandidates.data ?? []).filter(candidate => candidate.is_active && candidate.full_name.toLocaleLowerCase().includes(mentionQuery)).slice(0, 8) : []
+  const mentionOptions = mentionMatch ? (mentionCandidates.data ?? []).filter(candidate => candidate.is_active && candidate.full_name.toLocaleLowerCase().includes(mentionQuery)) : []
   const selectMention = (candidate: MentionCandidate) => {
     const atIndex = comment.lastIndexOf('@')
     setComment(`${comment.slice(0, atIndex)}@${candidate.full_name} `)

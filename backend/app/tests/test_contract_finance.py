@@ -1,9 +1,11 @@
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.clock import server_today
 from app.modules.clients.models import Client, ClientStatus
 from app.modules.contracts.models import BusinessCalendar, Contract
 from app.modules.finance.models import ContractFinanceProfile, ContractInvoice
@@ -172,3 +174,40 @@ def test_collection_workspace_reads_legacy_invoice_values_without_response_failu
     assert row["invoice"]["status"] == "PAID"
     assert row["invoice"]["invoice_number"] == "LEGACY-1"
     assert float(row["remaining"]) == 0
+
+
+def test_paid_past_due_invoice_is_excluded_from_overdue_balance(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    contract = _contract(database)
+    url = f"/api/v1/manager-finance/contracts/{contract.id}"
+    profile = client.put(
+        f"{url}/profile", headers=admin_headers, json={"currency": "USD", "billing_model": "FIXED"},
+    )
+    assert profile.status_code == 200, profile.text
+    today = server_today()
+    base = {
+        "document_type": "INVOICE", "issued_date": str(today - timedelta(days=30)),
+        "subtotal": "100", "tax_amount": "0", "currency": "USD", "status": "ISSUED",
+        "reason": "Verify invoice-specific aging.",
+    }
+    past = client.post(f"{url}/invoices", headers=admin_headers, json={
+        **base, "idempotency_key": "aging-past-due", "due_date": str(today - timedelta(days=1)),
+    })
+    future = client.post(f"{url}/invoices", headers=admin_headers, json={
+        **base, "idempotency_key": "aging-future-due", "due_date": str(today + timedelta(days=1)),
+    })
+    assert past.status_code == future.status_code == 201
+    receipt = client.post(f"{url}/receipts", headers=admin_headers, json={
+        "idempotency_key": "aging-receipt", "receipt_reference": "AGING-TEST",
+        "received_date": str(today), "amount": "100", "currency": "USD", "status": "CONFIRMED",
+        "reason": "Pay only the past-due invoice.",
+    })
+    assert receipt.status_code == 201, receipt.text
+    allocation = client.post(f"{url}/receipts/{receipt.json()['id']}/allocations", headers=admin_headers, json={
+        "invoice_id": past.json()["id"], "amount": "100", "reason": "Settle the past-due invoice.",
+    })
+    assert allocation.status_code == 201, allocation.text
+    summary = client.get(f"{url}/summary", headers=admin_headers).json()
+    assert Decimal(summary["outstanding"]) == Decimal("100")
+    assert Decimal(summary["overdue"]) == Decimal("0")

@@ -1,12 +1,14 @@
+import { ViewKanbanOutlined, ViewListOutlined } from "@mui/icons-material";
 import {
-  Alert, Button, Drawer, LinearProgress, MenuItem, Stack, Table, TableBody, TableCell,
-  TableContainer, TableHead, TableRow, TextField, Typography,
+  Alert, Button, Chip, Drawer, LinearProgress, MenuItem, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useOutletContext, useParams, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { ProjectBoardColumns } from "../components/ProjectTeamBoard";
 import type { Project } from "./ProjectWorkspacePage";
 
 type Milestone = { id: number; name: string; status: string; due_date: string | null };
@@ -64,7 +66,7 @@ export function ProjectRevisionQueue() {
 
   return (
     <Stack spacing={2}>
-      <Typography component="h2" variant="h6">Schedule revisions</Typography>
+      <Typography component="h2" variant="h6" fontWeight={750}>Schedule revisions</Typography>
       <TextField select size="small" label="Revision status" value={status} sx={{ alignSelf: "flex-start", minWidth: 170 }}
         onChange={(event) => setStatus(event.target.value)}>
         <MenuItem value="">All statuses</MenuItem>
@@ -77,8 +79,8 @@ export function ProjectRevisionQueue() {
       {error && <Alert severity="error">{apiErrorMessage(error)}</Alert>}
       {baseline.isError && <Alert severity="warning">The schedule baseline could not be loaded.</Alert>}
       {revisions.isSuccess && !rows.length && <Typography>No matching revisions.</Typography>}
-      <TableContainer>
-        <Table size="small" aria-label="Project schedule revisions">
+      <TableContainer component={Paper} variant="outlined" tabIndex={0} role="region" aria-label="Schedule revisions table">
+        <Table size="small" aria-label="Project schedule revisions" sx={{ minWidth: 680 }}>
           <TableHead><TableRow>
             <TableCell>Work package</TableCell>
             {baseline.data && <TableCell>Baseline finish</TableCell>}
@@ -415,6 +417,7 @@ export function ProjectWorkPackagesPage() {
   const loading = plan.isPending || (canViewTasks && tasks.isPending);
   const error = plan.error ?? (canViewTasks ? tasks.error : null);
   const itemKey = params.get("item");
+  const isBoard = params.get("view") === "board";
   const selected = rows.find((row) => row.key === itemKey);
   const taskId = selected?.task?.id;
   const dependencies = useQuery({
@@ -455,7 +458,23 @@ export function ProjectWorkPackagesPage() {
 
   return (
     <Stack spacing={2}>
-      <Typography component="h2" variant="h6">Work packages</Typography>
+      <Stack direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }} justifyContent="space-between">
+        <Typography component="h2" variant="h6" fontWeight={750}>Work packages</Typography>
+        <ToggleButtonGroup size="small" value={isBoard ? "board" : "list"} exclusive aria-label="Work package layout"
+          onChange={(_, mode: "list" | "board" | null) => {
+            if (!mode) return;
+            setParams((current) => {
+              const next = new URLSearchParams(current);
+              if (mode === "board") next.set("view", mode);
+              else next.delete("view");
+              return next;
+            });
+          }}
+          sx={{ alignSelf: { xs: "flex-start", sm: "auto" }, "& .MuiToggleButton-root": { gap: 0.75, textTransform: "none" } }}>
+          <ToggleButton value="list"><ViewListOutlined fontSize="small" />List</ToggleButton>
+          <ToggleButton value="board"><ViewKanbanOutlined fontSize="small" />Board</ToggleButton>
+        </ToggleButtonGroup>
+      </Stack>
       <Stack direction={{ xs: "column", sm: "row" }} spacing={1}>
         <TextField size="small" label="Search work packages" value={search} onChange={(event) => setSearch(event.target.value)} />
         <TextField select size="small" label="Type" value={kind} onChange={(event) => setKind(event.target.value)} sx={{ minWidth: 140 }}>
@@ -470,7 +489,29 @@ export function ProjectWorkPackagesPage() {
       </Stack>
       {loading && <LinearProgress aria-label="Loading work packages" />}
       {error && <Alert severity="error">{apiErrorMessage(error)}</Alert>}
-      <TableContainer>
+      {isBoard && !!visible.length && (
+        <ProjectBoardColumns label="Work package board"
+          columns={states.filter((state) => !selectedStatus || state === selectedStatus)
+            .map((state) => ({ key: state, label: state.replaceAll("_", " "),
+              color: state === "BLOCKED" ? "warning.main" : "primary.main",
+              items: visible.filter((row) => row.status === state),
+            }))}
+          renderCard={(row) => (
+            <Paper key={row.key} variant="outlined" sx={{ p: 1.5, borderRadius: 2 }}>
+              <Stack gap={1} alignItems="flex-start">
+                <Chip size="small" variant="outlined" label={row.kind} />
+                <Button component={Link} to={itemLocation(row.key)} sx={{ p: 0, textAlign: "start", textTransform: "none", fontWeight: 750 }}>
+                  {row.label}
+                </Button>
+                <Typography variant="caption" color="text.secondary">
+                  {row.due ? `Due ${row.due.slice(0, 10)}` : "No planned finish"}
+                </Typography>
+              </Stack>
+            </Paper>
+          )} />
+      )}
+      {isBoard && !loading && !error && !visible.length && <Typography color="text.secondary">No matching work packages.</Typography>}
+      {!isBoard && <TableContainer component={Paper} variant="outlined">
         <Table size="small" aria-label="Project work packages">
           <TableHead>
             <TableRow><TableCell>Work package</TableCell><TableCell>Type</TableCell><TableCell>Status</TableCell><TableCell>Planned finish</TableCell></TableRow>
@@ -493,7 +534,7 @@ export function ProjectWorkPackagesPage() {
             )}
           </TableBody>
         </Table>
-      </TableContainer>
+      </TableContainer>}
       <Drawer anchor="right" open={Boolean(itemKey)} onClose={closeDetails}>
         <Stack role="region" aria-label="Work package details" spacing={2} sx={{ p: 3, width: { xs: "100vw", sm: 420 } }}>
           <Button onClick={closeDetails} sx={{ alignSelf: "flex-start" }}>Close details</Button>

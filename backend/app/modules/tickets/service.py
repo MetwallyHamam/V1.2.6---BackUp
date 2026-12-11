@@ -5,13 +5,13 @@ from hashlib import sha256
 from typing import Annotated, Any
 
 from pydantic import BeforeValidator
-from sqlalchemy import Integer, and_, cast, func, or_, select
+from sqlalchemy import Integer, String, and_, cast, func, literal_column, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from sqlalchemy.sql import Select
+from sqlalchemy.sql import Select, SQLColumnExpression
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.clock import server_now, server_timezone, server_today
+from app.core.clock import as_server_time, server_now, server_timezone, server_today
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.modules.clients.models import (
     Branch,
@@ -58,6 +58,8 @@ from app.modules.iam.models import AuditLog, Profile, User, UserProfile
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.notifications.ticket_creation import queue_ticket_creation_email
+from app.modules.ticket_flags.help import keep_resolution_flag_pause
+from app.modules.tickets.inquiry import INQUIRY_CLOCK_STATE, INQUIRY_INTERVAL, inquiry_sla_exempt
 from app.modules.tickets.models import (
     ResolutionOutcome,
     RootCause,
@@ -84,6 +86,7 @@ from app.modules.tickets.workflow import validate_transition
 from app.modules.uat.models import UatDefectLink
 
 SLA_EXEMPT_TICKET_TYPE_CODES = {"CHANGE_REQUEST"}
+CHANGE_DEVELOPMENT_SOURCE = "CR_DEVELOPMENT"
 
 
 def ticket_type_uses_sla(ticket_type: TicketType | None) -> bool:
@@ -189,7 +192,7 @@ def apply_first_dedicated_assignment(
     db: Session, ticket: Ticket, user_id: int | None, assigned_at: datetime
 ) -> bool:
     """Start assignment-anchored SLA clocks once, on dedicated ownership."""
-    if not is_dedicated_assignee(db, user_id):
+    if user_id is None or not is_dedicated_assignee(db, user_id):
         return False
     configured = db.get(SiteSetting, "default_assignee_user_id")
     configured_id = int(configured.value) if configured and configured.value.isdigit() else None
@@ -209,6 +212,8 @@ def apply_first_dedicated_assignment(
     previous = db.scalar(previous_query.limit(1))
     if previous is not None:
         return False
+    inquiry = db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id)))
+    running_state = INQUIRY_CLOCK_STATE if inquiry else "RUNNING"
     response = db.scalar(
         select(TicketSlaClock).where(
             TicketSlaClock.ticket_id == ticket.id,
@@ -225,7 +230,7 @@ def apply_first_dedicated_assignment(
             response.due_at = calculate_due_at(
                 db, response.calendar_id or policy.calendar_id, assigned_at, response.target_minutes
             )
-            response.state = "RUNNING"
+            response.state = running_state
     resolution = db.scalar(
         select(TicketSlaClock).where(
             TicketSlaClock.ticket_id == ticket.id,
@@ -241,7 +246,8 @@ def apply_first_dedicated_assignment(
             resolution.due_at = calculate_due_at(
                 db, policy.calendar_id, assigned_at, resolution.target_minutes
             )
-            resolution.state = "RUNNING"
+            resolution.state = running_state
+            keep_resolution_flag_pause(db, resolution)
             resolution.calculation_version = "3.0"
     return True
 
@@ -420,7 +426,7 @@ def reevaluate_ticket_sla(
     ticket_type = db.get(TicketType, ticket.ticket_type_id)
     if not ticket_type_uses_sla(ticket_type):
         for historical_clock in clocks:
-            if historical_clock.state in {"RUNNING", "PAUSED"}:
+            if historical_clock.state in {"RUNNING", "PAUSED", INQUIRY_CLOCK_STATE}:
                 historical_clock.state = "NOT_APPLICABLE"
         return
     old_snapshot = [
@@ -485,6 +491,7 @@ def reevaluate_ticket_sla(
             "The edited ticket context has no unambiguous active SLA target.",
         )
     published_version_id = current_sla_version_id(db, policy)
+    inquiry = db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id)))
     dedicated = is_dedicated_assignee(db, ticket.assigned_user_id)
     for clock_type, minutes in (
         ("FIRST_RESPONSE", target.first_response_minutes),
@@ -518,7 +525,7 @@ def reevaluate_ticket_sla(
         clock.warning_percent = target.warning_percent
         clock.started_at = effective_at
         clock.due_at = calculate_due_at(db, policy.calendar_id, effective_at, minutes)
-        clock.state = "RUNNING" if running else "PAUSED"
+        clock.state = (INQUIRY_CLOCK_STATE if inquiry else "RUNNING") if running else "PAUSED"
         clock.breached_at = None
         clock.completed_at = None
         clock.accountable_minutes = None
@@ -529,6 +536,8 @@ def reevaluate_ticket_sla(
         clock.overrun_minutes = None
         clock.outcome_calculated_at = None
         clock.calculation_version = "3.0"
+        if clock_type == "RESOLUTION":
+            keep_resolution_flag_pause(db, clock)
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -628,12 +637,14 @@ def derive_priority(impact: str, urgency: str) -> str:
 def ensure_ticket_access(db: Session, user: User, ticket: Ticket) -> None:
     access = effective_permissions(db, user)
     permissions = set(access.permissions)
-    if "ticket.view.all" in permissions:
-        return
     if user.user_type == "CLIENT_PORTAL":
+        if ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE:
+            raise AuthorizationError()
         if ticket.client_id in access.client_scope_ids:
             return
         raise AuthorizationError()
+    if "ticket.view.all" in permissions:
+        return
     if "ticket.view.own" in permissions and (
         ticket.created_by_user_id == user.id or ticket.assigned_user_id == user.id
     ):
@@ -771,14 +782,17 @@ def visible_ticket_query(
     statement = select(Ticket)
     if not include_archived:
         statement = statement.where(Ticket.archived_at.is_(None))
-    if "ticket.view.all" in permissions:
-        return statement
     if user.user_type == "CLIENT_PORTAL":
         if not access.client_scope_ids:
             return statement.where(Ticket.id == -1)
         # Branch scope controls request creation. Portal viewing represents the
         # customer account and therefore includes every ticket for that client.
-        return statement.where(Ticket.client_id.in_(access.client_scope_ids))
+        return statement.where(
+            Ticket.client_id.in_(access.client_scope_ids),
+            Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE,
+        )
+    if "ticket.view.all" in permissions:
+        return statement
     predicates = []
     if "ticket.view.own" in permissions:
         predicates.append(
@@ -810,9 +824,40 @@ def visible_ticket_query(
     return statement.where(or_(*predicates)) if predicates else statement.where(Ticket.id == -1)
 
 
+OPEN_QUEUE_STATUS_CODES = ("NEW", "TRIAGED", "ASSIGNED", "IN_PROGRESS", "REOPENED")
+
+
+def unassigned_queue_predicate(assignee: SQLColumnExpression[int | None]) -> ColumnElement[bool]:
+    shared_queue_ids = select(User.id).where(User.username_normalized == "support")
+    default_queue_ids = select(cast(SiteSetting.value, Integer)).where(
+        SiteSetting.key == "default_assignee_user_id"
+    )
+    return or_(assignee.is_(None), assignee.in_(shared_queue_ids), assignee.in_(default_queue_ids))
+
+
+def resolution_sla_risk_tickets(db: Session, now: datetime) -> Select[tuple[int]]:
+    """Select tickets whose running resolution SLA has reached 50% of its target."""
+    half_target = TicketSlaClock.target_minutes / 2
+    if db.get_bind().dialect.name == "mssql":
+        halfway = func.dateadd(literal_column("minute"), half_target, TicketSlaClock.started_at)
+        reference = now
+    else:
+        modifier = "+" + cast(half_target, String) + " minutes"
+        halfway = func.datetime(TicketSlaClock.started_at, modifier)
+        reference = func.datetime(now)
+    return select(TicketSlaClock.ticket_id).where(
+        TicketSlaClock.clock_type == "RESOLUTION",
+        TicketSlaClock.state == "RUNNING",
+        TicketSlaClock.completed_at.is_(None),
+        halfway <= reference,
+        ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
+    )
+
+
 def apply_ticket_filters(
     statement: Select[tuple[Ticket]],
     *,
+    db: Session | None = None,
     search: str | None = None,
     ticket_number: str | None = None,
     subject: str | None = None,
@@ -1027,7 +1072,7 @@ def apply_ticket_filters(
     if sla_state:
         statement = statement.where(
             Ticket.id.in_(
-                select(TicketSlaClock.ticket_id).where(TicketSlaClock.state.in_(values(sla_state)))
+                select(TicketSlaClock.ticket_id).where(TicketSlaClock.state.in_(values(sla_state)), ~inquiry_sla_exempt(TicketSlaClock.ticket_id))
             )
         )
     if open_only:
@@ -1038,32 +1083,14 @@ def apply_ticket_filters(
         statement = statement.where(
             Ticket.status_id.in_(
                 select(TicketStatus.id).where(
-                    TicketStatus.code.in_(
-                        [
-                            "NEW",
-                            "TRIAGED",
-                            "ASSIGNED",
-                            "IN_PROGRESS",
-                            "REOPENED",
-                        ]
-                    )
+                    TicketStatus.code.in_(OPEN_QUEUE_STATUS_CODES)
                 )
             )
         )
     if strictly_unassigned_only:
         statement = statement.where(Ticket.assigned_user_id.is_(None))
     elif unassigned_only:
-        shared_queue_ids = select(User.id).where(User.username_normalized == "support")
-        unassigned_predicates = [
-            Ticket.assigned_user_id.is_(None),
-            Ticket.assigned_user_id.in_(shared_queue_ids),
-            Ticket.assigned_user_id.in_(
-                select(cast(SiteSetting.value, Integer)).where(
-                    SiteSetting.key == "default_assignee_user_id"
-                )
-            ),
-        ]
-        statement = statement.where(or_(*unassigned_predicates))
+        statement = statement.where(unassigned_queue_predicate(Ticket.assigned_user_id))
     if due_soon:
         now = server_now()
         statement = statement.where(
@@ -1080,17 +1107,22 @@ def apply_ticket_filters(
         tomorrow_start = datetime.combine(
             server_today() + timedelta(days=1), time.min, tzinfo=server_timezone()
         )
+        due_today = and_(
+            Ticket.due_at > now,
+            Ticket.due_at < tomorrow_start,
+            Ticket.status_id.not_in(select(TicketStatus.id).where(
+                TicketStatus.code.in_(["PENDING_CLIENT", "PENDING_INTERNAL", "PENDING_VENDOR"])
+            )),
+        )
+        attention = (
+            due_today if db is None else or_(due_today, Ticket.id.in_(resolution_sla_risk_tickets(db, now)))
+        )
         statement = statement.where(
             Ticket.status_id.in_(select(TicketStatus.id).where(
                 TicketStatus.code.not_in(["RESOLVED", "CLOSED", "CANCELLED"])
             )),
-            Ticket.status_id.not_in(select(TicketStatus.id).where(
-                TicketStatus.code.in_(["PENDING_CLIENT", "PENDING_INTERNAL", "PENDING_VENDOR"])
-            )),
             func.coalesce(Ticket.entitlement_status, "") != "PENDING_APPROVAL",
-            Ticket.due_at.is_not(None),
-            Ticket.due_at > now,
-            Ticket.due_at < tomorrow_start,
+            attention,
         )
     if breached_only:
         now = server_now()
@@ -1102,6 +1134,7 @@ def apply_ticket_filters(
                     | TicketSlaClock.breached_at.is_not(None)
                     | (TicketSlaClock.state == "BREACHED")
                     | ((TicketSlaClock.state == "RUNNING") & (TicketSlaClock.due_at <= now)),
+                    ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
                 )
             )
         )
@@ -1223,6 +1256,11 @@ def create_ticket(
     client = db.get(Client, data.client_id)
     if not ticket_type or not ticket_type.is_active:
         raise NotFoundError("Ticket type does not exist.")
+    if data.change_request is not None:
+        if ticket_type.code != "CHANGE_REQUEST":
+            raise ConflictError("CHANGE_REQUEST_TICKET_REQUIRED", "Select the Change Request ticket type.")
+        if actor.user_type == "EMPLOYEE" and "change_request.create" not in effective_permissions(db, actor).permissions:
+            raise AuthorizationError("You do not have permission to create a Change Request.")
     if not client:
         raise NotFoundError("Client does not exist.")
     if data.request_entitlement_approval and data.submission_idempotency_key:
@@ -1264,9 +1302,12 @@ def create_ticket(
         data.source_channel = "MOSAIC" if data.source_channel == "MOSAIC" else "CLIENT_PORTAL"
     creation_fingerprint = None
     if data.creation_idempotency_key:
+        fingerprint_exclusions = {"creation_idempotency_key", "submission_idempotency_key"}
+        if actor.user_type == "EMPLOYEE" and data.change_request is None:
+            fingerprint_exclusions.add("change_request")
         creation_fingerprint = sha256(
             json.dumps(
-                data.model_dump(exclude={"creation_idempotency_key", "submission_idempotency_key"}),
+                data.model_dump(exclude=fingerprint_exclusions),
                 default=str,
                 sort_keys=True,
                 separators=(",", ":"),
@@ -1428,6 +1469,7 @@ def create_ticket(
     initial_status = db.scalar(select(TicketStatus).where(TicketStatus.code == initial_status_code))
     if not initial_status:
         raise RuntimeError(f"{initial_status_code} status is not seeded.")
+    service = db.get(ServiceCatalogItem, data.service_id) if data.service_id else None
     ticket = Ticket(
         **data.model_dump(
             exclude={
@@ -1440,7 +1482,11 @@ def create_ticket(
                 "submission_idempotency_key",
                 "creation_method",
                 "change_request",
+                "estimated_effort_minutes",
             }
+        ),
+        estimated_effort_minutes=(data.estimated_effort_minutes if actor.user_type == "EMPLOYEE" else None) or (
+            service.estimated_effort_minutes if service else None
         ),
         contract_id=entitled_contract.id if entitled_contract else None,
         entitlement_status=entitlement_status,
@@ -1451,6 +1497,25 @@ def create_ticket(
     db.add(ticket)
     db.flush()
     ticket.ticket_number = f"{ticket_type.number_prefix}-{server_now().year}-{ticket.id:06d}"
+    if data.change_request is not None:
+        from app.modules.service_management.models import ChangeRequestDetail
+
+        detail = ChangeRequestDetail(
+            ticket_id=ticket.id,
+            affected_product_id=ticket.product_id,
+            affected_module_id=ticket.product_module_id,
+            change_status="CREATED" if data.change_request.guided_workflow else "SUBMITTED",
+            **data.change_request.model_dump(exclude={"guided_workflow"}),
+        )
+        db.add(detail)
+        db.flush()
+        db.add(AuditLog(
+            actor_user_id=actor.id,
+            entity_type="ChangeRequestDetail",
+            entity_id=str(detail.id),
+            action="change_request.created_from_portal" if actor.user_type == "CLIENT_PORTAL" else "change_request.created",
+            new_values_json=json.dumps(data.change_request.model_dump(), default=str),
+        ))
     for follower in followers:
         db.add(TicketFollower(ticket_id=ticket.id, user_id=follower.id, added_by_user_id=actor.id))
     if assigned_user:
@@ -1757,6 +1822,9 @@ def create_ticket(
                 )
             )
     queue_ticket_creation_email(db, ticket, actor)
+    from app.modules.notifications.web_push import queue_ticket_push
+
+    queue_ticket_push(db, ticket)
     if not commit:
         db.flush()
         return ticket
@@ -1820,7 +1888,7 @@ def validate_change_request_ticket_transition(db: Session, ticket: Ticket, targe
         return
     allowed_change_states = {
         "RESOLVED": {"COMPLETED"},
-        "CLOSED": {"COMPLETED"},
+        "CLOSED": {"COMPLETED", "CLOSED"},
         "CANCELLED": {"CANCELLED", "REJECTED"},
     }.get(target_code)
     if allowed_change_states and change.change_status not in allowed_change_states:
@@ -2370,11 +2438,21 @@ def complete_sla_clocks(
         if clock.clock_type == "FIRST_RESPONSE":
             policy = db.get(SlaPolicy, clock.policy_id)
             if policy is not None:
-                clock.actual_response_minutes = calculate_working_minutes(
-                    db,
-                    clock.calendar_id or policy.calendar_id,
-                    clock.started_at.replace(tzinfo=clock.started_at.tzinfo or server_timezone()),
-                    completed_at.replace(tzinfo=completed_at.tzinfo or server_timezone()),
+                calendar_id = clock.calendar_id or policy.calendar_id
+                start = as_server_time(clock.started_at)
+                end = as_server_time(completed_at)
+                inquiry_minutes = sum(
+                    calculate_working_minutes(
+                        db, calendar_id, max(start, as_server_time(interval.started_at)),
+                        min(end, as_server_time(interval.ended_at or end)),
+                    )
+                    for interval in db.scalars(select(TicketSlaInterval).where(
+                        TicketSlaInterval.ticket_id == ticket.id,
+                        TicketSlaInterval.interval_type == INQUIRY_INTERVAL,
+                    ))
+                )
+                clock.actual_response_minutes = max(
+                    0, calculate_working_minutes(db, calendar_id, start, end) - inquiry_minutes,
                 )
     resolution_clock = next((clock for clock in clocks if clock.clock_type == "RESOLUTION"), None)
     if resolution_clock is not None:
@@ -2406,7 +2484,7 @@ def restart_resolution_sla(db: Session, ticket: Ticket) -> None:
     restarted_at = server_now()
     clock.started_at = restarted_at
     clock.due_at = calculate_due_at(db, policy.calendar_id, restarted_at, clock.target_minutes)
-    clock.state = "RUNNING"
+    clock.state = INQUIRY_CLOCK_STATE if db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id))) else "RUNNING"
     clock.breached_at = None
     clock.completed_at = None
     clock.accountable_minutes = None
@@ -2416,6 +2494,7 @@ def restart_resolution_sla(db: Session, ticket: Ticket) -> None:
     clock.saved_minutes = None
     clock.overrun_minutes = None
     clock.outcome_calculated_at = None
+    keep_resolution_flag_pause(db, clock)
 
 
 def archive_resolution_before_reopen(
@@ -2512,7 +2591,7 @@ def synchronize_escalation_parent(
     parent ticket's assigned engineer receives resolution/closure attribution, with
     the actual child closer retained in the audit payload.
     """
-    if child.escalation_parent_ticket_id is None:
+    if child.escalation_parent_ticket_id is None or child.source_channel == CHANGE_DEVELOPMENT_SOURCE:
         return None
     parent = db.get(Ticket, child.escalation_parent_ticket_id)
     if not parent:

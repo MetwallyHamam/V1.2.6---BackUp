@@ -1,4 +1,5 @@
 import { serverDateInput } from "../utils/serverTime";
+import { ClientWorkingHours } from "../components/ClientWorkingHours";
 import { ArrowBack, Download, Insights, OpenInNew } from "@mui/icons-material";
 import { ClientLifecycleOverview, type ClientLifecycle } from "../components/ClientLifecycleOverview";
 import {
@@ -30,6 +31,7 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
+import { useClientCustomerStructure } from "../components/useClientCustomerStructure";
 import { useAuth } from "../auth/AuthContext";
 import { ClientFinanceStatementPanel } from "./ClientFinanceStatementPanel";
 
@@ -370,6 +372,12 @@ export function ClientProfilePage() {
       ).data,
     enabled: Boolean(id),
   });
+  const clientDetails = useQuery({
+    queryKey: ["client", id],
+    enabled: Boolean(id && profile.data && hasPermission("client.view")),
+    queryFn: async () => (await api.get<{ organization_id?: number | null }>(`/clients/${id}`)).data,
+  });
+  const customerStructure = useClientCustomerStructure(clientDetails.data?.organization_id);
   const open = (url?: string) => {
     if (url) navigate(url);
   };
@@ -391,15 +399,21 @@ export function ClientProfilePage() {
   const p = profile.data,
     m = p.metrics,
     c = p.client,
+    metricDetails: Record<string, { label: string; detail: string; unit?: string }> = {
+      total_requests: { label: "Tickets created", detail: "Number of tickets opened in the selected dates." },
+      sla_target_business_hours: { label: "SLA target time", detail: "Combined resolution allowance for eligible closed tickets.", unit: "h" },
+      spent_business_hours: { label: "SLA time used", detail: "Accountable time on the SLA business calendar for those same tickets.", unit: "h" },
+      saved_business_hours: { label: "SLA time saved", detail: "SLA target time minus SLA time used. Negative values show time over target.", unit: "h" },
+    },
     cardKeys = [
       "total_requests",
       "sla_compliance_percent",
       "sla_breached",
       "critical_incidents",
-      "saved_business_hours",
       "sla_target_business_hours",
+      "spent_business_hours",
+      "saved_business_hours",
       "services_provided",
-      "total_working_hours",
       "completed_checklists",
       "checklists_needing_attention",
     ];
@@ -433,6 +447,12 @@ export function ClientProfilePage() {
               {String(c.country ?? t("clientProfile.countryMissing"))} ·{" "}
               {String(c.city ?? t("clientProfile.cityMissing"))}
             </Typography>
+            {clientDetails.data && (
+              <Stack direction={{ xs: "column", sm: "row" }} columnGap={2}>
+                <Typography>{t("clients.organizationAccount", { defaultValue: "Account" })} · {customerStructure.account}</Typography>
+                <Typography>{t("clients.organization", { defaultValue: "Organization" })} · {customerStructure.organization}</Typography>
+              </Stack>
+            )}
           </Box>
           <TextField
             size="small"
@@ -461,22 +481,30 @@ export function ClientProfilePage() {
         </Stack>
       </Paper>
       <ClientLifecycleOverview lifecycle={p.lifecycle} />
+      <ClientWorkingHours key={id} clientId={Number(id)} dateFrom={from} dateTo={to} canRecord={hasPermission("client.manage")} />
+      <Typography component="h2" variant="h6" fontWeight={800}>Tickets and SLA performance</Typography>
+      <Typography variant="body2" color="text.secondary">
+        {m.sla_evaluated ?? 0} eligible closed tickets contribute to the SLA figures for this date range. Working hours are reported separately above.
+      </Typography>
       <Grid container spacing={2}>
         {cardKeys.map((key) => (
           <Grid key={key} size={{ xs: 6, md: 4, lg: 2 }}>
             <Card sx={{ height: "100%" }}>
               <CardActionArea
                 sx={{ height: "100%" }}
-                onClick={() => open(p.drilldowns.metrics[key])}
+                onClick={() => open(p.drilldowns.metrics[key === "spent_business_hours" ? "sla_target_business_hours" : key])}
               >
                 <CardContent>
                   <Insights color="primary" />
                   <Typography variant="h4" fontWeight={900}>
-                    {m[key] ?? "—"}
+                    {m[key] == null ? "—" : `${m[key]}${metricDetails[key]?.unit ?? ""}`}
                   </Typography>
                   <Typography color="text.secondary">
-                    {t(`clientProfile.metrics.${key}`)}
+                    {metricDetails[key]?.label ?? t(`clientProfile.metrics.${key}`)}
                   </Typography>
+                  {metricDetails[key] && <Typography display="block" variant="caption" color="text.secondary">
+                    {metricDetails[key].detail}
+                  </Typography>}
                   <Typography variant="caption" color="primary">
                     {t("clientProfile.openEvidence")}
                   </Typography>

@@ -8,17 +8,25 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import server_now, server_timezone, server_today
 from app.core.config import Settings
+from app.modules.clients.models import Branch
 from app.modules.configuration.models import SiteSetting
 from app.modules.contracts.access import can_receive_renewal
-from app.modules.contracts.lifecycle import process_contract_lifecycle
+from app.modules.contracts.lifecycle import (
+    process_contract_lifecycle,
+    warranty_has_full_service_successor,
+)
 from app.modules.contracts.models import (
     BusinessCalendar,
     Contract,
     ContractCoverage,
     ContractCoverageRevision,
     ContractExpirationNotificationDelivery,
+    ContractRenewalLine,
+    ContractRenewalOpportunity,
     ContractRenewalTask,
+    ContractType,
     SlaPolicy,
+    SlaTarget,
     TicketSlaClock,
 )
 from app.modules.contracts.routes import update_calendar_schedule
@@ -27,8 +35,12 @@ from app.modules.contracts.service import calculate_due_at, evaluate_entitlement
 from app.modules.iam.models import User, UserProfile
 from app.modules.notifications.email_service import process_email_outbox
 from app.modules.notifications.models import EventOutbox, Notification
+from app.modules.project_handovers.models import ProjectHandover
 from app.modules.tickets.models import Ticket, TicketStatus, TicketType
+from app.modules.visits.models import ClientVisitEntitlement, VisitType
 from app.tests.test_coverage_renewals import _contract_data, _coverage
+from scripts.backfill_warranty_links import ReviewedBatch, backfill_batch
+from scripts.inventory_warranty_coverage import build_inventory
 
 
 def renewal_fixture(client: TestClient, admin_headers: dict[str, str], database: Session):  # type: ignore[no-untyped-def]
@@ -324,6 +336,472 @@ def test_contract_expiration_rule_queues_one_email_with_to_and_cc(database: Sess
     assert email_log.sent_at is not None
 
 
+@pytest.mark.parametrize("second_scope_outcome", ["PENDING", "EXCLUDED"])
+def test_warranty_uses_its_reminder_schedule_and_renewal_owners(
+    client: TestClient, admin_headers: dict[str, str], database: Session, second_scope_outcome: str,
+) -> None:
+    contract, *_rest, owner, _opportunity, _payload = renewal_fixture(client, admin_headers, database)
+    warranty = database.scalar(select(ContractType).where(ContractType.code == "WARRANTY"))
+    assert warranty
+    fallback = database.scalar(select(User).where(
+        User.id != owner.id, User.is_active.in_([True]),
+        User.user_type == "EMPLOYEE", User.email.is_not(None),
+    ))
+    assert fallback
+    today = server_today()
+    contract.contract_type_id = warranty.id
+    contract.end_date = today + timedelta(days=10)
+    contract.coverage_validation_level = "FULL"
+    second_owner = User(
+        full_name="Second renewal owner", username="second-renewal", username_normalized="second-renewal",
+        email="second-renewal@example.com", email_normalized="second-renewal@example.com",
+        password_hash="unused", user_type="EMPLOYEE", is_active=True,
+    )
+    second_scope = ContractCoverage(contract_id=contract.id)
+    database.add_all([second_owner, second_scope])
+    database.flush()
+    database.add(UserProfile(
+        user_id=second_owner.id,
+        profile_id=database.scalar(select(UserProfile.profile_id).where(UserProfile.user_id == owner.id)),
+        is_active=True,
+    ))
+    second_renewal = ContractRenewalOpportunity(
+        source_contract_id=contract.id, idempotency_key="another-warranty-scope", stage="PROPOSAL",
+        owner_user_id=second_owner.id, created_by_user_id=owner.id,
+        target_close_date=contract.end_date, reason="Review a separate scope.",
+    )
+    database.add(second_renewal)
+    database.flush()
+    database.add(ContractRenewalLine(
+        opportunity_id=second_renewal.id, coverage_id=second_scope.id, outcome=second_scope_outcome,
+    ))
+    pilot = SiteSetting(key="contract_warranty_pilot_contract_ids", value="[]")
+    database.add_all([
+        pilot,
+        SiteSetting(key="contract_expiration_notifications_enabled", value="true"),
+        SiteSetting(key="contract_expiration_notification_days", value="[7]"),
+        SiteSetting(key="contract_warranty_notification_days", value="[14, 0]"),
+        SiteSetting(key="contract_expiration_notification_to_user_ids", value=json.dumps([fallback.id])),
+    ])
+    database.commit()
+
+    process_contract_lifecycle(database, today)
+    assert database.scalar(select(ContractExpirationNotificationDelivery.id).where(
+        ContractExpirationNotificationDelivery.contract_id == contract.id,
+    )) is None
+    pilot.value = json.dumps([contract.id])
+    database.commit()
+    process_contract_lifecycle(database, today)
+    process_contract_lifecycle(database, today)
+    events = list(database.scalars(select(EventOutbox).where(
+        EventOutbox.event_type == "CONTRACT_EXPIRATION_EMAIL",
+        EventOutbox.aggregate_id == str(contract.id),
+    )))
+    assert len(events) == 1
+    notice = json.loads(events[0].payload_json)
+    expected_owners = [owner.email.lower()]
+    if second_scope_outcome == "PENDING":
+        expected_owners.append(second_owner.email)
+    assert notice["to"] == expected_owners
+    assert notice["cc"] == [fallback.email.lower()]
+    delivery = database.scalar(select(ContractExpirationNotificationDelivery).where(
+        ContractExpirationNotificationDelivery.contract_id == contract.id,
+        ContractExpirationNotificationDelivery.channel == "EMAIL",
+    ))
+    assert delivery and delivery.milestone_key == "d14"
+    system = database.scalar(select(Notification).where(
+        Notification.recipient_user_id == owner.id,
+        Notification.notification_type == "CONTRACT_RENEWAL",
+    ))
+    assert system and "Warranty" in system.title
+    assert contract.end_date.isoformat() in system.message
+    second_notices = database.scalars(select(Notification).where(
+        Notification.recipient_user_id == second_owner.id,
+        Notification.notification_type == "CONTRACT_RENEWAL",
+    )).all()
+    assert len(second_notices) == (1 if second_scope_outcome == "PENDING" else 0)
+
+
+def test_warranty_service_draft_copies_selected_branch_and_waits_for_service_sla(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    warranty, _, owner = _contract_data(database)
+    warranty.contract_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    warranty.coverage_validation_level = "FULL"
+    warranty.end_date = server_today() + timedelta(days=10)
+    first_day = warranty.end_date + timedelta(days=1)
+    north = Branch(client_id=warranty.client_id, code="NORTH", name="North branch")
+    south = Branch(client_id=warranty.client_id, code="SOUTH", name="South branch")
+    database.add_all([north, south])
+    database.flush()
+    north_rule = ContractCoverage(contract_id=warranty.id, branch_id=north.id)
+    south_rule = ContractCoverage(contract_id=warranty.id, branch_id=south.id)
+    database.add_all([north_rule, south_rule])
+    database.commit()
+    path = f"/api/v1/contracts/{warranty.id}/renewal-opportunities"
+    renewal = client.post(path, headers=admin_headers, json={
+        "idempotency_key": "warranty-service-test", "owner_user_id": owner.id,
+        "target_close_date": warranty.end_date.isoformat(), "reason": "Prepare a Service successor",
+    })
+    assert renewal.status_code == 201, renewal.text
+    item_path = f"{path}/{renewal.json()['id']}"
+    payload = {
+        "contract_number": "SERVICE-NORTH", "name": "North Service Contract",
+        "end_date": (first_day + timedelta(days=365)).isoformat(),
+        "coverage_ids": [north_rule.id], "version": renewal.json()["version"],
+    }
+    overlap = client.post(f"{item_path}/service-draft", headers=admin_headers, json={
+        **payload, "start_date": warranty.end_date.isoformat(),
+    })
+    assert overlap.status_code == 409, overlap.text
+    draft = client.post(f"{item_path}/service-draft", headers=admin_headers, json=payload)
+    assert draft.status_code == 201, draft.text
+    linked = draft.json()
+    successor = database.get(Contract, linked["successor_contract_id"])
+    assert successor is not None and successor.status == "DRAFT"
+    assert successor.start_date == first_day and successor.has_sla and successor.sla_policy_id is None
+    retry = client.post(f"{item_path}/service-draft", headers=admin_headers, json=payload)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["successor_contract_id"] == successor.id
+    assert retry.json()["version"] == linked["version"]
+    mapping = {line["coverage_id"]: line for line in linked["lines"]}
+    assert mapping[south_rule.id]["outcome"] == "PENDING"
+    copied = database.scalars(select(ContractCoverage).where(ContractCoverage.contract_id == successor.id)).one()
+    assert copied.branch_id == north.id
+    assert mapping[north_rule.id]["successor_coverage_id"] == copied.id
+    assert not warranty_has_full_service_successor(database, warranty)
+    close_payload = {
+        "stage": "CLOSED", "outcome": "PARTIAL", "successor_contract_id": successor.id,
+        "version": linked["version"], "reason": "North Service scope approved",
+        "lines": [{"coverage_id": south_rule.id, "outcome": "EXCLUDED"}],
+    }
+    close = client.put(item_path, headers=admin_headers, json=close_payload)
+    assert close.status_code == 409, close.text
+    assert "SUCCESSOR_SLA_NOT_READY" in close.text
+
+    policy = SlaPolicy(code="SERVICE-NORTH", name="North Service SLA", calendar_id=successor.calendar_id)
+    database.add(policy)
+    database.flush()
+    successor.sla_policy_id = policy.id
+    database.add(SlaTarget(policy_id=policy.id, priority="P1", first_response_minutes=15, resolution_minutes=60))
+    database.commit()
+    close = client.put(item_path, headers=admin_headers, json=close_payload)
+    assert close.status_code == 200, close.text
+    database.refresh(successor)
+    assert successor.status == "ACTIVE"
+    assert not warranty_has_full_service_successor(database, warranty)
+    coverage_url = "/api/v1/contracts/client-coverage"
+    coverage_params = {"client_id": warranty.client_id}
+    coverage = client.get(coverage_url, params=coverage_params, headers=admin_headers)
+    assert coverage.status_code == 200, coverage.text
+    warranty_term = next(row for row in coverage.json()["items"] if row["id"] == warranty.id)
+    assert warranty_term["warranty_outstanding_scopes"] == ["South branch"]
+    assert not warranty_term["warranty_follow_up_due"]
+    successor.start_date = first_day + timedelta(days=1)
+    database.commit()
+    coverage = client.get(coverage_url, params=coverage_params, headers=admin_headers)
+    assert coverage.status_code == 200, coverage.text
+    warranty_term = next(row for row in coverage.json()["items"] if row["id"] == warranty.id)
+    assert warranty_term["warranty_service_gaps"] == [{
+        "scope": "North branch", "start_date": first_day.isoformat(), "end_date": first_day.isoformat(),
+        "service_start_date": successor.start_date.isoformat(),
+    }]
+    successor.start_date = first_day
+    database.commit()
+    for day, expected in ((warranty.end_date, warranty.id), (first_day, successor.id)):
+        status, selected, _ = evaluate_entitlement(
+            database, client_id=warranty.client_id, branch_id=north.id, on_date=day,
+        )
+        assert status == "COVERED" and selected and selected.id == expected
+    second_renewal = client.post(path, headers=admin_headers, json={
+        "idempotency_key": "warranty-service-south", "owner_user_id": owner.id,
+        "target_close_date": warranty.end_date.isoformat(), "reason": "Prepare the South Branch Service successor",
+    })
+    assert second_renewal.status_code == 201, second_renewal.text
+    second_path = f"{path}/{second_renewal.json()['id']}"
+    south_payload = {
+        **payload, "contract_number": "SERVICE-SOUTH", "name": "South Service Contract",
+    }
+    duplicate_scope = client.post(f"{second_path}/service-draft", headers=admin_headers, json=south_payload)
+    assert duplicate_scope.status_code == 409, duplicate_scope.text
+    assert "WARRANTY_SCOPE_ALREADY_ASSIGNED" in duplicate_scope.text
+    second_draft = client.post(f"{second_path}/service-draft", headers=admin_headers, json={
+        **south_payload, "coverage_ids": [south_rule.id],
+    })
+    assert second_draft.status_code == 201, second_draft.text
+    database.add_all([
+        SiteSetting(key="contract_expiration_notifications_enabled", value="true"),
+        SiteSetting(key="contract_expiration_notification_to_user_ids", value=json.dumps([owner.id])),
+    ])
+    database.commit()
+    process_contract_lifecycle(database, server_today())
+    reminder = database.scalars(select(Notification).where(
+        Notification.deduplication_key.like(f"contract-lifecycle:{warranty.id}:%"),
+    )).one()
+    email = database.scalars(select(EventOutbox).where(
+        EventOutbox.event_type == "CONTRACT_EXPIRATION_EMAIL",
+        EventOutbox.aggregate_id == str(warranty.id),
+    )).one()
+    for message in (reminder.message, json.loads(email.payload_json)["body"]):
+        assert "South branch" in message
+        assert "North branch" not in message
+
+    south_successor = database.get(Contract, second_draft.json()["successor_contract_id"])
+    assert south_successor is not None
+    south_successor.sla_policy_id = policy.id
+    database.commit()
+    second_close = client.put(second_path, headers=admin_headers, json={
+        **close_payload, "successor_contract_id": south_successor.id, "version": second_draft.json()["version"],
+        "lines": [{"coverage_id": north_rule.id, "outcome": "EXCLUDED"}],
+    })
+    assert second_close.status_code == 200, second_close.text
+    database.refresh(south_successor)
+    assert warranty_has_full_service_successor(database, warranty)
+    coverage = client.get(coverage_url, params=coverage_params, headers=admin_headers)
+    assert coverage.status_code == 200, coverage.text
+    warranty_term = next(row for row in coverage.json()["items"] if row["id"] == warranty.id)
+    assert warranty_term["warranty_outstanding_scopes"] == []
+    process_contract_lifecycle(database, warranty.end_date)
+    deliveries = database.scalars(select(ContractExpirationNotificationDelivery).where(
+        ContractExpirationNotificationDelivery.contract_id == warranty.id,
+    )).all()
+    assert {delivery.channel for delivery in deliveries} == {"SYSTEM", "EMAIL"}
+    assert len(deliveries) == 2
+    assert all(delivery.milestone_key == "d14" for delivery in deliveries)
+
+    warranty_policy = SlaPolicy(code="WARRANTY-ORIGINAL", name="Warranty SLA", calendar_id=warranty.calendar_id)
+    other_branch = Branch(client_id=warranty.client_id, code="UNAFFECTED", name="Unaffected branch")
+    other_term = Contract(
+        contract_number="UNAFFECTED-SUPPORT", name="Unaffected support", client_id=warranty.client_id,
+        calendar_id=warranty.calendar_id, start_date=warranty.start_date, end_date=first_day + timedelta(days=30),
+        coverage_validation_level="FULL", status="ACTIVE",
+    )
+    visit_type = VisitType(code="UNAFFECTED", name="Unaffected visit")
+    database.add_all([warranty_policy, other_branch, other_term, visit_type])
+    database.flush()
+    ticket = Ticket(
+        client_id=warranty.client_id, branch_id=north.id, contract_id=warranty.id,
+        ticket_type_id=database.scalar(select(TicketType.id).limit(1)),
+        status_id=database.scalar(select(TicketStatus.id).limit(1)),
+        subject="Warranty request open at transition", description="Retain the original SLA clock.",
+        impact="MEDIUM", urgency="MEDIUM", priority="P2", created_by_user_id=owner.id,
+    )
+    database.add_all([ticket, ContractCoverage(contract_id=other_term.id, branch_id=other_branch.id)])
+    database.flush()
+    started_at = datetime.combine(warranty.end_date, time(16), tzinfo=server_timezone())
+    clock = TicketSlaClock(
+        ticket_id=ticket.id, contract_id=warranty.id, policy_id=warranty_policy.id, clock_type="FIRST_RESPONSE",
+        target_minutes=60, started_at=started_at, due_at=started_at + timedelta(hours=1),
+        state="RUNNING", calculation_version="3.0",
+    )
+    visit = ClientVisitEntitlement(
+        contract_id=other_term.id, client_id=warranty.client_id, visit_type_id=visit_type.id,
+        service_period_start=other_term.start_date, service_period_end=other_term.end_date,
+        allowed_visits=2, recurrence="MONTHLY", scheduling_mode="MANUAL",
+        default_duration_minutes=60, created_by_user_id=owner.id,
+    )
+    database.add_all([clock, visit])
+    database.commit()
+    database.refresh(clock)
+    original_snapshot = (clock.contract_id, clock.policy_id, clock.target_minutes, clock.due_at, clock.state)
+    process_contract_lifecycle(database, first_day)
+    database.refresh(ticket)
+    database.refresh(clock)
+    database.refresh(visit)
+    assert warranty.status == "EXPIRED"
+    assert ticket.contract_id == warranty.id
+    assert (clock.contract_id, clock.policy_id, clock.target_minutes, clock.due_at, clock.state) == original_snapshot
+    assert visit.status == "ACTIVE" and visit.allowed_visits == 2
+    for branch_id, contract_id in ((north.id, successor.id), (other_branch.id, other_term.id)):
+        state, selected, _ = evaluate_entitlement(
+            database, client_id=warranty.client_id, branch_id=branch_id, on_date=first_day,
+        )
+        assert state == "COVERED" and selected is not None and selected.id == contract_id
+
+
+@pytest.mark.parametrize("south_handled", ["uncovered", "in_renewal", "service"])
+def test_overdue_warranty_assigns_only_uncovered_scope_once(database: Session, south_handled: str) -> None:
+    warranty, _, owner = _contract_data(database)
+    today = server_today()
+    warranty.contract_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    warranty.start_date = today - timedelta(days=30)
+    warranty.end_date = today - timedelta(days=1)
+    warranty.coverage_validation_level = "FULL"
+    branches = [Branch(client_id=warranty.client_id, code=code, name=code) for code in ("NORTH", "SOUTH")]
+    successor = Contract(
+        contract_number="WARRANTY-SERVICE-NORTH",
+        name="North Service",
+        client_id=warranty.client_id,
+        contract_type_id=database.scalar(select(ContractType.id).where(ContractType.code == "SERVICE")),
+        coverage_validation_level="FULL",
+        calendar_id=warranty.calendar_id,
+        start_date=today,
+        end_date=today + timedelta(days=365),
+        status="ACTIVE",
+        is_active=True,
+        has_sla=False,
+    )
+    database.add_all([successor, *branches])
+    database.flush()
+    north, south = [ContractCoverage(contract_id=warranty.id, branch_id=branch.id) for branch in branches]
+    target = ContractCoverage(contract_id=successor.id, branch_id=branches[0].id)
+    renewal = ContractRenewalOpportunity(
+        source_contract_id=warranty.id, successor_contract_id=successor.id,
+        idempotency_key="north-renewed", stage="CLOSED", outcome="RENEWED",
+        owner_user_id=owner.id, created_by_user_id=owner.id, target_close_date=warranty.end_date,
+        reason="North Service approved",
+    )
+    database.add_all([north, south, target, renewal])
+    database.flush()
+    database.add_all([
+        ContractRenewalLine(
+            opportunity_id=renewal.id, coverage_id=north.id, outcome="RENEWED", successor_coverage_id=target.id,
+        ),
+        SiteSetting(key="contract_expiration_notifications_enabled", value="true"),
+        SiteSetting(key="contract_expiration_notification_to_user_ids", value=json.dumps([owner.id])),
+    ])
+    if south_handled == "in_renewal":
+        south_renewal = ContractRenewalOpportunity(
+            source_contract_id=warranty.id, idempotency_key="south-in-progress",
+            owner_user_id=owner.id, created_by_user_id=owner.id, target_close_date=today,
+            reason="South Service in progress",
+        )
+        database.add(south_renewal)
+        database.flush()
+        database.add(ContractRenewalLine(opportunity_id=south_renewal.id, coverage_id=south.id))
+    elif south_handled == "service":
+        south_target = ContractCoverage(contract_id=successor.id, branch_id=branches[1].id)
+        database.add(south_target)
+        database.flush()
+        database.add(ContractRenewalLine(
+            opportunity_id=renewal.id, coverage_id=south.id, outcome="RENEWED",
+            successor_coverage_id=south_target.id,
+        ))
+    database.commit()
+
+    metrics: dict[str, int] = {}
+    process_contract_lifecycle(database, today=today, metrics=metrics)
+    assert metrics["warranty_follow_ups"] == (1 if south_handled == "uncovered" else 0)
+    process_contract_lifecycle(database, today=today, metrics=metrics)
+    assert metrics["warranty_follow_ups"] == 0
+    if south_handled != "uncovered":
+        assert not database.scalars(select(ContractRenewalOpportunity).where(
+            ContractRenewalOpportunity.source_contract_id == warranty.id,
+            ContractRenewalOpportunity.idempotency_key.like("warranty-overdue:%"),
+        )).all()
+        return
+    follow_up = database.scalars(select(ContractRenewalOpportunity).where(
+        ContractRenewalOpportunity.source_contract_id == warranty.id,
+        ContractRenewalOpportunity.stage == "IDENTIFIED",
+    )).one()
+    assert follow_up.owner_user_id == owner.id
+    assert follow_up.target_close_date == warranty.end_date
+    assert database.scalars(select(ContractRenewalLine.coverage_id).where(
+        ContractRenewalLine.opportunity_id == follow_up.id,
+    )).all() == [south.id]
+    task = database.scalars(select(ContractRenewalTask).where(
+        ContractRenewalTask.opportunity_id == follow_up.id,
+    )).one()
+    assert task.assigned_user_id == owner.id and task.status == "OPEN"
+    assert len(database.scalars(select(Notification).where(
+        Notification.deduplication_key.like(f"warranty-overdue:{follow_up.id}:%"),
+    )).all()) == 1
+    assert not database.scalars(select(EventOutbox).where(
+        EventOutbox.event_type == "CONTRACT_EXPIRATION_EMAIL",
+        EventOutbox.aggregate_id == str(warranty.id),
+    )).all()
+
+
+def test_reviewed_scoped_warranty_backfill_previews_and_retries_without_changing_terms(database: Session) -> None:
+    warranty, service_catalog, actor = _contract_data(database)
+    warranty.contract_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    warranty.coverage_validation_level = "FULL"
+    warranty.start_date = server_today() - timedelta(days=30)
+    warranty.end_date = server_today() - timedelta(days=1)
+    service = Contract(
+        contract_number="VERIFIED-SERVICE", name="Verified Service", client_id=warranty.client_id,
+        contract_type_id=database.scalar(select(ContractType.id).where(ContractType.code == "SERVICE")),
+        calendar_id=warranty.calendar_id, has_sla=False, coverage_validation_level="FULL",
+        status="ACTIVE", start_date=server_today(), end_date=server_today() + timedelta(days=30),
+    )
+    database.add(service)
+    database.flush()
+    source = ContractCoverage(contract_id=warranty.id, service_id=service_catalog.id)
+    target = ContractCoverage(contract_id=service.id, service_id=service_catalog.id)
+    database.add_all([source, target])
+    database.commit()
+    batch = ReviewedBatch.model_validate({"successors": [{
+        "warranty_id": warranty.id, "service_id": service.id, "owner_id": actor.id,
+        "coverage_map": {source.id: target.id}, "review_reference": "Contracts approval 123",
+    }]})
+    before = (warranty.end_date, service.start_date, service.status, service.has_sla)
+    assert backfill_batch(database, batch, actor)[0]["status"] == "ready"
+    assert database.scalar(select(ContractRenewalOpportunity.id)) is None
+    assert backfill_batch(database, batch, actor, apply=True)[0]["status"] == "linked"
+    database.commit()
+    assert backfill_batch(database, batch, actor, apply=True)[0]["status"] == "already_linked"
+    assert len(database.scalars(select(ContractRenewalOpportunity)).all()) == 1
+    assert warranty_has_full_service_successor(database, warranty, include_historical=True)
+    assert (warranty.end_date, service.start_date, service.status, service.has_sla) == before
+    assert database.scalar(select(EventOutbox.id)) is None
+
+
+def test_warranty_inventory_identifies_review_candidates_without_writes(database: Session) -> None:
+    warranty, _, owner = _contract_data(database)
+    today = server_today()
+    warranty.start_date = today - timedelta(days=30)
+    warranty.end_date = today - timedelta(days=1)
+    warranty.contract_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    service_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "SERVICE"))
+    overlap, candidate = [
+        Contract(
+            name=number, contract_number=number, client_id=warranty.client_id,
+            start_date=start, end_date=today + timedelta(days=60), contract_type_id=service_type_id,
+            calendar_id=warranty.calendar_id, status="ACTIVE", has_sla=False,
+        )
+        for number, start in (("OVERLAP", warranty.end_date), ("CANDIDATE", today))
+    ]
+    matched, unmatched = [
+        ProjectHandover(
+            project_number=number, project_name=number, client_id=warranty.client_id,
+            delivered_by_user_id=owner.id, acceptance_date=start, warranty_months=1,
+        )
+        for number, start in (("MATCHED", warranty.start_date), ("UNMATCHED", None))
+    ]
+    database.add_all([overlap, candidate, matched, unmatched])
+    database.commit()
+
+    report = build_inventory(database, today)
+    assert report["warranties_scanned"] == 1
+    assert [entry["handover_id"] for entry in report["unmatched_handovers"]] == [unmatched.id]
+    record = report["warranties"][0]
+    assert record["candidate_handover_ids"] == [matched.id]
+    assert record["candidate_service_contract_ids"] == [candidate.id]
+    assert record["potential_overlapping_contract_ids"] == [overlap.id]
+    assert not record["gap_free_service_transition"]
+    assert report["issue_counts"]["missing_or_ineligible_owner"] == 1
+    assert report["issue_counts"]["no_linked_successor"] == 1
+    assert not database.new and not database.dirty and not database.deleted
+
+
+def test_expired_warranty_without_a_successor_is_visible_for_client_follow_up(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    warranty, _, _ = _contract_data(database)
+    warranty.contract_type_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    warranty.end_date = server_today() - timedelta(days=1)
+    warranty.status = "EXPIRED"
+    warranty.is_active = False
+    database.commit()
+    response = client.get("/api/v1/contracts/client-coverage", headers=admin_headers, params={
+        "client_id": warranty.client_id,
+    })
+    assert response.status_code == 200, response.text
+    term = next(item for item in response.json()["items"] if item["id"] == warranty.id)
+    assert term["warranty_follow_up_due"] is True
+    assert term["successor_ids"] == []
+
+
 def test_calendar_edit_uses_clock_snapshot_and_anchor(database: Session) -> None:
     contract, _, owner = _contract_data(database)
     calendar = database.get(BusinessCalendar, contract.calendar_id)
@@ -532,3 +1010,29 @@ def test_successor_sla_can_be_prepared_during_negotiation(client, admin_headers,
     rejected = client.put(f"/api/v1/contracts/{contract.id}/renewal-opportunities/{opportunity_id}", headers=admin_headers, json={**payload, "version": 2})
     assert rejected.status_code == 409
     assert rejected.json()["error"]["code"] == "SUCCESSOR_SLA_NOT_READY"
+
+
+def test_contract_notice_is_independent_of_a_delivered_global_milestone(
+    database: Session,
+) -> None:
+    contract, _, owner = _contract_data(database)
+    today = server_today()
+    contract.end_date = today + timedelta(days=25)
+    contract.renewal_notice_date = today + timedelta(days=1)
+    database.add_all([
+        SiteSetting(key="contract_expiration_notifications_enabled", value="true"),
+        SiteSetting(key="contract_expiration_notification_to_user_ids", value=json.dumps([owner.id])),
+    ])
+    database.commit()
+
+    process_contract_lifecycle(database, today)
+    process_contract_lifecycle(database, today + timedelta(days=1))
+    process_contract_lifecycle(database, today + timedelta(days=1))
+
+    deliveries = list(database.scalars(select(ContractExpirationNotificationDelivery).where(
+        ContractExpirationNotificationDelivery.contract_id == contract.id,
+    )))
+    expected = {"d30", f"notice:{contract.renewal_notice_date}"}
+    assert {row.milestone_key for row in deliveries if row.channel == "SYSTEM"} == expected
+    assert {row.milestone_key for row in deliveries if row.channel == "EMAIL"} == expected
+    assert len(deliveries) == 4

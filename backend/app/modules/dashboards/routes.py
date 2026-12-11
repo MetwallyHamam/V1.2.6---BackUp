@@ -101,6 +101,7 @@ from app.modules.project_handovers.models import (
 )
 from app.modules.shifts.models import Shift, ShiftType
 from app.modules.sla.service import first_dedicated_assignments, resolution_sla_results
+from app.modules.tickets.inquiry import inquiry_sla_exempt
 from app.modules.tickets.models import (
     Ticket,
     TicketAssignmentHistory,
@@ -1933,6 +1934,7 @@ def top_support_agents(
         select(TicketSlaClock.ticket_id.label("ticket_id"))
         .where(
             TicketSlaClock.clock_type == "RESOLUTION",
+            ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
             or_(TicketSlaClock.breached_at.is_not(None), TicketSlaClock.state == "BREACHED"),
         )
         .distinct()
@@ -2185,6 +2187,7 @@ def summary(
                 TicketSlaClock.state,
                 TicketSlaClock.due_at,
             ).join(filtered_tickets, filtered_tickets.c.id == TicketSlaClock.ticket_id)
+            .where(~inquiry_sla_exempt(TicketSlaClock.ticket_id))
         )
     )
     clock_ticket_ids = {int(row.ticket_id) for row in clock_rows}

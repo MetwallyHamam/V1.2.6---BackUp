@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, Switch, TextField, Typography } from '@mui/material'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { FormEvent, useState } from 'react'
@@ -18,7 +19,7 @@ export function TicketNotificationSettings() {
   const portal = useQuery({ queryKey: ['ticket-notifications', 'portal'], queryFn: async () => (await api.get<PortalSettings>('/system/ticket-notifications/portal')).data })
   const rules = useQuery({ queryKey: ['ticket-notifications', 'rules'], queryFn: async () => (await api.get<Rule[]>('/system/ticket-notifications/rules')).data })
   const profiles = useQuery({ queryKey: ['profiles', 'notification-rules'], queryFn: async () => (await api.get<Option[]>('/profiles')).data })
-  const users = useQuery({ queryKey: ['users', 'notification-rules'], queryFn: async () => (await api.get<Option[]>('/users', { params: { limit: 200 } })).data })
+  const users = useQuery({ queryKey: ['users', 'notification-rules'], queryFn: ({ signal }) => getAllOptionPages<Option>('/users', signal) })
   const templates = useQuery({ queryKey: ['ticket-notifications', 'templates'], queryFn: async () => (await api.get<Templates>('/system/ticket-notifications/templates')).data })
   const refresh = async () => queryClient.invalidateQueries({ queryKey: ['ticket-notifications'] })
   const savePortal = useMutation({ mutationFn: async (data: PortalSettings) => api.put('/system/ticket-notifications/portal', data), onSuccess: refresh })

@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Add, PlayArrow, Save } from "@mui/icons-material";
 import {
   Alert,
@@ -135,8 +136,7 @@ export function ServiceChecklistBoard({
   });
   const clients = useQuery({
     queryKey: ["clients", "checklists"],
-    queryFn: async () =>
-      (await api.get<Option[]>("/clients", { params: { limit: 200 } })).data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/clients", signal),
     enabled: createOpen,
   });
   const users = useQuery({

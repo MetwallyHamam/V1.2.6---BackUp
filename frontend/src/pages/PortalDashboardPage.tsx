@@ -1,13 +1,15 @@
 import { ServiceManagementWidget } from '../components/ServiceManagementCards'
+import { ClientWorkingHours } from '../components/ClientWorkingHours'
 import { PersonalDashboardGrid } from '../components/PersonalDashboardGrid'
 import { serverDateInput } from '../utils/serverTime'
-import { AccessTime, Add, Assessment, CheckCircle, ConfirmationNumber, Download, ErrorOutline, PendingActions, Savings } from '@mui/icons-material'
-import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Grid, LinearProgress, Paper, Stack, TextField, Typography } from '@mui/material'
+import { Add, Assessment, CheckCircle, ConfirmationNumber, Download, ErrorOutline, PendingActions, Savings } from '@mui/icons-material'
+import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Grid, LinearProgress, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api/client'
+import { useAuth } from '../auth/AuthContext'
 
 type Insights = {
   clients: Array<{id:number;name:string}>
@@ -22,12 +24,15 @@ type Insights = {
 
 export function PortalDashboardPage() {
   const { t, i18n } = useTranslation()
+  const { hasPermission } = useAuth()
+  const [hoursClientId, setHoursClientId] = useState<number>()
   const duration = (minutes:number) => minutes < 60 ? t('time.minutes', { count: minutes }) : t('time.hours', { count: Math.round(minutes / 6) / 10 })
   const navigate = useNavigate()
   const today = serverDateInput(); const [dateFrom,setDateFrom]=useState(`${today.slice(0,8)}01`); const [dateTo,setDateTo]=useState(today)
   const period={date_from:dateFrom,date_to:dateTo}
   const insights = useQuery({ queryKey: ['portal-contract-insights',period], queryFn: async () => (await api.get<Insights>('/portal/contract-insights',{params:period})).data })
   const data = insights.data
+  const hoursClient = data?.clients.find((client) => client.id === hoursClientId) ?? data?.clients[0]
   const metrics = data?.metrics
   const cards = [
     [<ConfirmationNumber color="primary" />, metrics?.total_requests, t('portalDashboard.metrics.contractRequests'), 'all'],
@@ -36,7 +41,6 @@ export function PortalDashboardPage() {
     [<PendingActions color="warning" />, metrics?.pending_count, t('portalDashboard.metrics.pendingRequests'), 'pending'],
     [<ErrorOutline color="error" />, metrics?.sla_breached, t('portalDashboard.metrics.slaBreaches'), 'sla-breached'],
     [<Savings color={metrics && metrics.saved_business_hours < 0 ? 'error' : 'success'} />, metrics?.saved_business_hours, t('portalDashboard.metrics.netSaved'), 'closed'],
-    [<AccessTime color="primary" />, metrics?.total_working_hours, t('portalDashboard.metrics.workingHours'), 'closed'],
   ] as const
   async function exportReport(){const response=await api.get('/portal/contract-report.xlsx',{params:period,responseType:'blob'});const url=URL.createObjectURL(response.data);const link=document.createElement('a');link.href=url;link.download=`client_support_report_${dateFrom}_${dateTo}.xlsx`;link.click();URL.revokeObjectURL(url)}
   return <Stack spacing={3}>
@@ -45,10 +49,22 @@ export function PortalDashboardPage() {
       <Typography variant="h3">{t('portalDashboard.title')}</Typography>
       <Typography sx={{ mt: 1, mb: 3 }}>{t('portalDashboard.subtitle')}</Typography>
       <Button variant="contained" color="inherit" startIcon={<Add />} onClick={() => navigate('/portal/tickets/create')}>{t('portalTickets.create')}</Button>
+      {hasPermission('ticket.create') && <Button variant="outlined" color="inherit" onClick={() => navigate('/portal/change-requests/create')}>New Change Request</Button>}
     </Paper>
     <Paper variant="outlined" sx={{p:2}}><Stack direction={{xs:'column',sm:'row'}} spacing={1} alignItems={{sm:'center'}}><Typography fontWeight={700} flexGrow={1}>{t('portalDashboard.reportingPeriod')}</Typography><TextField size="small" type="date" label={t('portalDashboard.from')} value={dateFrom} onChange={event=>setDateFrom(event.target.value)} slotProps={{inputLabel:{shrink:true}}}/><TextField size="small" type="date" label={t('portalDashboard.to')} value={dateTo} onChange={event=>setDateTo(event.target.value)} slotProps={{inputLabel:{shrink:true}}}/><Button startIcon={<Download/>} variant="contained" onClick={exportReport}>{t('portalDashboard.exportReport')}</Button></Stack></Paper>
     {insights.isError && <Alert severity="error">{t('portalDashboard.loadFailed')}</Alert>}
     {insights.isLoading && <LinearProgress />}
+    {hoursClient && hasPermission('portal.client_profile.view') && (
+      <Stack gap={1}>
+        {data && data.clients.length > 1 && (
+          <TextField select size="small" label="Client for working hours" value={hoursClient.id}
+            onChange={(event) => setHoursClientId(Number(event.target.value))} sx={{ alignSelf: 'flex-start', minWidth: 220 }}>
+            {data.clients.map((client) => <MenuItem key={client.id} value={client.id}>{client.name}</MenuItem>)}
+          </TextField>
+        )}
+        <ClientWorkingHours key={hoursClient.id} clientId={hoursClient.id} portal dateFrom={dateFrom} dateTo={dateTo} />
+      </Stack>
+    )}
     <PersonalDashboardGrid storageKey="supporthub-portal-home-service-widgets" tiles={[
       {code:'service_change_requests',width:6,content:<ServiceManagementWidget category="changes" filters={period} portal/>},
       {code:'service_problems',width:6,content:<ServiceManagementWidget category="problems" filters={period} portal/>},

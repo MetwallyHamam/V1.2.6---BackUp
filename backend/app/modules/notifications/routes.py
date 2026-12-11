@@ -34,8 +34,16 @@ from app.modules.notifications.schemas import (
 )
 from app.modules.notifications.sms_service import process_sms_outbox
 from app.modules.notifications.teams_service import process_teams_outbox
+from app.modules.notifications.web_push import public_key, register_device, remove_device
 
 router = APIRouter(tags=["notifications and escalations"])
+router.add_api_route("/notification-push/device", register_device, methods=["PUT"])
+router.add_api_route("/notification-push/device/remove", remove_device, methods=["POST"])
+
+
+@router.get("/notification-push/config")
+def push_config(_: User = Depends(current_user)) -> dict[str, str | None]:
+    return {"public_key": public_key()}
 
 
 def notification_query(

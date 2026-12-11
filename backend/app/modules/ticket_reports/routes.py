@@ -334,6 +334,14 @@ def _get(db: Session, report_id: int) -> TicketReport:
     return row
 
 
+def _report_ticket_for_action(db: Session, row: TicketReport, actor: User) -> Ticket:
+    ticket = db.get(Ticket, row.ticket_id)
+    if not ticket:
+        raise NotFoundError("Ticket does not exist.")
+    ensure_ticket_access(db, actor, ticket)
+    return ticket
+
+
 def _version(db: Session, row: TicketReport) -> TicketReportVersion:
     version = (
         db.get(TicketReportVersion, row.published_version_id) if row.published_version_id else None
@@ -493,16 +501,14 @@ def update_report(
     return _read(db, row)
 
 
-@router.post("/{report_id}/publish")
+@router.post("/{report_id}/publish", dependencies=[Depends(require_permission("report.export"))])
 def publish_report(
     report_id: int,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_permission("report.export")),
+    actor: User = Depends(require_permission("ticket_report.publish")),
 ) -> dict[str, Any]:
     row = _get(db, report_id)
-    ticket = db.get(Ticket, row.ticket_id)
-    if not ticket:
-        raise NotFoundError("Ticket does not exist.")
+    ticket = _report_ticket_for_action(db, row, actor)
     _ensure_matching_report_type(db, ticket, row.report_type)
     number = (
         db.scalar(
@@ -1064,13 +1070,14 @@ def export_report(
     )
 
 
-@router.get("/{report_id}/share-links")
+@router.get("/{report_id}/share-links", dependencies=[Depends(require_permission("report.export"))])
 def list_links(
     report_id: int,
     db: Session = Depends(get_db),
-    _actor: User = Depends(require_permission("report.export")),
+    actor: User = Depends(require_permission("ticket_report.share.manage")),
 ) -> list[dict[str, Any]]:
     row = _get(db, report_id)
+    _report_ticket_for_action(db, row, actor)
     versions = select(TicketReportVersion.id).where(TicketReportVersion.report_id == row.id)
     return [
         {
@@ -1091,15 +1098,20 @@ def list_links(
     ]
 
 
-@router.post("/{report_id}/share-links", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{report_id}/share-links",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_permission("report.export"))],
+)
 def create_link(
     report_id: int,
     data: ShareInput,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_permission("report.export")),
+    actor: User = Depends(require_permission("ticket_report.share.manage")),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     row = _get(db, report_id)
+    _report_ticket_for_action(db, row, actor)
     version = _version(db, row)
     token = secrets.token_urlsafe(32)
     now = server_now()
@@ -1132,14 +1144,15 @@ def create_link(
     }
 
 
-@router.post("/{report_id}/share-links/{link_id}/revoke")
+@router.post("/{report_id}/share-links/{link_id}/revoke", dependencies=[Depends(require_permission("report.export"))])
 def revoke_link(
     report_id: int,
     link_id: int,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_permission("report.export")),
+    actor: User = Depends(require_permission("ticket_report.share.manage")),
 ) -> dict[str, Any]:
     row = _get(db, report_id)
+    _report_ticket_for_action(db, row, actor)
     link = db.get(TicketReportShareLink, link_id)
     version = db.get(TicketReportVersion, link.version_id) if link else None
     if not link or not version or version.report_id != row.id:

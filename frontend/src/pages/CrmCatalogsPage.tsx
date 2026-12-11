@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { serverDateInput } from "../utils/serverTime";
 import {
   Add,
@@ -43,9 +44,10 @@ import { getLocalizedName } from "../i18n/localizedMasterData";
 import axios from "axios";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { adminWorkspacePermission } from "../auth/adminWorkspaceAccess";
 import { useNavigate } from "react-router-dom";
 
-const resources = [
+const allResources = [
   { key: "countries", endpoint: "/countries" },
   { key: "departments", endpoint: "/departments" },
   { key: "contractTemplateTypes", endpoint: "/contract-template-types" },
@@ -163,6 +165,7 @@ type ManagedCatalog = {
   requires_resolution_outcome?: boolean;
   requires_permanent_fix?: boolean;
   is_default_resolution_service?: boolean;
+  estimated_effort_minutes?: number | null;
   available_for_deployment_issue?: boolean;
   is_default?: boolean;
 };
@@ -243,6 +246,10 @@ type AdjustmentReason = {
 };
 
 export function CrmCatalogsPage() {
+  const { hasPermission } = useAuth();
+  const resources = hasPermission(adminWorkspacePermission) && !hasPermission("finance.manage")
+    ? allResources.filter(({ key }) => key !== "adjustmentReasons")
+    : allResources;
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
   const locale = language === "ar" ? "ar-EG" : "en-US";
@@ -321,7 +328,6 @@ export function CrmCatalogsPage() {
       setServiceModuleIds(editingCatalog.module_ids ?? []);
   }, [editingCatalog, resource.endpoint]);
   const queryClient = useQueryClient();
-  const { hasPermission } = useAuth();
   const canManage = hasPermission("installation.manage");
   const canManageClientCatalog = hasPermission("client.manage");
   const canManageContacts = hasPermission("contact.manage");
@@ -394,7 +400,7 @@ export function CrmCatalogsPage() {
   });
   const supportEmployees = useQuery({
     queryKey: ["users", "organization-options"],
-    queryFn: async () => (await api.get<Employee[]>("/users?limit=200")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Employee>("/users", signal),
     enabled:
       (resource.endpoint === "/support-teams" && canManageSupport) ||
       (resource.endpoint === "/departments" && canManageUsers),
@@ -428,7 +434,7 @@ export function CrmCatalogsPage() {
   const clientsQuery = useQuery({
     queryKey: ["clients-for-contacts"],
     enabled: resource.endpoint === "/contacts",
-    queryFn: async () => (await api.get<Client[]>("/clients")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Client>("/clients", signal),
   });
   const branchesQuery = useQuery({
     queryKey: ["branches-for-contact", contactClientId],
@@ -446,7 +452,7 @@ export function CrmCatalogsPage() {
   const installationClients = useQuery({
     queryKey: ["clients-for-installations"],
     enabled: resource.endpoint === "/installations",
-    queryFn: async () => (await api.get<Client[]>("/clients")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Client>("/clients", signal),
   });
   const installationProducts = useQuery({
     queryKey: ["products-for-installations"],
@@ -852,6 +858,9 @@ export function CrmCatalogsPage() {
       payload.description_ar = String(values.description_ar).trim() || null;
     if (resource.endpoint === "/services") {
       payload.module_ids = serviceModuleIds;
+      payload.estimated_effort_minutes = values.estimated_effort_minutes
+        ? Number(values.estimated_effort_minutes)
+        : null;
       payload.is_default_resolution_service =
         values.is_default_resolution_service === "on";
     }
@@ -2821,6 +2830,17 @@ export function CrmCatalogsPage() {
                 rows={2}
                 margin="normal"
                 inputProps={{ dir: "rtl" }}
+              />
+            )}
+            {resource.endpoint === "/services" && (
+              <TextField
+                name="estimated_effort_minutes"
+                label="Default estimated effort (minutes)"
+                type="number"
+                defaultValue={editingCatalog?.estimated_effort_minutes ?? ""}
+                inputProps={{ min: 1, max: 525600, step: 1 }}
+                fullWidth
+                margin="normal"
               />
             )}
             {resource.endpoint === "/services" && (

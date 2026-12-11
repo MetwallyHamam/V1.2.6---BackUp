@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from app.modules.clients.schemas import WorkCategory
 
 
 class TicketFilterRule(BaseModel):
@@ -47,7 +48,20 @@ class TicketAdvancedSearch(BaseModel):
     offset: int = Field(default=0, ge=0)
 
 
+class ChangeRequestCreate(BaseModel):
+    guided_workflow: bool = False
+    request_kind: Literal["NEW_FEATURE", "UPDATE_EXISTING_FEATURE"]
+    purpose: str = Field(min_length=3, max_length=20000)
+    detailed_description: str = Field(min_length=5, max_length=30000)
+    business_impact: str = Field(min_length=3, max_length=20000)
+    expected_result: str = Field(min_length=3, max_length=20000)
+    required_permissions: str | None = Field(default=None, max_length=10000)
+    requested_priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
+
+
 class TicketCreate(BaseModel):
+    change_request: ChangeRequestCreate | None = None
+    estimated_effort_minutes: int | None = Field(default=None, ge=1, le=525600)
     ticket_type_id: int
     client_id: int
     contract_id: int | None = None
@@ -82,23 +96,13 @@ class TicketCreate(BaseModel):
     follower_user_ids: list[int] = Field(default_factory=list)
 
 
-class PortalChangeRequestCreate(BaseModel):
-    request_kind: Literal["NEW_FEATURE", "UPDATE_EXISTING_FEATURE"]
-    purpose: str = Field(min_length=3, max_length=20000)
-    detailed_description: str = Field(min_length=5, max_length=30000)
-    business_impact: str = Field(min_length=3, max_length=20000)
-    expected_result: str = Field(min_length=3, max_length=20000)
-    required_permissions: str | None = Field(default=None, max_length=10000)
-    requested_priority: Literal["LOW", "MEDIUM", "HIGH", "CRITICAL"] = "MEDIUM"
-
-
 class PortalTicketCreate(TicketCreate):
     priority: Literal["P1", "P2", "P3", "P4"]
     creation_method: Literal["PORTAL", "MOSAIC"] = "PORTAL"
-    change_request: PortalChangeRequestCreate | None = None
 
 
 class TicketRead(BaseModel):
+    estimated_effort_minutes: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -288,6 +292,7 @@ class SupportFollowUpUpdate(BaseModel):
 
 
 class TicketEdit(BaseModel):
+    estimated_effort_minutes: int | None = Field(default=None, ge=1, le=525600)
     client_id: int | None = None
     branch_id: int | None = None
     requester_contact_id: int | None = None
@@ -637,6 +642,7 @@ class TicketTaskRead(BaseModel):
 
 class TicketWorklogCreate(BaseModel):
     task_id: int | None = None
+    work_category: WorkCategory | None = None
     started_at: datetime
     ended_at: datetime
     notes: str = Field(min_length=2, max_length=2000)
@@ -644,6 +650,7 @@ class TicketWorklogCreate(BaseModel):
 
 class TicketWorklogUpdate(BaseModel):
     task_id: int | None = None
+    work_category: WorkCategory | None = None
     started_at: datetime | None = None
     ended_at: datetime | None = None
     notes: str | None = Field(default=None, min_length=2, max_length=2000)
@@ -665,6 +672,7 @@ class TicketWorklogRead(BaseModel):
     started_at: datetime
     ended_at: datetime
     duration_minutes: int
+    work_category: WorkCategory | None = None
     notes: str
     status: str
     approved_by_user_id: int | None

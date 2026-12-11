@@ -367,3 +367,11 @@ def test_client_coordinator_reviews_without_tester_or_approver_rights(client: Te
     assert "Please verify the fix" in [event["detail"] for event in activity.json()]
     assert "ADDITIONAL_TESTING" in [event["detail"] for event in activity.json()]
     assert "Private investigation" not in [event["detail"] for event in activity.json()]
+    assert client.put(f"/api/v1/uat/cycle-tests/{test_id}/client-tester", headers=admin_headers,
+                      json={"user_id": None}).status_code == 200
+    for reviewer_headers in (approver_headers, coordinator_headers):
+        history = client.get(f"/api/v1/portal/uat/tests/{test_id}/attempts", headers=reviewer_headers)
+        assert history.status_code == 200 and history.json() == []
+        assert client.post(f"/api/v1/portal/uat/tests/{test_id}/attempts", headers=reviewer_headers,
+                           json={"result": "PASS", "actual_result": "Accepted"}).status_code == 404
+    assert client.get(f"/api/v1/portal/uat/tests/{test_id}/attempts", headers=bystander_headers).status_code == 404

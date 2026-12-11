@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { serverDateInput } from '../utils/serverTime'
 import { Add, Delete } from '@mui/icons-material'
 import { Alert, Button, Checkbox, IconButton, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
@@ -13,7 +14,7 @@ const blank=():Row=>({client_id:'',entitlement_id:'',date:serverDateInput(),star
 export function VisitBulkPanel(){
  const {t,i18n}=useTranslation()
  const queryClient=useQueryClient(),[rows,setRows]=useState<Row[]>([blank()]),[overrideReason,setOverrideReason]=useState('')
- const clients=useQuery({queryKey:['visit-bulk-clients'],queryFn:async()=>(await api.get<Client[]>('/clients',{params:{active_only:true,limit:200}})).data}),users=useQuery({queryKey:['visit-bulk-users'],queryFn:async()=>(await api.get<User[]>('/ticket-assignees')).data}),entitlements=useQuery({queryKey:['visit-bulk-entitlements'],queryFn:async()=>(await api.get<Entitlement[]>('/visits/entitlements')).data})
+ const clients=useQuery({queryKey:['visit-bulk-clients'],queryFn: ({ signal }) => getAllOptionPages<Client>('/clients', signal, {active_only:true})}),users=useQuery({queryKey:['visit-planner-users'],queryFn:async()=>(await api.get<User[]>('/visits/planner/engineers')).data}),entitlements=useQuery({queryKey:['visit-bulk-entitlements'],queryFn:async()=>(await api.get<Entitlement[]>('/visits/entitlements')).data})
  const create=useMutation({mutationFn:async()=>api.post<{created:number}>('/visits/bulk',{rows:rows.map(row=>{const entitlement=entitlements.data?.find(item=>item.id===Number(row.entitlement_id));return {client_id:Number(row.client_id),contract_id:entitlement?.contract_id,entitlement_id:Number(row.entitlement_id),starts_at:new Date(`${row.date}T${row.start}`).toISOString(),ends_at:new Date(`${row.date}T${row.end}`).toISOString(),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,user_ids:row.user_ids,ticket_id:row.ticket_id?Number(row.ticket_id):null,source_type:row.source_type}}),override_reason:overrideReason||null}),onSuccess:async()=>{setRows([blank()]);setOverrideReason('');await queryClient.invalidateQueries({queryKey:['visit-planner']});await queryClient.invalidateQueries({queryKey:['visit-summary']})}})
  const update=(index:number,values:Partial<Row>)=>setRows(current=>current.map((row,rowIndex)=>rowIndex===index?{...row,...values}:row))
  const locale=i18n.resolvedLanguage==='ar'?'ar-EG':'en-US'

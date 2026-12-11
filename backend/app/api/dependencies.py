@@ -38,6 +38,12 @@ def current_user(user: User = Depends(authenticated_user)) -> User:
     return user
 
 
+def current_employee(user: User = Depends(current_user)) -> User:
+    if user.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    return user
+
+
 def require_permission(code: str) -> Callable[..., User]:
     def dependency(
         user: User = Depends(current_user),

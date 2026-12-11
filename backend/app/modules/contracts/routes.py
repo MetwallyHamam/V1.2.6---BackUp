@@ -2,19 +2,20 @@ import json
 from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 from string import Formatter
+from typing import TypedDict
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Select, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
 from app.core.clock import server_now, server_timezone, server_today
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import (
     Branch,
@@ -35,7 +36,10 @@ from app.modules.configuration.policy_service import resolve_feature_policy
 from app.modules.contracts.access import can_access_contract, can_receive_renewal
 from app.modules.contracts.attachments import contract_document_path, store_contract_document
 from app.modules.contracts.dates import reconcile_contract_dates
-from app.modules.contracts.lifecycle import recalculate_client_contract_service_status
+from app.modules.contracts.lifecycle import (
+    recalculate_client_contract_service_status,
+    warranty_transition_coverage,
+)
 from app.modules.contracts.models import (
     BusinessCalendar,
     BusinessCalendarDay,
@@ -111,17 +115,31 @@ from app.modules.contracts.schemas import (
     SlaTargetBulkWrite,
     SlaTargetRead,
     SlaTargetWrite,
+    WarrantyServiceDraftWrite,
 )
 from app.modules.contracts.service import (
+    CONTEXT_FIELDS,
     calculate_due_at,
     contract_usage,
+    covers_delivery_scope,
+    delivery_scope_contracts,
+    effective_coverage_terms,
     evaluate_entitlement,
     resolve_product_scoped_sla_target,
+    validate_warranty_service_activation,
 )
 from app.modules.entitlements.models import ApprovalGroup
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import Notification
+from app.modules.projects.models import (
+    CompanyProject,
+    DeliveryCoverageRequest,
+    ProjectDeliveryScope,
+)
+from app.modules.projects.numbering import lock_number_allocation
+from app.modules.projects.schemas import DeliveryCoverageDecision, DeliveryCoverageRequestRead, UnassignedDeliveryScopeRead
+from app.modules.tickets.inquiry import inquiry_sla_exempt
 from app.modules.tickets.models import Ticket, TicketType
 from app.modules.tickets.service import ensure_ticket_access
 from app.modules.visits.models import (
@@ -132,6 +150,13 @@ from app.modules.visits.models import (
 )
 
 router = APIRouter(tags=["contracts and SLA"])
+
+
+class DeliveryCoverageCoordinates(TypedDict):
+    branch_id: int | None
+    product_id: int | None
+    product_module_id: int | None
+    environment_id: int | None
 
 CONTRACT_NOTIFICATION_DEFAULT_SUBJECT = (
     "Contract {contract_number} — {contract_name} expires in {days_remaining} day(s)"
@@ -145,13 +170,17 @@ CONTRACT_NOTIFICATION_PLACEHOLDERS = {
 class ContractExpirationNotificationSettings(BaseModel):
     enabled: bool = False
     reminder_days: list[int] = Field(default_factory=lambda: [60, 30, 14, 7, 0], min_length=1, max_length=20)
+    warranty_reminder_days: list[int] = Field(
+        default_factory=lambda: [60, 30, 14, 7, 0], min_length=1, max_length=20
+    )
+    warranty_pilot_contract_ids: list[int] | None = Field(default=None, max_length=100)
     to_user_ids: list[int] = Field(default_factory=list, max_length=100)
     cc_user_ids: list[int] = Field(default_factory=list, max_length=100)
     subject_template: str = Field(default=CONTRACT_NOTIFICATION_DEFAULT_SUBJECT, min_length=3, max_length=300)
     body_template: str = Field(default=CONTRACT_NOTIFICATION_DEFAULT_BODY, min_length=3, max_length=4000)
     version: int = Field(default=1, ge=1)
 
-    @field_validator("reminder_days")
+    @field_validator("reminder_days", "warranty_reminder_days")
     @classmethod
     def normalize_days(cls, values: list[int]) -> list[int]:
         if any(value < 0 or value > 3650 for value in values):
@@ -162,6 +191,15 @@ class ContractExpirationNotificationSettings(BaseModel):
     @classmethod
     def normalize_users(cls, values: list[int]) -> list[int]:
         return list(dict.fromkeys(values))
+
+    @field_validator("warranty_pilot_contract_ids")
+    @classmethod
+    def normalize_warranty_pilot_ids(cls, values: list[int] | None) -> list[int] | None:
+        if values is None:
+            return None
+        if any(value <= 0 for value in values):
+            raise ValueError("Warranty pilot contract IDs must be positive.")
+        return sorted(set(values))
 
     @model_validator(mode="after")
     def validate_delivery(self) -> "ContractExpirationNotificationSettings":
@@ -191,6 +229,7 @@ class ContractExpirationNotificationDeliveryRead(BaseModel):
     rule_version: int
     channel: str
     recipient: str
+    recipient_name: str | None
     to: list[str]
     cc: list[str]
     status: str
@@ -204,6 +243,8 @@ def contract_notification_settings(db: Session) -> ContractExpirationNotificatio
     keys = {
         "enabled": "contract_expiration_notifications_enabled",
         "reminder_days": "contract_expiration_notification_days",
+        "warranty_reminder_days": "contract_warranty_notification_days",
+        "warranty_pilot_contract_ids": "contract_warranty_pilot_contract_ids",
         "to_user_ids": "contract_expiration_notification_to_user_ids",
         "cc_user_ids": "contract_expiration_notification_cc_user_ids",
         "subject_template": "contract_expiration_notification_subject",
@@ -224,9 +265,17 @@ def contract_notification_settings(db: Session) -> ContractExpirationNotificatio
         to_user_ids = [user.id for user in matched_users if user.email and user.email.strip().lower() in legacy_to_addresses]
         cc_user_ids = [user.id for user in matched_users if user.email and user.email.strip().lower() in legacy_cc_addresses and user.id not in to_user_ids]
     requested_enabled = (values["enabled"].value.lower() == "true") if values["enabled"] else False
+    reminder_days = json.loads(values["reminder_days"].value) if values["reminder_days"] else [60, 30, 14, 7, 0]
     return ContractExpirationNotificationSettings(
         enabled=requested_enabled and bool(to_user_ids),
-        reminder_days=json.loads(values["reminder_days"].value) if values["reminder_days"] else [60, 30, 14, 7, 0],
+        reminder_days=reminder_days,
+        warranty_reminder_days=(
+            json.loads(values["warranty_reminder_days"].value)
+            if values["warranty_reminder_days"] else reminder_days
+        ),
+        warranty_pilot_contract_ids=(
+            json.loads(values["warranty_pilot_contract_ids"].value) if values["warranty_pilot_contract_ids"] else None
+        ),
         to_user_ids=to_user_ids,
         cc_user_ids=cc_user_ids,
         subject_template=values["subject_template"].value if values["subject_template"] else CONTRACT_NOTIFICATION_DEFAULT_SUBJECT,
@@ -275,6 +324,17 @@ def update_contract_notification_settings(
         "contract_expiration_notification_body": data.body_template,
         "contract_expiration_notification_version": str(next_version),
     }
+    if "warranty_reminder_days" in data.model_fields_set:
+        stored["contract_warranty_notification_days"] = json.dumps(data.warranty_reminder_days)
+    if "warranty_pilot_contract_ids" in data.model_fields_set:
+        pilot_ids = set(data.warranty_pilot_contract_ids or [])
+        if pilot_ids:
+            valid_pilot_ids = set(db.scalars(select(Contract.id).join(
+                ContractType, ContractType.id == Contract.contract_type_id,
+            ).where(Contract.id.in_(pilot_ids), ContractType.code == "WARRANTY")))
+            if pilot_ids != valid_pilot_ids:
+                raise ConflictError("INVALID_WARRANTY_PILOT", "Select existing Warranty contract IDs for the pilot.")
+        stored["contract_warranty_pilot_contract_ids"] = json.dumps(data.warranty_pilot_contract_ids)
     for key, value in stored.items():
         row = db.get(SiteSetting, key)
         if row:
@@ -326,6 +386,16 @@ def contract_notification_deliveries(
         .order_by(ContractExpirationNotificationDelivery.created_at.desc())
         .limit(limit)
     ).all()
+    recipient_ids = {
+        int(delivery.recipient_key)
+        for delivery, _ in rows
+        if delivery.channel == "SYSTEM" and delivery.recipient_key.isdecimal()
+    }
+    recipient_names = {
+        user_id: name for user_id, name in db.execute(
+            select(User.id, User.full_name).where(User.id.in_(recipient_ids))
+        )
+    } if recipient_ids else {}
     return [
         ContractExpirationNotificationDeliveryRead(
             id=delivery.id,
@@ -338,6 +408,9 @@ def contract_notification_deliveries(
             rule_version=delivery.rule_version,
             channel=delivery.channel,
             recipient=delivery.recipient_key,
+            recipient_name=recipient_names.get(int(delivery.recipient_key))
+            if delivery.channel == "SYSTEM" and delivery.recipient_key.isdecimal()
+            else None,
             to=json.loads(delivery.to_json or "[]"),
             cc=json.loads(delivery.cc_json or "[]"),
             status=delivery.status,
@@ -412,7 +485,9 @@ def contract_type_client_ids(type_id: int):  # type: ignore[no-untyped-def]
     return direct.union(linked).subquery()
 
 
-def contract_type_client_count(db: Session, type_id: int) -> int:
+def contract_type_clients_statement(
+    db: Session, type_id: int, client_scope: list[int] | None
+) -> Select[tuple[Client]]:
     has_global = db.scalar(
         select(Contract.id)
         .where(
@@ -421,10 +496,13 @@ def contract_type_client_count(db: Session, type_id: int) -> int:
         )
         .limit(1)
     )
-    if has_global:
-        return int(db.scalar(select(func.count(Client.id))) or 0)
-    client_ids = contract_type_client_ids(type_id)
-    return int(db.scalar(select(func.count()).select_from(client_ids)) or 0)
+    statement = select(Client)
+    if not has_global:
+        client_ids = contract_type_client_ids(type_id)
+        statement = statement.join(client_ids, client_ids.c.client_id == Client.id)
+    if client_scope is not None:
+        statement = statement.where(Client.id.in_(client_scope or [-1]))
+    return statement
 
 
 def add_calendar_months(value: date, months: int) -> date:
@@ -468,6 +546,16 @@ def replace_template_coverages(
     item.coverages = [ContractTemplateCoverage(**row.model_dump()) for row in rows]
 
 
+def lock_sla_policy(db: Session, policy_id: int) -> SlaPolicy | None:
+    return db.scalar(
+        select(SlaPolicy)
+        .where(SlaPolicy.id == policy_id)
+        .with_hint(SlaPolicy, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+
+
 def sla_policy_ready(db: Session, policy: SlaPolicy | None) -> bool:
     if not policy or not policy.is_active:
         return False
@@ -497,7 +585,7 @@ def validate_template(db: Session, data: ContractTemplateWrite) -> None:
     if data.contract_type_id and not db.get(ContractType, data.contract_type_id):
         raise NotFoundError("Contract type does not exist.")
     validate_contract_approval_group(db, data.approval_group_id)
-    if data.has_sla and data.sla_policy_id and not sla_policy_ready(db, db.get(SlaPolicy, data.sla_policy_id)):
+    if data.has_sla and data.sla_policy_id and not sla_policy_ready(db, lock_sla_policy(db, data.sla_policy_id)):
         raise ConflictError("SLA_POLICY_NOT_READY", "The SLA policy needs active published targets.")
     for row in data.coverages:
         product = db.get(Product, row.product_id) if row.product_id else None
@@ -815,16 +903,22 @@ def preview_contract_template(
 def list_contract_types(
     active_only: bool = False,
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("contract.view")),
+    actor: User = Depends(require_permission("contract.view")),
 ) -> list[dict[str, object]]:
     statement = select(ContractType)
     if active_only:
         statement = statement.where(ContractType.is_active.in_([True]))
     items = list(db.scalars(statement.order_by(ContractType.precedence, ContractType.name)))
+    client_scope = (
+        effective_permissions(db, actor).client_scope_ids
+        if actor.user_type == "CLIENT_PORTAL" else None
+    )
     return [
         {
             **ContractTypeRead.model_validate(item).model_dump(),
-            "linked_client_count": contract_type_client_count(db, item.id),
+            "linked_client_count": int(db.scalar(select(func.count()).select_from(
+                contract_type_clients_statement(db, item.id, client_scope).subquery()
+            )) or 0),
         }
         for item in items
     ]
@@ -837,23 +931,16 @@ def list_contract_type_clients(
     limit: int = Query(default=10, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("contract.view")),
+    actor: User = Depends(require_permission("contract.view")),
 ) -> ContractTypeClientPage:
     item = db.get(ContractType, type_id)
     if not item:
         raise NotFoundError("Contract type does not exist.")
-    has_global = db.scalar(
-        select(Contract.id)
-        .where(
-            Contract.contract_type_id == type_id,
-            Contract.applies_to_all_clients.in_([True]),
-        )
-        .limit(1)
+    client_scope = (
+        effective_permissions(db, actor).client_scope_ids
+        if actor.user_type == "CLIENT_PORTAL" else None
     )
-    statement = select(Client)
-    if not has_global:
-        client_ids = contract_type_client_ids(type_id)
-        statement = statement.join(client_ids, client_ids.c.client_id == Client.id)
+    statement = contract_type_clients_statement(db, type_id, client_scope)
     if search and search.strip():
         pattern = f"%{search.strip()}%"
         statement = statement.where(or_(Client.code.ilike(pattern), Client.name.ilike(pattern)))
@@ -1025,13 +1112,17 @@ def sla_target_context_key(data: SlaTargetWrite) -> str:
 
 
 def validate_sla_target_context(db: Session, data: SlaTargetWrite) -> None:
-    if data.product_id is not None and not db.get(Product, data.product_id):
-        raise NotFoundError("Product does not exist.")
+    if data.product_id is not None:
+        product = db.get(Product, data.product_id)
+        if not product:
+            raise NotFoundError("Product does not exist.")
+        if not product.is_active:
+            raise ConflictError("INVALID_SLA_PRODUCT", "Select an active product for the SLA target.")
     if data.product_module_id is not None:
         module = db.get(ProductModule, data.product_module_id)
-        if not module or module.product_id != data.product_id:
+        if not module or not module.is_active or module.product_id != data.product_id:
             raise ConflictError(
-                "INVALID_SLA_MODULE", "The SLA module does not belong to the selected product."
+                "INVALID_SLA_MODULE", "Select an active module belonging to the selected product."
             )
     if data.service_id is not None and not db.get(ServiceCatalogItem, data.service_id):
         raise NotFoundError("Service does not exist.")
@@ -1189,9 +1280,25 @@ def update_sla_policy(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("contract.manage")),
 ) -> SlaPolicyRead:
-    policy = db.get(SlaPolicy, policy_id)
+    policy = lock_sla_policy(db, policy_id)
     if not policy or policy.contract_id is not None:
         raise NotFoundError("Central SLA policy does not exist.")
+    if policy.is_active and not data.is_active:
+        linked_contract = db.scalar(
+            select(Contract.id).where(Contract.sla_policy_id == policy_id).limit(1)
+        )
+        linked_template = db.scalar(
+            select(ContractTemplate.id).where(
+                ContractTemplate.sla_policy_id == policy_id,
+                ContractTemplate.is_active.in_([True]),
+                ContractTemplate.has_sla.in_([True]),
+            ).limit(1)
+        )
+        if linked_contract is not None or linked_template is not None:
+            raise ConflictError(
+                "SLA_POLICY_IN_USE",
+                "Reassign contracts and active contract templates using this SLA before deactivating it.",
+            )
     if not db.get(BusinessCalendar, data.calendar_id):
         raise NotFoundError("Business calendar does not exist.")
     if data.code and db.scalar(
@@ -1237,7 +1344,7 @@ def delete_sla_policy(
     )):
         raise ConflictError(
             "SLA_POLICY_IN_USE",
-            "This SLA is linked to contracts, templates, or ticket history. Deactivate it instead.",
+            "This SLA is linked to contracts, templates, or ticket history and cannot be deleted.",
         )
     version_ids = select(SlaPolicyVersion.id).where(SlaPolicyVersion.policy_id == policy_id)
     db.execute(delete(SlaTargetVersion).where(SlaTargetVersion.policy_version_id.in_(version_ids)))
@@ -1577,6 +1684,404 @@ def replace_coverage_clients(
     ]
 
 
+@router.get("/contracts/client-coverage", dependencies=[Depends(require_permission("client.view"))])
+def client_contract_coverage(
+    client_id: int = Query(gt=0),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.view")),
+) -> dict[str, object]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    access = effective_permissions(db, actor)
+    if (access.client_scope_ids and client_id not in access.client_scope_ids) or not db.get(Client, client_id):
+        raise NotFoundError("Client does not exist.")
+    if access.branch_scope_ids and not db.scalar(select(Branch.id).where(
+        Branch.client_id == client_id, Branch.id.in_(access.branch_scope_ids),
+    ).limit(1)):
+        raise NotFoundError("Client does not exist.")
+    terms = list(db.execute(select(Contract, ContractType.name, SlaPolicy.name, ContractType.code)
+        .outerjoin(ContractType, ContractType.id == Contract.contract_type_id)
+        .outerjoin(SlaPolicy, SlaPolicy.id == Contract.sla_policy_id)
+        .where(or_(
+            Contract.applies_to_all_clients.in_([True]),
+            Contract.client_id == client_id,
+            Contract.client_links.any(ContractClientLink.client_id == client_id),
+        ))
+        .order_by(Contract.end_date.desc(), Contract.id.desc()).offset(offset).limit(limit + 1)))
+    contract_ids = [term[0].id for term in terms[:limit]]
+    coverage_rows = list(db.execute(select(
+        ContractCoverage, Branch.name, Branch.client_id, Product.name, ProductModule.name,
+        Environment.name, ServiceCatalogItem.name, TicketType.name,
+    ).outerjoin(Branch, Branch.id == ContractCoverage.branch_id)
+      .outerjoin(Product, Product.id == ContractCoverage.product_id)
+      .outerjoin(ProductModule, ProductModule.id == ContractCoverage.product_module_id)
+      .outerjoin(Environment, Environment.id == ContractCoverage.environment_id)
+      .outerjoin(ServiceCatalogItem, ServiceCatalogItem.id == ContractCoverage.service_id)
+      .outerjoin(TicketType, TicketType.id == ContractCoverage.ticket_type_id)
+      .where(ContractCoverage.contract_id.in_(contract_ids))
+      .order_by(ContractCoverage.id)))
+    revisions: dict[int, list[ContractCoverageRevision]] = {}
+    for revision in db.scalars(select(ContractCoverageRevision).where(
+        ContractCoverageRevision.coverage_id.in_(
+            select(ContractCoverage.id).where(ContractCoverage.contract_id.in_(contract_ids))
+        )
+    ).order_by(ContractCoverageRevision.revision.desc())):
+        revisions.setdefault(revision.coverage_id, []).append(revision)
+    renewals: dict[int, tuple[ContractRenewalOpportunity, str]] = {}
+    successor_ids: dict[int, set[int]] = {}
+    for renewal, owner_name in db.execute(select(ContractRenewalOpportunity, User.full_name)
+        .join(User, User.id == ContractRenewalOpportunity.owner_user_id)
+        .where(ContractRenewalOpportunity.source_contract_id.in_(contract_ids))
+        .order_by(ContractRenewalOpportunity.id.desc())):
+        renewals.setdefault(renewal.source_contract_id, (renewal, owner_name))
+        if renewal.successor_contract_id is not None:
+            successor_ids.setdefault(renewal.source_contract_id, set()).add(renewal.successor_contract_id)
+
+    today = server_today()
+    coverage_by_contract: dict[int, list[dict[str, object]]] = {}
+    visible_scope_labels: dict[int, dict[int, str]] = {}
+    contracts_by_id = {row[0].id: row[0] for row in terms[:limit]}
+    contracts_with_rules = {row[0].contract_id for row in coverage_rows}
+    coverage_rules_by_id = {row[0].id: row[0] for row in coverage_rows}
+    for row, branch, branch_client_id, product, module, environment, service, ticket_type in coverage_rows:
+        if row.branch_id is not None and branch_client_id != client_id:
+            continue
+        if access.branch_scope_ids and row.branch_id is not None and row.branch_id not in access.branch_scope_ids:
+            continue
+        label = " · ".join(filter(None, (branch, product, module, environment, service, ticket_type)))
+        visible_scope_labels.setdefault(row.contract_id, {})[row.id] = label or "Client-wide"
+        contract = contracts_by_id[row.contract_id]
+        snapshot = min(max(today, contract.start_date), contract.end_date)
+        if row.retired_at is not None and row.retired_at.date() <= snapshot:
+            continue
+        history = revisions.get(row.id, [])
+        effective = next((revision for revision in history if revision.effective_from <= snapshot
+            and (revision.effective_until is None or snapshot <= revision.effective_until)), None)
+        if history and effective is None:
+            continue
+        if not history and (
+            (row.effective_from is not None and snapshot < row.effective_from)
+            or (row.effective_until is not None and snapshot > row.effective_until)
+        ):
+            continue
+        client_ids = json.loads(effective.client_ids_json) if effective is not None else row.client_ids
+        if client_ids and client_id not in client_ids:
+            continue
+        coverage_by_contract.setdefault(contract.id, []).append({
+            "id": row.id, "branch": branch, "product": product, "module": module,
+            "environment": environment, "service": service, "ticket_type": ticket_type,
+            "covered": effective.is_covered if effective is not None else row.is_covered,
+            "effective_from": effective.effective_from if effective is not None else row.effective_from,
+            "effective_until": effective.effective_until if effective is not None else row.effective_until,
+        })
+    items = []
+    for contract, type_name, sla_name, type_code in terms[:limit]:
+        renewal, owner = renewals.get(contract.id, (None, None))
+        outstanding_scopes: list[str] = []
+        visible_late_starts: dict[str, date] = {}
+        if type_code == "WARRANTY" and contract.status in {"ACTIVE", "EXPIRED"}:
+            late_starts: dict[int | None, date] = {}
+            fully_covered, uncovered = warranty_transition_coverage(
+                db, contract, today, include_historical=True, late_service_starts=late_starts,
+            )
+            if not fully_covered:
+                if uncovered is None:
+                    outstanding_scopes.append("Contract-wide")
+                    if None in late_starts:
+                        visible_late_starts["Contract-wide"] = late_starts[None]
+                else:
+                    labels = visible_scope_labels.get(contract.id, {})
+                    for coverage_id in sorted(uncovered & labels.keys()):
+                        row = coverage_rules_by_id[coverage_id]
+                        terms_at_expiry = effective_coverage_terms(db, row, contract.end_date)
+                        if terms_at_expiry and (not terms_at_expiry[1] or client_id in terms_at_expiry[1]):
+                            label = labels[coverage_id]
+                            outstanding_scopes.append(label)
+                            if coverage_id in late_starts:
+                                visible_late_starts[label] = late_starts[coverage_id]
+        items.append({
+            "id": contract.id, "number": contract.contract_number, "name": contract.name,
+            "type": type_name, "status": contract.status,
+            "start_date": contract.start_date, "end_date": contract.end_date,
+            "snapshot_date": min(max(today, contract.start_date), contract.end_date),
+            "has_sla": contract.has_sla, "sla": sla_name,
+            "uses_contract_level": contract.coverage_validation_level == "CONTRACT"
+            or contract.id not in contracts_with_rules,
+            "coverage": coverage_by_contract.get(contract.id, []),
+            "renewal_stage": renewal.stage if renewal else None,
+            "renewal_outcome": renewal.outcome if renewal else None,
+            "renewal_owner": owner, "successor_id": renewal.successor_contract_id if renewal else None,
+            "successor_ids": sorted(successor_ids.get(contract.id, set())),
+            "warranty_follow_up_due": bool(outstanding_scopes) and contract.end_date < today,
+            "warranty_outstanding_scopes": list(dict.fromkeys(outstanding_scopes)),
+            "warranty_service_gaps": [
+                {"scope": scope, "start_date": contract.end_date + timedelta(days=1),
+                 "end_date": service_start - timedelta(days=1), "service_start_date": service_start}
+                for scope, service_start in visible_late_starts.items()
+            ],
+        })
+    return {"items": items, "next_offset": offset + limit if len(terms) > limit else None}
+
+
+@router.get(
+    "/contracts/unassigned-delivery-scopes", response_model=list[UnassignedDeliveryScopeRead],
+    dependencies=[Depends(require_permission("client.view")), Depends(require_permission("contract.view"))],
+)
+def list_unassigned_delivery_scopes(
+    before_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> list[UnassignedDeliveryScopeRead]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    access = effective_permissions(db, actor)
+    statement = (
+        select(
+            ProjectDeliveryScope.id, CompanyProject.id.label("project_id"),
+            CompanyProject.name.label("project_name"), Client.name.label("client_name"),
+            Branch.name.label("branch_name"), Product.name.label("product_name"),
+            ProductModule.name.label("module_name"), Environment.name.label("environment_name"),
+        )
+        .join(CompanyProject, CompanyProject.id == ProjectDeliveryScope.project_id)
+        .join(Client, Client.id == ProjectDeliveryScope.client_id)
+        .outerjoin(Branch, Branch.id == ProjectDeliveryScope.branch_id)
+        .outerjoin(Product, Product.id == ProjectDeliveryScope.product_id)
+        .outerjoin(ProductModule, ProductModule.id == ProjectDeliveryScope.product_module_id)
+        .outerjoin(Environment, Environment.id == ProjectDeliveryScope.environment_id)
+        .where(
+            ProjectDeliveryScope.kind == "CUSTOMER",
+            ProjectDeliveryScope.contract_id.is_(None),
+            CompanyProject.is_active.in_([True]),
+            CompanyProject.status.notin_(("DRAFT", "CANCELLED", "ARCHIVED")),
+        )
+        .order_by(ProjectDeliveryScope.id.desc())
+        .limit(limit)
+    )
+    if before_id is not None:
+        statement = statement.where(ProjectDeliveryScope.id < before_id)
+    if access.client_scope_ids:
+        statement = statement.where(ProjectDeliveryScope.client_id.in_(access.client_scope_ids))
+    if access.branch_scope_ids:
+        statement = statement.where(ProjectDeliveryScope.branch_id.in_(access.branch_scope_ids))
+    return [UnassignedDeliveryScopeRead.model_validate(row) for row in db.execute(statement).mappings()]
+
+
+@router.get(
+    "/contracts/delivery-coverage-requests", response_model=list[DeliveryCoverageRequestRead],
+    dependencies=[Depends(require_permission("client.view")), Depends(require_permission("contract.view"))],
+)
+def list_contract_delivery_coverage_requests(
+    request_status: str = Query(default="PENDING", pattern="^(PENDING|APPROVED|REJECTED)$"),
+    before_id: int | None = Query(default=None, gt=0),
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> list[DeliveryCoverageRequestRead]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    access = effective_permissions(db, actor)
+    statement = (
+        select(
+            DeliveryCoverageRequest,
+            Contract.contract_number.label("contract_number"),
+            CompanyProject.id.label("project_id"),
+            CompanyProject.name.label("project_name"),
+            Client.name.label("client_name"),
+            Branch.name.label("branch_name"),
+            Product.name.label("product_name"),
+            ProductModule.name.label("module_name"),
+            Environment.name.label("environment_name"),
+        )
+        .join(Contract, Contract.id == DeliveryCoverageRequest.contract_id)
+        .join(ProjectDeliveryScope, ProjectDeliveryScope.id == DeliveryCoverageRequest.scope_id)
+        .join(CompanyProject, CompanyProject.id == ProjectDeliveryScope.project_id)
+        .join(Client, Client.id == ProjectDeliveryScope.client_id)
+        .outerjoin(Branch, Branch.id == ProjectDeliveryScope.branch_id)
+        .outerjoin(Product, Product.id == ProjectDeliveryScope.product_id)
+        .outerjoin(ProductModule, ProductModule.id == ProjectDeliveryScope.product_module_id)
+        .outerjoin(Environment, Environment.id == ProjectDeliveryScope.environment_id)
+        .where(DeliveryCoverageRequest.status == request_status)
+        .order_by(DeliveryCoverageRequest.id.desc())
+        .limit(limit)
+    )
+    if access.client_scope_ids:
+        statement = statement.where(ProjectDeliveryScope.client_id.in_(access.client_scope_ids))
+    if access.branch_scope_ids:
+        statement = statement.where(ProjectDeliveryScope.branch_id.in_(access.branch_scope_ids))
+    if before_id is not None:
+        statement = statement.where(DeliveryCoverageRequest.id < before_id)
+    return [
+        DeliveryCoverageRequestRead.model_validate(row[0]).model_copy(
+            update={key: value for key, value in row._mapping.items() if key != "DeliveryCoverageRequest"}
+        )
+        for row in db.execute(statement)
+    ]
+
+
+def get_delivery_coverage_request_for_review(
+    db: Session, actor: User, request_id: int,
+) -> tuple[DeliveryCoverageRequest, ProjectDeliveryScope]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    request = db.get(DeliveryCoverageRequest, request_id)
+    scope = db.get(ProjectDeliveryScope, request.scope_id) if request is not None else None
+    access = effective_permissions(db, actor)
+    if request is None or scope is None or scope.client_id is None or (
+        (access.client_scope_ids and scope.client_id not in access.client_scope_ids)
+        or (access.branch_scope_ids and scope.branch_id not in access.branch_scope_ids)
+    ):
+        raise NotFoundError("Coverage request does not exist.")
+    return request, scope
+
+
+@router.get(
+    "/contracts/delivery-coverage-requests/{request_id}/overlap",
+    dependencies=[Depends(require_permission("client.view")), Depends(require_permission("contract.view"))],
+)
+def preview_delivery_coverage_overlap(
+    request_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> dict:
+    request, scope = get_delivery_coverage_request_for_review(db, actor, request_id)
+    assert scope.client_id is not None
+    day = max(server_today(), request.requested_effective_from)
+    coordinates = DeliveryCoverageCoordinates(
+        branch_id=scope.branch_id, product_id=scope.product_id,
+        product_module_id=scope.product_module_id, environment_id=scope.environment_id,
+    )
+    return {
+        "effective_from": day,
+        "contract_numbers": [
+            contract.contract_number
+            for contract in delivery_scope_contracts(db, scope.client_id, day)
+            if contract.status == "ACTIVE" and contract.start_date <= day and contract.id != request.contract_id
+            and covers_delivery_scope(db, contract, client_id=scope.client_id, **coordinates, on_date=day)
+        ],
+    }
+
+
+@router.post(
+    "/contracts/delivery-coverage-requests/{request_id}/decision", response_model=DeliveryCoverageRequestRead,
+    dependencies=[Depends(require_permission("client.view")), Depends(require_permission("contract.view"))],
+)
+def review_delivery_coverage_request(
+    request_id: int,
+    data: DeliveryCoverageDecision,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> DeliveryCoverageRequestRead:
+    request, scope = get_delivery_coverage_request_for_review(db, actor, request_id)
+    if request.status == data.decision and request.review_note == data.note:
+        return DeliveryCoverageRequestRead.model_validate(request)
+    claimed = db.connection().execute(
+        update(DeliveryCoverageRequest)
+        .where(DeliveryCoverageRequest.id == request.id, DeliveryCoverageRequest.status == "PENDING")
+        .values(status=data.decision)
+    )
+    if claimed.rowcount != 1:
+        raise ConflictError("COVERAGE_REQUEST_REVIEWED", "This request has already been reviewed.")
+    contract = db.get(Contract, request.contract_id)
+    assert contract is not None
+    assigned_scope = False
+    if data.decision == "APPROVED":
+        effective_from = max(server_today(), request.requested_effective_from)
+        coverage_id = apply_delivery_coverage_request(db, scope, contract, effective_from, data.note, actor)
+        request.applied_effective_from = effective_from
+        request.applied_coverage_id = coverage_id
+        assigned_scope = db.connection().execute(
+            update(ProjectDeliveryScope).where(
+                ProjectDeliveryScope.id == scope.id, ProjectDeliveryScope.contract_id.is_(None),
+            ).values(contract_id=contract.id)
+        ).rowcount == 1
+    request.reviewed_at = server_now()
+    request.reviewed_by_user_id = actor.id
+    request.review_note = data.note
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="DeliveryCoverageRequest", entity_id=str(request.id),
+        action=f"contract.delivery_coverage.{data.decision.lower()}",
+        reason=data.note, new_values_json=json.dumps({
+            "contract_id": contract.id, "scope_id": scope.id,
+            "effective_from": request.applied_effective_from, "coverage_id": request.applied_coverage_id,
+            "assigned_scope": assigned_scope,
+        }, default=str),
+    ))
+    db.add(Notification(
+        recipient_user_id=request.requested_by_user_id, notification_type="DELIVERY_COVERAGE_REVIEW",
+        severity="INFO", title=f"Delivery coverage request {data.decision.lower()}",
+        message=data.note, deep_link=f"/projects/{scope.project_id}",
+        deduplication_key=f"delivery-coverage-reviewed:{request.id}",
+    ))
+    db.commit()
+    db.refresh(request)
+    return DeliveryCoverageRequestRead.model_validate(request)
+
+
+def apply_delivery_coverage_request(
+    db: Session, scope: ProjectDeliveryScope, contract: Contract,
+    effective_from: date, note: str, actor: User,
+) -> int | None:
+    assert scope.client_id is not None
+    if not contract.is_active or contract.status != "ACTIVE" or not (
+        contract.start_date <= effective_from <= contract.end_date
+    ):
+        raise ConflictError("COVERAGE_OUTSIDE_CONTRACT", "The effective date must remain inside an active contract term.")
+    if not contract.applies_to_all_clients and scope.client_id not in contract.customer_ids:
+        raise ConflictError("INVALID_COVERAGE_CLIENT", "The contract no longer includes this client.")
+    context = DeliveryCoverageCoordinates(
+        branch_id=scope.branch_id, product_id=scope.product_id,
+        product_module_id=scope.product_module_id, environment_id=scope.environment_id,
+    )
+    covered = covers_delivery_scope(
+        db, contract, client_id=scope.client_id, **context, on_date=effective_from,
+    )
+    coverage_id = None
+    if not covered:
+        level = contract.coverage_validation_level
+        if (
+            level == "CONTRACT"
+            or (level != "FULL" and (scope.branch_id is not None or scope.environment_id is not None))
+            or (level not in {"FULL", "PRODUCT_MODULE"} and scope.product_module_id is not None)
+        ):
+            raise ConflictError(
+                "DELIVERY_COVERAGE_VALIDATION_LEVEL",
+                "Review the contract's coverage validation settings before approving this scope.",
+            )
+        existing = db.scalar(select(ContractCoverage.id).where(
+            ContractCoverage.contract_id == contract.id,
+            ContractCoverage.branch_id == scope.branch_id,
+            ContractCoverage.product_id == scope.product_id,
+            ContractCoverage.product_module_id == scope.product_module_id,
+            ContractCoverage.environment_id == scope.environment_id,
+            ContractCoverage.service_id.is_(None),
+            ContractCoverage.ticket_type_id.is_(None),
+        ).limit(1))
+        if existing is not None:
+            raise ConflictError(
+                "DELIVERY_COVERAGE_EXISTING_RULE",
+                "Amend the existing rule in Contract Coverage, then return here to approve the request.",
+            )
+        coverage_id = create_contract_coverage_record(db, contract, ContractCoverageCreate(
+            **context, applies_to_all_clients=False, client_ids=[scope.client_id],
+            effective_from=effective_from, notes=note,
+        ), actor).id
+        db.flush()
+    result, selected, reason = evaluate_entitlement(
+        db, client_id=scope.client_id, **context, on_date=effective_from,
+    )
+    if result != "COVERED" or selected is None or selected.id != contract.id:
+        raise ConflictError(
+            "DELIVERY_CONTRACT_COVERAGE_REQUIRED",
+            "Resolve the conflicting operational coverage before approving the request.",
+            {"coverage_reason": reason},
+        )
+    return coverage_id
+
+
 @router.get("/contracts", response_model=list[ContractRead])
 def list_contracts(
     client_id: int | None = None,
@@ -1584,6 +2089,8 @@ def list_contracts(
     status: str | None = Query(default=None),
     expires_within: int | None = Query(default=None, ge=1, le=365),
     renewal_missing: bool = Query(default=False),
+    limit: int | None = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("contract.view")),
 ) -> list[Contract]:
@@ -1632,7 +2139,12 @@ def list_contracts(
         )
     if renewal_missing:
         statement = statement.where(Contract.renewal_notice_date.is_(None))
-    return list(db.scalars(statement.order_by(Contract.end_date.desc())))
+    statement = statement.order_by(Contract.end_date.desc(), Contract.id.desc())
+    if limit is not None:
+        statement = statement.limit(limit)
+    if offset:
+        statement = statement.offset(offset)
+    return list(db.scalars(statement))
 
 
 @router.get("/contracts/renewals/upcoming", response_model=list[ContractRead])
@@ -1716,6 +2228,15 @@ def create_contract(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("contract.manage")),
 ) -> Contract:
+    contract = create_contract_record(data, db, actor)
+    if contract.status == "ACTIVE" and contract.is_active:
+        validate_warranty_service_activation(db, contract)
+    db.commit()
+    db.refresh(contract)
+    return contract
+
+
+def create_contract_record(data: ContractCreate, db: Session, actor: User) -> Contract:
     customer_ids = set(data.linked_client_ids)
     if data.client_id is not None:
         customer_ids.add(data.client_id)
@@ -1764,8 +2285,6 @@ def create_contract(
     recalculate_client_contract_service_status(
         db, {contract.client_id, *contract.linked_client_ids}
     )
-    db.commit()
-    db.refresh(contract)
     return contract
 
 
@@ -1831,6 +2350,12 @@ def create_contract_from_template_record(
             "approval_group_id",
         }:
             setattr(contract, key, value)
+    if contract.has_sla and contract.sla_policy_id and not sla_policy_ready(
+        db, lock_sla_policy(db, contract.sla_policy_id)
+    ):
+        raise ConflictError(
+            "SLA_POLICY_NOT_READY", "The selected SLA needs active published targets."
+        )
     db.add(contract)
     db.flush()
     if not data.contract_number:
@@ -1863,6 +2388,7 @@ def create_contract_from_template_record(
                 created_by_user_id=actor.id,
             )
         )
+    validate_warranty_service_activation(db, contract)
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -2165,14 +2691,17 @@ def apply_template_to_contract(
         contract.expiry_grace_days = item.expiry_grace_days
         contract.approval_group_id = item.approval_group_id
     if "SLA" in sections:
-        if item.has_sla and item.sla_policy_id and not sla_policy_ready(db, db.get(SlaPolicy, item.sla_policy_id)):
+        if item.has_sla and item.sla_policy_id and not sla_policy_ready(db, lock_sla_policy(db, item.sla_policy_id)):
             raise ConflictError("SLA_POLICY_NOT_READY", "The template SLA is inactive or has no current published targets.")
         contract.sla_policy_id = item.sla_policy_id
         contract.has_sla = item.has_sla
     if "DURATION" in sections:
-        contract.end_date = add_calendar_months(
+        new_end = add_calendar_months(
             contract.start_date, item.default_duration_months
         ) - timedelta(days=1)
+        reconcile_contract_dates(db, contract, contract.start_date, new_end, actor)
+        contract.end_date = new_end
+        recalculate_client_contract_service_status(db, contract.customer_ids)
     if "COVERAGE" in sections:
         existing = list(
             db.scalars(
@@ -2453,6 +2982,10 @@ def update_contract(
             running_clock.state = "DISABLED"
     if linked_client_ids is not None:
         replace_contract_clients(db, contract, linked_client_ids)
+    if contract.status == "ACTIVE" and contract.is_active and (
+        changes.get("status") == "ACTIVE" or changes.get("is_active") is True
+    ):
+        validate_warranty_service_activation(db, contract)
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -2487,6 +3020,13 @@ def delete_contract(
             "CONTRACT_IN_USE",
             "This contract is referenced by one or more tickets. Terminate it instead to preserve ticket history.",
         )
+    if db.scalar(select(ProjectDeliveryScope.id).where(ProjectDeliveryScope.contract_id == contract_id).limit(1)):
+        raise ConflictError(
+            "CONTRACT_IN_USE",
+            "Clear the contract from its project delivery scopes before deleting it.",
+        )
+    if db.scalar(select(DeliveryCoverageRequest.id).where(DeliveryCoverageRequest.contract_id == contract_id).limit(1)):
+        raise ConflictError("CONTRACT_IN_USE", "This contract has coverage request history.")
 
     documents = list(
         db.scalars(select(ContractDocument).where(ContractDocument.contract_id == contract_id))
@@ -2562,6 +3102,15 @@ def add_contract_coverage(
     if not contract:
         raise NotFoundError()
     ensure_contract_access(db, actor, contract)
+    row = create_contract_coverage_record(db, contract, data, actor)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def create_contract_coverage_record(
+    db: Session, contract: Contract, data: ContractCoverageCreate, actor: User
+) -> ContractCoverage:
     validate_coverage_context(db, contract, data)
     values = data.model_dump(exclude={"applies_to_all_clients", "client_ids"})
     values["effective_from"] = data.effective_from or contract.start_date
@@ -2573,7 +3122,7 @@ def add_contract_coverage(
         raise ConflictError(
             "COVERAGE_OUTSIDE_CONTRACT", "Coverage dates must remain within the contract period."
         )
-    row = ContractCoverage(contract_id=contract_id, **values)
+    row = ContractCoverage(contract_id=contract.id, **values)
     db.add(row)
     try:
         db.flush()
@@ -2612,8 +3161,6 @@ def add_contract_coverage(
             new_values_json=json.dumps(data.model_dump(), default=str),
         )
     )
-    db.commit()
-    db.refresh(row)
     return row
 
 
@@ -3022,6 +3569,16 @@ def create_renewal_opportunity(
     if not contract:
         raise NotFoundError()
     ensure_contract_access(db, actor, contract)
+    item = create_renewal_opportunity_record(db, contract, data, actor)
+    db.commit()
+    db.refresh(item)
+    return renewal_read(db, item)
+
+
+def create_renewal_opportunity_record(
+    db: Session, contract: Contract, data: RenewalOpportunityCreate, actor: User,
+) -> ContractRenewalOpportunity:
+    contract_id = contract.id
     existing = db.scalar(
         select(ContractRenewalOpportunity).where(
             ContractRenewalOpportunity.source_contract_id == contract_id,
@@ -3029,7 +3586,7 @@ def create_renewal_opportunity(
         )
     )
     if existing:
-        return renewal_read(db, existing)
+        return existing
     owner = validate_renewal_owner(db, data.owner_user_id, contract)
     if len({line.coverage_id for line in data.lines}) != len(data.lines):
         raise ConflictError("INVALID_RENEWAL_LINE", "Each coverage line may appear only once.")
@@ -3103,9 +3660,7 @@ def create_renewal_opportunity(
             reason=data.reason,
         )
     )
-    db.commit()
-    db.refresh(item)
-    return renewal_read(db, item)
+    return item
 
 
 @router.put(
@@ -3138,6 +3693,145 @@ def update_renewal_opportunity(
     db.commit()
     db.refresh(item)
     return renewal_read(db, item)
+
+
+@router.post(
+    "/contracts/{contract_id}/renewal-opportunities/{opportunity_id}/service-draft",
+    response_model=RenewalOpportunityRead,
+    status_code=201,
+)
+def create_warranty_service_draft(
+    contract_id: int,
+    opportunity_id: int,
+    data: WarrantyServiceDraftWrite,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> RenewalOpportunityRead:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    lock_number_allocation(db, f"SupportHub.WarrantyServiceDraft.{contract_id}")
+    warranty = db.get(Contract, contract_id)
+    item = db.get(ContractRenewalOpportunity, opportunity_id)
+    if not warranty or not item or item.source_contract_id != contract_id:
+        raise NotFoundError()
+    ensure_contract_access(db, actor, warranty)
+    warranty_type = db.get(ContractType, warranty.contract_type_id) if warranty.contract_type_id else None
+    if warranty_type is None or warranty_type.code != "WARRANTY":
+        raise ConflictError("WARRANTY_REQUIRED", "Create a Service successor from a Warranty contract.")
+    if warranty.end_date == date.max:
+        raise ConflictError("INVALID_SUCCESSOR_DATES", "The warranty must have a finite expiry date.")
+    start = data.start_date or warranty.end_date + timedelta(days=1)
+    selected_ids = set(data.coverage_ids)
+    lines = renewal_read(db, item).lines
+    if item.successor_contract_id is not None:
+        existing = db.get(Contract, item.successor_contract_id)
+        existing_type = db.get(ContractType, existing.contract_type_id) if existing and existing.contract_type_id else None
+        if existing is not None and existing_type is not None and existing_type.code == "SERVICE" and existing.status == "DRAFT" and (
+            existing.contract_number, existing.name, existing.start_date, existing.end_date
+        ) == (data.contract_number, data.name, start, data.end_date) and (
+            {line.coverage_id for line in lines if line.successor_coverage_id is not None} == selected_ids
+        ):
+            return renewal_read(db, item)
+        raise ConflictError("RENEWAL_SUCCESSOR_EXISTS", "This renewal already has a successor contract.")
+    if item.version != data.version or item.stage == "CLOSED":
+        raise ConflictError("STALE_RENEWAL", "Refresh the open renewal before creating a Service draft.")
+    if start <= warranty.end_date or data.end_date <= start or data.end_date < server_today():
+        raise ConflictError(
+            "INVALID_SUCCESSOR_DATES",
+            "The Service term must start after warranty expiry and end after its start.",
+        )
+    if len(selected_ids) != len(data.coverage_ids) or not selected_ids.issubset(
+        {line.coverage_id for line in lines}
+    ) or (lines and not selected_ids):
+        raise ConflictError("INVALID_RENEWAL_LINE", "Select the warranty coverage lines to carry into Service.")
+    source_rules = db.scalars(select(ContractCoverage).where(
+        ContractCoverage.contract_id == warranty.id,
+        ContractCoverage.id.in_(selected_ids),
+        ContractCoverage.retired_at.is_(None),
+    )).all()
+    if len(source_rules) != len(selected_ids):
+        raise ConflictError("INVALID_RENEWAL_LINE", "One or more selected warranty coverage lines were retired.")
+    overlapping = db.scalar(select(ContractRenewalLine.coverage_id)
+        .join(ContractRenewalOpportunity, ContractRenewalOpportunity.id == ContractRenewalLine.opportunity_id)
+        .join(ContractCoverage, ContractCoverage.id == ContractRenewalLine.successor_coverage_id)
+        .join(Contract, Contract.id == ContractCoverage.contract_id)
+        .where(
+            ContractRenewalOpportunity.source_contract_id == warranty.id,
+            ContractRenewalLine.coverage_id.in_(selected_ids),
+            Contract.is_active.in_([True]), Contract.status.in_(("DRAFT", "ACTIVE")),
+            Contract.start_date <= data.end_date, Contract.end_date >= start,
+        ).limit(1))
+    if overlapping is not None:
+        raise ConflictError(
+            "WARRANTY_SCOPE_ALREADY_ASSIGNED",
+            f"Coverage #{overlapping} already has a successor for an overlapping term.",
+        )
+    if not selected_ids and db.scalar(select(ContractCoverage.id).where(
+        ContractCoverage.contract_id == warranty.id, ContractCoverage.retired_at.is_(None),
+    ).limit(1)):
+        raise ConflictError("INVALID_RENEWAL_LINE", "Refresh the renewal coverage before creating a successor.")
+    if not selected_ids and db.scalar(select(Contract.id)
+        .join(ContractRenewalOpportunity, ContractRenewalOpportunity.successor_contract_id == Contract.id)
+        .where(
+            ContractRenewalOpportunity.source_contract_id == warranty.id,
+            Contract.is_active.in_([True]), Contract.status.in_(("DRAFT", "ACTIVE")),
+            Contract.start_date <= data.end_date, Contract.end_date >= start,
+        ).limit(1)):
+        raise ConflictError("WARRANTY_SCOPE_ALREADY_ASSIGNED", "This warranty already has a successor for an overlapping term.")
+    service_type = db.scalar(select(ContractType).where(
+        ContractType.code == "SERVICE", ContractType.is_active.in_([True]),
+    ))
+    if service_type is None:
+        raise ConflictError("SERVICE_CONTRACT_TYPE_UNAVAILABLE", "Enable the Service Contract type first.")
+    coverage_requests = [
+        warranty_successor_coverage(db, rule, warranty.end_date) for rule in source_rules
+    ]
+    successor = create_contract_record(ContractCreate(
+        contract_number=data.contract_number, name=data.name, contract_type_id=service_type.id,
+        linked_client_ids=sorted(warranty.customer_ids), applies_to_all_clients=warranty.applies_to_all_clients,
+        is_shared_default=warranty.is_shared_default, status="DRAFT",
+        start_date=start, end_date=data.end_date, calendar_id=warranty.calendar_id,
+        timezone=warranty.timezone, has_sla=service_type.default_has_sla,
+        coverage_validation_level="FULL" if coverage_requests else warranty.coverage_validation_level,
+        require_product_on_ticket=warranty.require_product_on_ticket,
+        require_module_on_ticket=warranty.require_module_on_ticket,
+        require_service_on_ticket=warranty.require_service_on_ticket,
+    ), db, actor)
+    mappings = {
+        source.id: create_contract_coverage_record(db, successor, request, actor).id
+        for source, request in zip(source_rules, coverage_requests, strict=True)
+    }
+    apply_renewal_update(db, warranty, item, RenewalOpportunityUpdate(
+        stage=item.stage, successor_contract_id=successor.id, reason=item.reason, version=data.version,
+        lines=[
+            RenewalLineWrite(
+                coverage_id=line.coverage_id, outcome="RENEWED",
+                successor_coverage_id=mappings[line.coverage_id],
+            )
+            for line in lines if line.coverage_id in mappings
+        ],
+    ), actor)
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="ContractRenewalOpportunity", entity_id=str(item.id),
+        action="contract.warranty_service_draft_created",
+        new_values_json=json.dumps({"successor_contract_id": successor.id, "coverage_mappings": mappings}),
+    ))
+    db.commit()
+    return renewal_read(db, item)
+
+
+def warranty_successor_coverage(
+    db: Session, rule: ContractCoverage, warranty_end: date
+) -> ContractCoverageCreate:
+    terms = effective_coverage_terms(db, rule, warranty_end)
+    if terms is None or not terms[0]:
+        raise ConflictError("INVALID_RENEWAL_LINE", f"Coverage #{rule.id} is not included on the last warranty day.")
+    clients = sorted(terms[1])
+    return ContractCoverageCreate(
+        **{field: getattr(rule, field) for field in CONTEXT_FIELDS},
+        client_ids=clients, applies_to_all_clients=not clients,
+    )
 
 
 def _lifecycle_stage(
@@ -3356,11 +4050,13 @@ def transition_contract_lifecycle(
         if contract.end_date < server_today():
             raise ConflictError("CONTRACT_EXPIRED", "Extend the contract before reactivating it.")
         contract.status, contract.is_active = "ACTIVE", True
+        validate_warranty_service_activation(db, contract)
     elif data.action == "EXTEND":
         if not data.new_end_date or data.new_end_date <= contract.end_date:
             raise ConflictError("INVALID_EXTENSION", "The new end date must be after the current end date.")
         reconcile_contract_dates(db, contract, contract.start_date, data.new_end_date, actor)
         contract.end_date, contract.status, contract.is_active = data.new_end_date, "ACTIVE", True
+        validate_warranty_service_activation(db, contract)
     db.add(AuditLog(actor_user_id=actor.id, entity_type="Contract", entity_id=str(contract.id), action=f"contract.lifecycle.{data.action.lower()}", reason=data.reason, new_values_json=json.dumps(data.model_dump(), default=str)))
     affected_clients = {contract.client_id, *contract.linked_client_ids}
     if data.action == "MARK_RENEWED" and data.successor_contract_id:
@@ -3751,7 +4447,7 @@ def save_contract_sla(
         raise NotFoundError()
     ensure_contract_access(db, actor, contract)
     if data.policy_id:
-        policy = db.get(SlaPolicy, data.policy_id)
+        policy = lock_sla_policy(db, data.policy_id)
         if not policy or policy.contract_id is not None:
             raise NotFoundError("Central SLA policy does not exist.")
         if not sla_policy_ready(db, policy):
@@ -3815,6 +4511,12 @@ def unlink_contract_sla(
         raise NotFoundError()
     ensure_contract_access(db, actor, contract)
     previous_policy_id = contract.sla_policy_id
+    local_policies = list(db.scalars(select(SlaPolicy).where(
+        SlaPolicy.contract_id == contract.id,
+        SlaPolicy.is_active.in_([True]),
+    )))
+    for policy in local_policies:
+        policy.is_active = False
     contract.sla_policy_id = None
     db.add(AuditLog(
         actor_user_id=actor.id,
@@ -3959,6 +4661,7 @@ def add_sla_targets_bulk(
         ContractCoverage.contract_id == contract_id,
         ContractCoverage.id.in_(list(dict.fromkeys(data.coverage_ids))),
         ContractCoverage.is_covered.in_([True]),
+        ContractCoverage.retired_at.is_(None),
     )))
     if len({row.id for row in coverage_rows}) != len(set(data.coverage_ids)):
         raise ConflictError(
@@ -3980,6 +4683,7 @@ def add_sla_targets_bulk(
                 effective_from=data.effective_from,
                 effective_until=data.effective_until,
             )
+            validate_sla_target_context(db, target_data)
             key = sla_target_context_key(target_data)
             if key in seen:
                 continue
@@ -4098,10 +4802,12 @@ def ticket_sla(
     if not ticket:
         raise NotFoundError("Ticket does not exist.")
     ticket_type = db.get(TicketType, ticket.ticket_type_id)
-    if ticket_type and ticket_type.code == "CHANGE_REQUEST":
-        return []
     if actor.user_type == "CLIENT_PORTAL":
         ensure_ticket_access(db, actor, ticket)
+    if (ticket_type and ticket_type.code == "CHANGE_REQUEST") or db.scalar(
+        select(Ticket.id).where(Ticket.id == ticket_id, inquiry_sla_exempt(Ticket.id))
+    ):
+        return []
     return list(
         db.scalars(
             select(TicketSlaClock)

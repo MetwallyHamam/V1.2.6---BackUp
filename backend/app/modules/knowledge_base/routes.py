@@ -388,6 +388,7 @@ def articles(
     download_category_id: int | None = Query(default=None, ge=1),
     published_only: bool = False,
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> list[Article]:
@@ -429,7 +430,7 @@ def articles(
                 Article.tags.ilike(term, escape="\\"),
             )
         )
-    return list(db.scalars(statement.order_by(Article.updated_at.desc()).limit(limit)))
+    return list(db.scalars(statement.order_by(Article.updated_at.desc(), Article.id.desc()).offset(offset).limit(limit)))
 
 
 @router.post("", response_model=ArticleRead, status_code=status.HTTP_201_CREATED)

@@ -161,7 +161,9 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     "finance_adjustment_reasons": set(),
     "contract_collections": set(),
     "notification_preferences": {"sound_code", "volume_percent"},
-    "project_handovers": {"project_manager_id", "source_template_id", "source_template_version"},
+    "project_handovers": {
+        "project_manager_id", "source_template_id", "source_template_version", "customizations_json",
+    },
     "project_handover_products": {"service_id", "delivery_date"},
 }
 

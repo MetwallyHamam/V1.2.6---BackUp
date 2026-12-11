@@ -2,7 +2,7 @@ import json
 
 from fastapi import APIRouter, Depends, File, Query, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import delete, or_, select
+from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_any_permission, require_permission
@@ -12,8 +12,8 @@ from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import Client, Product, ProductModule, ServiceCatalogItem
 from app.modules.clients.schemas import ClientAccessCreate, ContactCreate
-from app.modules.contracts.models import ContractTemplate
-from app.modules.iam.models import AuditLog, User
+from app.modules.contracts.models import Contract, ContractTemplate, ContractType
+from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
 from app.modules.project_handovers.models import (
     HandoverComment,
@@ -28,11 +28,15 @@ from app.modules.project_handovers.models import (
 from app.modules.project_handovers.schemas import (
     CommentCreate,
     HandoverCreate,
+    HandoverCustomizations,
     HandoverRead,
     HandoverUpdate,
+    HandoverWarrantyTerm,
     ProjectManagerRead,
     ProjectManagerWrite,
 )
+from app.modules.projects.access import authorized_project_ids, require_project_access
+from app.modules.projects.models import CompanyProject, ProjectDeliveryScope
 
 router = APIRouter(prefix="/project-handovers", tags=["project-handovers"])
 
@@ -41,32 +45,129 @@ def _has(db: Session, user: User, permission: str) -> bool:
     return permission in effective_permissions(db, user).permissions
 
 
+def _handover_company_project(
+    db: Session, user: User, client_id: int, project_number: str,
+) -> CompanyProject:
+    access = effective_permissions(db, user)
+    if user.user_type != "EMPLOYEE" or not {"client.view", "project.portfolio.view"}.issubset(access.permissions):
+        raise AuthorizationError()
+    if access.client_scope_ids and client_id not in access.client_scope_ids:
+        raise NotFoundError("Project does not exist for this client.")
+    scoped_delivery = select(ProjectDeliveryScope.id).where(
+        ProjectDeliveryScope.project_id == CompanyProject.id,
+        ProjectDeliveryScope.kind == "CUSTOMER",
+        ProjectDeliveryScope.client_id == client_id,
+    )
+    if access.branch_scope_ids:
+        scoped_delivery = scoped_delivery.where(ProjectDeliveryScope.branch_id.in_(access.branch_scope_ids))
+    client_match = scoped_delivery.exists()
+    if not access.branch_scope_ids:
+        client_match = or_(CompanyProject.client_id == client_id, client_match)
+    project = db.scalar(select(CompanyProject).where(
+        CompanyProject.project_number == project_number.strip(),
+        CompanyProject.id.in_(authorized_project_ids(db, user)),
+        client_match,
+    ))
+    if project is None:
+        raise NotFoundError("Project does not exist for this client.")
+    return project
+
+
+@router.get("/options/warranty-terms", response_model=list[HandoverWarrantyTerm])
+def delivery_warranty_terms(
+    client_id: int = Query(gt=0),
+    project_number: str = Query(min_length=1, max_length=50),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("project_handover.view")),
+) -> list[HandoverWarrantyTerm]:
+    if not _has(db, user, "contract.view"):
+        raise AuthorizationError()
+    project = _handover_company_project(db, user, client_id, project_number)
+    query = (
+        select(Contract.id, Contract.contract_number.label("number"), Contract.start_date, Contract.end_date)
+        .join(ContractType, ContractType.id == Contract.contract_type_id)
+        .join(ProjectDeliveryScope, ProjectDeliveryScope.contract_id == Contract.id)
+        .where(
+            ProjectDeliveryScope.project_id == project.id, ProjectDeliveryScope.kind == "CUSTOMER",
+            ProjectDeliveryScope.client_id == client_id, ContractType.code == "WARRANTY",
+        )
+        .distinct()
+        .order_by(Contract.id)
+    )
+    branch_ids = effective_permissions(db, user).branch_scope_ids
+    if branch_ids:
+        query = query.where(ProjectDeliveryScope.branch_id.in_(branch_ids))
+    return [HandoverWarrantyTerm.model_validate(row) for row in db.execute(query).mappings()]
+
+
 @router.get("/options/clients")
 def delivery_clients(
     search: str | None = Query(default=None, max_length=100),
     limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("project_handover.client.lookup")),
 ) -> list[dict[str, object]]:
     statement = select(Client).where(Client.is_active.in_([True]))
-    if search:
-        term = f"%{search.strip()}%"
-        statement = statement.where(or_(Client.code.like(term), Client.name.like(term)))
-    return [{"id": row.id, "code": row.code, "name": row.name} for row in db.scalars(statement.order_by(Client.name).limit(limit))]
+    if term := (search or "").strip():
+        statement = statement.where(or_(Client.code.icontains(term, autoescape=True), Client.name.icontains(term, autoescape=True)))
+    return [{"id": row.id, "code": row.code, "name": row.name} for row in db.scalars(statement.order_by(Client.name, Client.id).offset(offset).limit(limit))]
+
+
+def handover_employees(project_management: bool = False) -> Select[tuple[User]]:
+    codes = ("PMO", "PROJECT_MANAGEMENT") if project_management else ("SUPPORT", "TECHNICAL_SUPPORT")
+    names = ("project management", "pmo") if project_management else ("support", "technical support")
+    return select(User).join(Department, Department.id == User.department_id).where(
+        User.user_type == "EMPLOYEE",
+        User.is_active.in_([True]),
+        Department.is_active.in_([True]),
+        or_(func.upper(Department.code).in_(codes), func.lower(Department.name).in_(names)),
+    )
+
+
+def validate_handover_assignments(
+    db: Session, data: HandoverCreate, existing: ProjectHandover | None = None,
+) -> set[int]:
+    engineer_ids = set(data.recipient_user_ids)
+    previous_ids = set(db.scalars(
+        select(HandoverRecipient.user_id).where(HandoverRecipient.handover_id == existing.id)
+    )) if existing else set()
+    new_ids = engineer_ids - previous_ids
+    if new_ids and {u.id for u in db.scalars(handover_employees().where(User.id.in_(new_ids)))} != new_ids:
+        raise ConflictError("INVALID_HANDOVER_ENGINEER", "Select active employees from the Support department.")
+    manager_id = data.project_manager_user_id
+    if manager_id and (existing is None or manager_id != existing.project_manager_user_id):
+        if db.scalar(handover_employees(project_management=True).where(User.id == manager_id)) is None:
+            raise ConflictError("INVALID_HANDOVER_MANAGER", "Select an active employee from Project Management.")
+    return engineer_ids
 
 
 @router.get("/options/engineers")
 def delivery_engineers(
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("project_handover.engineer.lookup")),
+    _: User = Depends(require_any_permission(
+        "project_handover.engineer.lookup", "project_handover.manage", "project_handover.edit_pending"
+    )),
 ) -> list[dict[str, object]]:
-    return [{"id": row.id, "full_name": row.full_name} for row in db.scalars(select(User).where(User.is_active.in_([True])).order_by(User.full_name))]
+    return [{"id": row.id, "full_name": row.full_name} for row in db.scalars(
+        handover_employees().order_by(User.full_name, User.id)
+    )]
+
+
+@router.get("/options/project-managers")
+def delivery_project_managers(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_any_permission("project_handover.manage", "project_handover.edit_pending")),
+) -> list[dict[str, object]]:
+    return [{"id": row.id, "full_name": row.full_name} for row in db.scalars(
+        handover_employees(project_management=True).order_by(User.full_name, User.id)
+    )]
 
 
 @router.get("/options/products")
 def delivery_products(
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("project_handover.manage")),
+    _: User = Depends(require_any_permission("project_handover.manage", "project_handover.edit_pending")),
 ) -> list[dict[str, object]]:
     return [{"id": row.id, "name": row.name, "name_ar": row.name_ar} for row in db.scalars(select(Product).order_by(Product.name))]
 
@@ -160,7 +261,7 @@ def validated_scope(db: Session, data: HandoverCreate) -> tuple[list[dict[str, o
     for line in data.products:
         if not db.get(Product, line.product_id): raise NotFoundError("Project product does not exist.")
         module = db.get(ProductModule, line.product_module_id) if line.product_module_id else None
-        if module and module.product_id != line.product_id: raise ConflictError("INVALID_PROJECT_MODULE", "The module does not belong to the selected product.")
+        if line.product_module_id and (not module or module.product_id != line.product_id): raise ConflictError("INVALID_PROJECT_MODULE", "The module does not belong to the selected product.")
         if line.service_id and not db.get(ServiceCatalogItem, line.service_id): raise NotFoundError("Project service does not exist.")
         values = line.model_dump()
         values["delivery_date"] = line.delivery_date or server_today() if line.delivery_status == "DELIVERED" else None
@@ -193,7 +294,7 @@ def can_access(db: Session, user: User, row: ProjectHandover) -> bool:
     return manageable(db, user) or row.delivered_by_user_id == user.id or db.scalar(select(HandoverRecipient.id).where(HandoverRecipient.handover_id == row.id, HandoverRecipient.user_id == user.id)) is not None
 
 
-def serialize(db: Session, row: ProjectHandover) -> HandoverRead:
+def serialize(db: Session, row: ProjectHandover, user: User) -> HandoverRead:
     client = db.get(Client, row.client_id); deliverer = db.get(User, row.delivered_by_user_id)
     recipients = list(db.scalars(select(HandoverRecipient).where(HandoverRecipient.handover_id == row.id)))
     products = list(db.scalars(select(HandoverProduct).where(HandoverProduct.handover_id == row.id)))
@@ -203,13 +304,25 @@ def serialize(db: Session, row: ProjectHandover) -> HandoverRead:
     comments = list(db.scalars(select(HandoverComment).where(HandoverComment.handover_id == row.id).order_by(HandoverComment.created_at)))
     users = {u.id: u.full_name for u in db.scalars(select(User))}; product_names = {p.id: p.name for p in db.scalars(select(Product))}; module_names = {m.id: m.name for m in db.scalars(select(ProductModule))}; service_names = {s.id: s.name for s in db.scalars(select(ServiceCatalogItem))}
     manager = db.get(ProjectManager, row.project_manager_id) if row.project_manager_id else None
+    employee_manager = db.get(User, row.project_manager_user_id) if row.project_manager_user_id else None
+    company_project_number = None
+    if row.company_project_id:
+        project = db.get(CompanyProject, row.company_project_id)
+        if project is not None:
+            try:
+                company_project_number = _handover_company_project(db, user, row.client_id, project.project_number).project_number
+            except (AuthorizationError, NotFoundError):
+                pass
     return HandoverRead(
         id=row.id, project_number=row.project_number, project_name=row.project_name, client_id=row.client_id, source_template_id=row.source_template_id, source_template_version=row.source_template_version,
+        company_project_number=company_project_number,
         source_templates=[{"template_id": x.template_id, "template_version": x.template_version} for x in source_templates] or ([{"template_id": row.source_template_id, "template_version": row.source_template_version}] if row.source_template_id and row.source_template_version else []),
         client_name=client.name if client else "Unknown client", delivered_by_user_id=row.delivered_by_user_id,
         delivered_by_name=deliverer.full_name if deliverer else "Unknown", project_manager_user_id=row.project_manager_user_id, project_manager_id=row.project_manager_id,
-        project_manager_name=manager.full_name if manager else (users.get(row.project_manager_user_id, row.project_manager_name) if row.project_manager_user_id else row.project_manager_name),
-        project_manager_email=manager.email if manager else row.project_manager_email, project_manager_phone=manager.phone_number if manager else row.project_manager_phone,
+        project_manager_name=employee_manager.full_name if employee_manager else (manager.full_name if manager else row.project_manager_name),
+        project_manager_email=employee_manager.email if employee_manager else (manager.email if manager else row.project_manager_email),
+        project_manager_phone=employee_manager.phone_number if employee_manager else (manager.phone_number if manager else row.project_manager_phone),
+        customizations=HandoverCustomizations.model_validate_json(row.customizations_json) if row.customizations_json else None,
         warranty_months=row.warranty_months, warranty_start_date=row.warranty_start_date, acceptance_date=row.acceptance_date,
         pending_points=row.pending_points, current_status=row.current_status, notes=row.notes, created_at=row.created_at,
         recipients=[{"user_id": x.user_id, "name": users.get(x.user_id, "Unknown"), "accepted": x.accepted} for x in recipients],
@@ -226,7 +339,7 @@ def list_handovers(db: Session = Depends(get_db), user: User = Depends(require_p
     if not manageable(db, user):
         assigned = select(HandoverRecipient.handover_id).where(HandoverRecipient.user_id == user.id)
         query = query.where(or_(ProjectHandover.delivered_by_user_id == user.id, ProjectHandover.id.in_(assigned)))
-    return [serialize(db, row) for row in db.scalars(query).all()]
+    return [serialize(db, row, user) for row in db.scalars(query).all()]
 
 
 @router.get("/project-managers/options", response_model=list[ProjectManagerRead])
@@ -247,17 +360,23 @@ def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: U
         raise ConflictError("DUPLICATE_PROJECT_NUMBER", "That project number already exists.")
     client = db.get(Client, data.client_id)
     if not client or not client.is_active: raise NotFoundError("Client not found or inactive.")
-    engineer_ids = set(data.recipient_user_ids)
-    if set(db.scalars(select(User.id).where(User.id.in_(engineer_ids), User.is_active.in_([True])))) != engineer_ids: raise NotFoundError("One or more support engineers are unavailable.")
-    manager_id = data.project_manager_id
+    project = (
+        _handover_company_project(db, user, data.client_id, data.company_project_number)
+        if data.company_project_number else None
+    )
+    engineer_ids = validate_handover_assignments(db, data)
+    manager_id = None if data.project_manager_user_id else data.project_manager_id
     if manager_id and not db.get(ProjectManager, manager_id):
         raise NotFoundError("Project manager does not exist.")
-    if not manager_id and data.project_manager_name:
+    if not data.project_manager_user_id and not manager_id and data.project_manager_name:
         manager = ProjectManager(full_name=data.project_manager_name, email=data.project_manager_email, phone_number=data.project_manager_phone, is_active=True)
         db.add(manager); db.flush(); manager_id = manager.id
     product_values, point_values = validated_scope(db, data)
     template_values = validated_templates(db, data)
-    values = data.model_dump(exclude={"recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id"})
+    values = data.model_dump(exclude={"recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id", "customizations"})
+    values["customizations_json"] = data.customizations.model_dump_json() if data.customizations else None
+    values.pop("company_project_number")
+    values["company_project_id"] = project.id if project else None
     requested_number = values.pop("project_number", None)
     values["project_number"] = requested_number or f"PENDING-{server_now().timestamp()}"
     row = ProjectHandover(**values, project_manager_id=manager_id, delivered_by_user_id=user.id)
@@ -269,7 +388,7 @@ def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: U
     db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.add_all(HandoverPendingPoint(handover_id=row.id, **values) for values in point_values)
     db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.created", new_values_json=json.dumps(data.model_dump(), default=str)))
-    db.commit(); db.refresh(row); return serialize(db, row)
+    db.commit(); db.refresh(row); return serialize(db, row, user)
 
 
 @router.patch("/{handover_id}", response_model=HandoverRead)
@@ -287,34 +406,53 @@ def update_pending_handover(
     client = db.get(Client, data.client_id)
     if not client or not client.is_active:
         raise NotFoundError("Client not found or inactive.")
-    engineer_ids = set(data.recipient_user_ids)
-    active_engineers = set(db.scalars(select(User.id).where(User.id.in_(engineer_ids), User.is_active.in_([True]))))
-    if active_engineers != engineer_ids:
-        raise NotFoundError("One or more support engineers are unavailable.")
-    manager_id = data.project_manager_id
+    linked_project_id = row.company_project_id
+    if "company_project_number" in data.model_fields_set:
+        if linked_project_id is not None:
+            old_project = require_project_access(db, user, linked_project_id)
+            _handover_company_project(db, user, row.client_id, old_project.project_number)
+        linked_project_id = (
+            _handover_company_project(db, user, data.client_id, data.company_project_number).id
+            if data.company_project_number else None
+        )
+    elif linked_project_id is not None and row.client_id != data.client_id:
+        raise ConflictError("HANDOVER_PROJECT_CLIENT_CHANGED", "Review the project link before changing the client.")
+    engineer_ids = validate_handover_assignments(db, data, row)
+    manager_id = None if data.project_manager_user_id else data.project_manager_id
     if manager_id and not db.get(ProjectManager, manager_id):
         raise NotFoundError("Project manager does not exist.")
-    if not manager_id and data.project_manager_name:
+    if not data.project_manager_user_id and not manager_id and data.project_manager_name:
         manager = ProjectManager(full_name=data.project_manager_name, email=data.project_manager_email, phone_number=data.project_manager_phone, is_active=True)
         db.add(manager); db.flush(); manager_id = manager.id
     old_values = {"project_name": row.project_name, "client_id": row.client_id, "current_status": row.current_status, "pending_points": row.pending_points}
+    old_values["company_project_id"] = row.company_project_id
     product_values, point_values = validated_scope(db, data)
     template_values = validated_templates(db, data)
-    values = data.model_dump(exclude={"project_number", "recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id"})
+    values = data.model_dump(exclude={"project_number", "recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id", "customizations"})
+    values.pop("company_project_number")
+    row.company_project_id = linked_project_id
     for field, value in values.items():
         setattr(row, field, value)
     row.project_manager_id = manager_id
-    db.execute(delete(HandoverRecipient).where(HandoverRecipient.handover_id == row.id))
+    if "customizations" in data.model_fields_set:
+        row.customizations_json = data.customizations.model_dump_json() if data.customizations else None
+    existing_recipients = list(db.scalars(
+        select(HandoverRecipient).where(HandoverRecipient.handover_id == row.id)
+    ))
+    for recipient in existing_recipients:
+        if recipient.user_id not in engineer_ids:
+            db.delete(recipient)
+    assigned_ids = {recipient.user_id for recipient in existing_recipients}
     db.execute(delete(HandoverProduct).where(HandoverProduct.handover_id == row.id))
     db.execute(delete(HandoverPendingPoint).where(HandoverPendingPoint.handover_id == row.id))
     db.execute(delete(HandoverSourceTemplate).where(HandoverSourceTemplate.handover_id == row.id))
-    db.add_all(HandoverRecipient(handover_id=row.id, user_id=engineer_id) for engineer_id in engineer_ids)
+    db.add_all(HandoverRecipient(handover_id=row.id, user_id=engineer_id) for engineer_id in engineer_ids - assigned_ids)
     db.add_all(HandoverSourceTemplate(handover_id=row.id, **values) for values in template_values)
     db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.add_all(HandoverPendingPoint(handover_id=row.id, **values) for values in point_values)
     db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.updated", old_values_json=json.dumps(old_values, default=str), new_values_json=json.dumps(data.model_dump(), default=str)))
     db.commit(); db.refresh(row)
-    return serialize(db, row)
+    return serialize(db, row, user)
 
 
 @router.get("/{handover_id}", response_model=HandoverRead)
@@ -322,7 +460,7 @@ def get_handover(handover_id: int, db: Session = Depends(get_db), user: User = D
     row=db.get(ProjectHandover,handover_id)
     if not row: raise NotFoundError()
     if not can_access(db,user,row): raise AuthorizationError()
-    return serialize(db,row)
+    return serialize(db,row,user)
 
 
 @router.post("/{handover_id}/comments", response_model=HandoverRead)
@@ -330,14 +468,14 @@ def comment(handover_id: int, data: CommentCreate, db: Session = Depends(get_db)
     row=db.get(ProjectHandover,handover_id)
     if not row: raise NotFoundError()
     if not can_access(db,user,row): raise AuthorizationError()
-    db.add(HandoverComment(handover_id=row.id,author_user_id=user.id,body=data.body)); db.commit(); return serialize(db,row)
+    db.add(HandoverComment(handover_id=row.id,author_user_id=user.id,body=data.body)); db.commit(); return serialize(db,row,user)
 
 @router.post("/{handover_id}/documents",response_model=HandoverRead)
 async def upload_doc(handover_id:int,upload:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(require_permission("project_handover.manage")),settings:Settings=Depends(get_settings))->HandoverRead:
     from app.modules.internal_operations.attachments import store_document
     row=db.get(ProjectHandover,handover_id)
     if not row or not can_access(db,user,row): raise NotFoundError()
-    original,stored,content_type,size=await store_document(upload,handover_id,settings);db.add(HandoverDocument(handover_id=handover_id,original_filename=original,stored_filename=stored,content_type=content_type,size_bytes=size,uploaded_by_user_id=user.id));db.commit();return serialize(db,row)
+    original,stored,content_type,size=await store_document(upload,handover_id,settings);db.add(HandoverDocument(handover_id=handover_id,original_filename=original,stored_filename=stored,content_type=content_type,size_bytes=size,uploaded_by_user_id=user.id));db.commit();return serialize(db,row,user)
 
 @router.get("/{handover_id}/documents/{document_id}/download")
 def download_doc(handover_id:int,document_id:int,db:Session=Depends(get_db),user:User=Depends(require_permission("project_handover.view")),settings:Settings=Depends(get_settings))->FileResponse:

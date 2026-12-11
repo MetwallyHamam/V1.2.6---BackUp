@@ -1,16 +1,20 @@
 import csv
 import io
+import json
+from base64 import b64encode
 from calendar import monthrange
 from collections.abc import Callable
 from datetime import date, datetime
+from tempfile import SpooledTemporaryFile
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, WriteOnlyCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
@@ -273,7 +277,9 @@ def export_agent_kpis(
 
 
 @router.get("/tickets.csv")
+@router.get("/tickets.xlsx/progress")
 def export_tickets(
+    request: Request,
     search: str | None = Query(default=None, max_length=100),
     status_code: str | None = None,
     priority: str | None = None,
@@ -285,8 +291,25 @@ def export_tickets(
     product_id: str | None = None,
     product_module_id: str | None = None,
     ticket_type_id: str | None = None,
+    exclude_ticket_type_code: str | None = Query(default=None, max_length=30),
     created_from: date | None = None,
     created_to: date | None = None,
+    updated_from: date | None = None,
+    updated_to: date | None = None,
+    resolved_from: date | None = None,
+    resolved_to: date | None = None,
+    closed_from: date | None = None,
+    closed_to: date | None = None,
+    first_occurred_from: date | None = None,
+    first_occurred_to: date | None = None,
+    timezone_offset_minutes: int = Query(default=180, ge=-840, le=840),
+    my_department_requests: bool = False,
+    department_requests_only: bool = False,
+    escalations_sent_only: bool = False,
+    routing_status: str | None = Query(default=None, max_length=100),
+    open_only: bool = False,
+    unassigned_only: bool = False,
+    strictly_unassigned_only: bool = False,
     columns: str | None = Query(default=None, max_length=2000),
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("report.export")),
@@ -297,8 +320,15 @@ def export_tickets(
     parent_scope_ids: set[int] = set()
     for selected_parent_id in selected_ids(parent_department_id):
         parent_scope_ids.update(department_descendant_ids(db, selected_parent_id, server_today(), include_self=True))
+    base = visible_ticket_query(db, user)
+    if my_department_requests:
+        base = base.where(Ticket.routed_department_id == (user.department_id or -1))
+    if exclude_ticket_type_code and not ticket_type_id:
+        base = base.where(Ticket.ticket_type_id.not_in(
+            select(TicketType.id).where(TicketType.code == exclude_ticket_type_code)
+        ))
     statement = apply_ticket_filters(
-        visible_ticket_query(db, user),
+        base,
         search=search,
         status_code=status_code,
         priority=priority,
@@ -312,11 +342,22 @@ def export_tickets(
         ticket_type_id=ticket_type_id,
         created_from=created_from,
         created_to=created_to,
+        updated_from=updated_from,
+        updated_to=updated_to,
+        resolved_from=resolved_from,
+        resolved_to=resolved_to,
+        closed_from=closed_from,
+        closed_to=closed_to,
+        first_occurred_from=first_occurred_from,
+        first_occurred_to=first_occurred_to,
+        timezone_offset_minutes=timezone_offset_minutes,
+        department_requests_only=department_requests_only,
+        escalations_sent_only=escalations_sent_only,
+        routing_status=routing_status,
+        open_only=open_only,
+        unassigned_only=unassigned_only,
+        strictly_unassigned_only=strictly_unassigned_only,
     )
-    tickets = list(
-        db.scalars(statement.order_by(Ticket.created_at.desc()).limit(10000))
-    )
-    tickets = attach_ticket_sla_evidence(db, tickets)
     clients = {item.id: item.name for item in db.scalars(select(Client)).all()}
     statuses = {item.id: item.name for item in db.scalars(select(TicketStatus)).all()}
     ticket_types = {item.id: item.name for item in db.scalars(select(TicketType)).all()}
@@ -325,6 +366,7 @@ def export_tickets(
     assignees = {item.id: item.full_name for item in db.scalars(select(User)).all()}
     user_departments = {item.id: item.department_id for item in db.scalars(select(User)).all()}
     departments = {item.id: item for item in db.scalars(select(Department)).all()}
+    destination_departments: dict[int, set[str]] = {}
     def ticket_department_id(item: Ticket) -> int | None:
         return item.routed_department_id or user_departments.get(item.assigned_user_id or item.created_by_user_id)
     def ticket_department_name(item: Ticket) -> str:
@@ -375,10 +417,121 @@ def export_tickets(
     selected_columns = [key for key in (columns.split(",") if columns else column_definitions) if key in column_definitions]
     if not selected_columns:
         selected_columns = list(column_definitions)
-    stream = io.StringIO()
-    writer = csv.writer(stream)
-    writer.writerow([column_definitions[key][0] for key in selected_columns])
-    for item in tickets:
-        writer.writerow([safe_cell(column_definitions[key][1](item)) for key in selected_columns])
-    content = io.BytesIO(stream.getvalue().encode("utf-8-sig"))
-    return StreamingResponse(content, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="tickets.csv"'})
+    if escalations_sent_only:
+        column_definitions["escalated_to"] = ("Escalated To", lambda item: ", ".join(sorted(destination_departments.get(item.id, ()))))
+        selected_columns.append("escalated_to")
+    include_sla = any(key.startswith("sla_") for key in selected_columns)
+    include_elapsed_sla = bool({"sla_actual_business_time", "sla_time_balance"}.intersection(selected_columns))
+    total_rows = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+    ordered = statement.order_by(Ticket.created_at.desc(), Ticket.id.desc()).limit(500)
+    as_of = server_now()
+
+    def ticket_batches():
+        page = ordered
+        while tickets := list(db.scalars(page)):
+            if escalations_sent_only:
+                destination_departments.clear()
+                for parent_id, department_id in db.execute(select(
+                    Ticket.escalation_parent_ticket_id, Ticket.routed_department_id,
+                ).where(
+                    Ticket.escalation_parent_ticket_id.in_([item.id for item in tickets]),
+                    Ticket.routed_department_id.is_not(None),
+                    Ticket.archived_at.is_(None),
+                )):
+                    if department_id in departments:
+                        destination_departments.setdefault(parent_id, set()).add(departments[department_id].name)
+            if include_sla:
+                attach_ticket_sla_evidence(
+                    db, tickets, as_of=as_of, calculate_elapsed=include_elapsed_sla,
+                )
+            yield tickets
+            if len(tickets) < 500:
+                break
+            last = tickets[-1]
+            cursor = Ticket.__table__.alias("export_cursor")
+            cursor_time = select(cursor.c.created_at).where(cursor.c.id == last.id).scalar_subquery()
+            page = ordered.where(or_(
+                Ticket.created_at < cursor_time,
+                and_(Ticket.created_at == cursor_time, Ticket.id < last.id),
+            ))
+
+    headings = [column_definitions[key][0] for key in selected_columns]
+
+    def csv_chunks():
+        stream = io.StringIO()
+        writer = csv.writer(stream)
+        writer.writerow(headings)
+        yield stream.getvalue().encode("utf-8-sig")
+        for tickets in ticket_batches():
+            stream.seek(0)
+            stream.truncate(0)
+            for item in tickets:
+                writer.writerow([safe_cell(column_definitions[key][1](item)) for key in selected_columns])
+            yield stream.getvalue().encode("utf-8")
+
+    def excel_events():
+        def event(**data: object) -> bytes:
+            return (json.dumps(data) + "\n").encode()
+
+        # Flush the first progress update through proxies with small output buffers.
+        yield event(rows=0, total=total_rows).rstrip(b"\n") + b" " * 16384 + b"\n"
+        workbook = Workbook(write_only=True)
+        sheet = workbook.create_sheet("Tickets")
+        sheet.freeze_panes = "A2"
+        sheet.append(headings)
+        written = 0
+        saved = False
+        try:
+            for tickets in ticket_batches():
+                for item in tickets:
+                    if written and written % 1_048_575 == 0:
+                        sheet.close()
+                        sheet = workbook.create_sheet()
+                        sheet.freeze_panes = "A2"
+                        sheet.append(headings)
+                    cells = []
+                    for key in selected_columns:
+                        value = column_definitions[key][1](item)
+                        if isinstance(value, str):
+                            cell = WriteOnlyCell(sheet, value=ILLEGAL_CHARACTERS_RE.sub("", value))
+                            cell.data_type = "s"
+                            value = cell
+                        cells.append(value)
+                    sheet.append(cells)
+                    written += 1
+                yield event(rows=written, total=total_rows)
+            if written != total_rows:
+                yield event(error="The ticket results changed during export. Please retry.")
+                return
+            with SpooledTemporaryFile(max_size=8 * 1024 * 1024) as output:
+                workbook.save(output)
+                saved = True
+                output.seek(0)
+                while chunk := output.read(64 * 1024):
+                    yield event(data=b64encode(chunk).decode("ascii"))
+            yield event(done=True)
+        finally:
+            if not saved:
+                for worksheet in workbook.worksheets:
+                    if not worksheet.closed:
+                        worksheet.close()
+                    writer = worksheet._writer
+                    if writer is not None:
+                        writer.cleanup()
+
+    if request.url.path.endswith("/tickets.xlsx/progress"):
+        return StreamingResponse(
+            excel_events(),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-store, no-transform"},
+        )
+
+    return StreamingResponse(
+        csv_chunks(),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="tickets.csv"',
+            "X-Export-Row-Count": str(total_rows),
+            "Access-Control-Expose-Headers": "X-Export-Row-Count",
+        },
+    )

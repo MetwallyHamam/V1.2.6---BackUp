@@ -468,9 +468,8 @@ export function PortalUatPage() {
             <Typography variant="caption" color="text.secondary">Draft input is kept for this browser session.</Typography>
             {!current.test.assigned_to_me && (
               <Alert severity="info" sx={{ mt: 2 }}>
-                This test is assigned to another tester. You can review it, but
-                only the assigned tester can change its status or record a
-                result.
+                You can review this test. Only the assigned tester can change
+                its status or record a result.
               </Alert>
             )}
             {current.test.snapshot.preconditions && (
@@ -487,9 +486,15 @@ export function PortalUatPage() {
               Expected result: {current.test.snapshot.expected_result}
             </Typography>
             <Typography variant="subtitle1" sx={{ mt: 2 }}>
-              Your attempt history
+              {current.test.assigned_to_me ? "Your attempt history" : "Attempt history"}
             </Typography>
-            {!attempts.data?.length && (
+            {attempts.isPending && (
+              <Typography variant="body2">Loading attempt history…</Typography>
+            )}
+            {attempts.isError && (
+              <Alert severity="error">Could not load attempt history.</Alert>
+            )}
+            {attempts.isSuccess && attempts.data.length === 0 && (
               <Typography variant="body2">No attempts recorded.</Typography>
             )}
             {attempts.data?.map((attempt) => (

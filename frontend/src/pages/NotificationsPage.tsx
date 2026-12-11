@@ -28,6 +28,36 @@ export function NotificationsPage() {
   const [viewName, setViewName] = useState("");
   const [sound, setSound] = useState("CHIME");
   const [volume, setVolume] = useState(70);
+  const pushSupported = window.isSecureContext && "Notification" in window &&
+    "PushManager" in window && "serviceWorker" in navigator;
+  const pushConfig = useQuery({
+    queryKey: ["notification-push-config"],
+    queryFn: async () => (await api.get<{ public_key: string | null }>("/notification-push/config")).data,
+    enabled: pushSupported,
+  });
+  const devicePush = useMutation({
+    mutationFn: async (enable: boolean) => {
+      if (enable && await Notification.requestPermission() !== "granted") {
+        throw new Error(t("notifications.pushPermissionDenied", { defaultValue: "Allow notifications in your device or browser settings." }));
+      }
+      const registration = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL);
+      if (!registration?.active) throw new Error(t("notifications.pushReload", { defaultValue: "Reload SupportHub and try again." }));
+      const existing = await registration.pushManager.getSubscription();
+      if (!enable) {
+        if (existing) {
+          await api.post("/notification-push/device/remove", { endpoint: existing.endpoint });
+          await existing.unsubscribe();
+        }
+        return false;
+      }
+      const subscription = existing ?? await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: pushConfig.data?.public_key ?? undefined,
+      });
+      await api.put("/notification-push/device", subscription.toJSON());
+      return true;
+    },
+  });
   const params = { ...filters, is_read: filters.is_read === "" ? undefined : filters.is_read === "true", date_from: filters.date_from || undefined, date_to: filters.date_to || undefined, notification_type: filters.notification_type || undefined, severity: filters.severity || undefined, search: filters.search || undefined };
   const query = useQuery({ queryKey: ["notifications", filters], queryFn: async () => (await api.get<Notification[]>("/notifications", { params })).data });
   const views = useQuery({ queryKey: ["notification-views"], queryFn: async () => (await api.get<SavedView[]>("/notification-views")).data });
@@ -55,6 +85,17 @@ export function NotificationsPage() {
   const openNotification = (item: Notification) => { if (!item.is_read) read.mutate(item.id); if (item.deep_link) navigate(item.deep_link); };
 
   return <Stack spacing={2} sx={{ maxWidth: 1100, mx: "auto" }}>
+    {pushSupported && pushConfig.data?.public_key && <Paper variant="outlined" sx={{ p: 2 }}>
+      <Typography variant="h6">{t("notifications.devicePush", { defaultValue: "New ticket alerts on this device" })}</Typography>
+      <Stack direction="row" gap={1} flexWrap="wrap">
+        <Button disabled={devicePush.isPending} onClick={() => devicePush.mutate(true)}>{t("notifications.enablePush", { defaultValue: "Enable ticket alerts" })}</Button>
+        <Button disabled={devicePush.isPending} onClick={() => devicePush.mutate(false)}>{t("notifications.disablePush", { defaultValue: "Turn off ticket alerts" })}</Button>
+      </Stack>
+      {devicePush.isSuccess && <Alert severity="success">{devicePush.data
+        ? t("notifications.pushEnabled", { defaultValue: "Ticket alerts enabled on this device." })
+        : t("notifications.pushDisabled", { defaultValue: "Ticket alerts turned off on this device." })}</Alert>}
+      {devicePush.isError && <Alert severity="error">{devicePush.error.message}</Alert>}
+    </Paper>}
     <Paper sx={{ p: { xs: 2, sm: 3 } }}>
       <Stack direction="row" alignItems="center" gap={1} mb={0.5}><Button size="small" onClick={() => returnTo ? navigate(returnTo) : navigate("/support-workspace")}>{t("common.back")}</Button><Typography variant="h4" sx={{ flexGrow: 1 }}>{t("notifications.title")}</Typography><Button size="small" startIcon={<Settings />} onClick={() => setPreferencesOpen((value) => !value)}>{t("notifications.preferences", { defaultValue: "Preferences" })}</Button></Stack>
       <Typography color="text.secondary" mb={2}>{t("notifications.subtitle")}</Typography>

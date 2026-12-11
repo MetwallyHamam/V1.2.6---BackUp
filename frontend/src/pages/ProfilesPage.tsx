@@ -32,6 +32,9 @@ import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
+import { actionLabel, searchPermissionActions } from "../auth/permissionActionSearch";
+import { canAddPermission, countPermissionReviewStates, usePermissionUsageCatalog, type PermissionGrantStatus } from "../auth/permissionUsageCatalog";
+import { PermissionUsageDialog } from "../components/PermissionUsageDialog";
 
 type Profile = {
   id: number;
@@ -50,6 +53,7 @@ type Permission = {
   module: string;
   description: string;
   is_high_risk: boolean;
+  grant_status?: PermissionGrantStatus;
 };
 
 function PermissionPicker({
@@ -64,30 +68,27 @@ function PermissionPicker({
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage === "ar" ? "ar-EG" : "en-US";
   const [search, setSearch] = useState("");
+  const [grantedSearch, setGrantedSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [inspectedPermission, setInspectedPermission] = useState<Permission | null>(null);
+  const usage = usePermissionUsageCatalog(permissions.length > 0);
+  const reviewCounts = usage.data ? countPermissionReviewStates(permissions, usage.data) : null;
   const grantedIds = new Set(granted.map((item) => item.id));
-  const query = search.trim().toLowerCase();
-  const available = permissions
-    .filter((item) => !grantedIds.has(item.id))
-    .filter(
-      (item) =>
-        !query ||
-        `${item.code} ${item.module} ${item.description}`
-          .toLowerCase()
-          .includes(query),
-    )
-    .sort(
-      (left, right) =>
-        left.module.localeCompare(right.module) ||
-        left.code.localeCompare(right.code),
-    );
+  const matchingGrants = searchPermissionActions(granted, grantedSearch);
+  const query = search.trim();
+  const catalog = [...new Map([...granted, ...permissions].map(item => [item.id, item])).values()];
+  const results = searchPermissionActions(
+    query ? catalog : permissions.filter(item => !grantedIds.has(item.id)),
+    query,
+  );
+  const available = results.filter(item => !grantedIds.has(item.id) && canAddPermission(item));
   const selected = new Set(selectedIds);
   const visibleIds = available.map((item) => item.id);
   const allVisibleSelected =
     visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
   const addSelected = () => {
     const additions = permissions.filter(
-      (item) => selected.has(item.id) && !grantedIds.has(item.id),
+      (item) => selected.has(item.id) && !grantedIds.has(item.id) && canAddPermission(item),
     );
     onChange([...granted, ...additions]);
     setSelectedIds([]);
@@ -108,19 +109,20 @@ function PermissionPicker({
           {t("profilesPage.picker.removeBeforeSave")}
         </Typography>
       </Stack>
+      <TextField
+        size="small"
+        label={t("profilesPage.picker.grantedSearch")}
+        value={grantedSearch}
+        onChange={(event) => setGrantedSearch(event.target.value)}
+        fullWidth
+      />
       <Paper variant="outlined" sx={{ maxHeight: 230, overflowY: "auto" }}>
-        {granted.length === 0 && (
+        {matchingGrants.length === 0 && (
           <Typography color="text.secondary" sx={{ p: 2 }}>
-            {t("profilesPage.picker.noneGranted")}
+            {t(granted.length ? "profilesPage.picker.noGrantedMatches" : "profilesPage.picker.noneGranted")}
           </Typography>
         )}
-        {[...granted]
-          .sort(
-            (left, right) =>
-              left.module.localeCompare(right.module) ||
-              left.code.localeCompare(right.code),
-          )
-          .map((item) => (
+        {matchingGrants.map((item) => (
             <Stack
               key={item.id}
               direction={{ xs: "column", sm: "row" }}
@@ -142,6 +144,8 @@ function PermissionPicker({
                   {item.description}
                 </Typography>
               </Stack>
+              {!canAddPermission(item) && <Chip size="small" color="warning" variant="outlined"
+                label={t(`profilesPage.usage.lifecycle.${item.grant_status}`)} />}
               {item.is_high_risk && (
                 <Chip
                   size="small"
@@ -149,6 +153,9 @@ function PermissionPicker({
                   label={t("profilesPage.picker.highRisk")}
                 />
               )}
+              <Button size="small" onClick={() => setInspectedPermission(item)}>
+                {t("profilesPage.usage.details")}
+              </Button>
               <Button
                 size="small"
                 color="error"
@@ -161,10 +168,25 @@ function PermissionPicker({
             </Stack>
           ))}
       </Paper>
-      <Typography variant="h6">{t("profilesPage.picker.addRights")}</Typography>
+      <Stack direction="row" gap={1} alignItems="baseline" flexWrap="wrap">
+        <Typography variant="h6">{t("profilesPage.picker.addRights")}</Typography>
+        <Typography variant="caption" color="text.secondary">
+          {t("profilesPage.picker.catalogSize", { count: permissions.length, total: permissions.length.toLocaleString(locale) })}
+        </Typography>
+      </Stack>
+      {reviewCounts && (
+        <Stack direction="row" gap={0.75} flexWrap="wrap">
+          {Object.entries(reviewCounts).map(([state, count]) => (
+            <Chip key={state} size="small" variant="outlined"
+              label={`${t(`profilesPage.usage.${state}`)} · ${count.toLocaleString(locale)}`} />
+          ))}
+        </Stack>
+      )}
       <TextField
         size="small"
-        label={t("profilesPage.picker.search")}
+        label={t("profilesPage.picker.actionSearch")}
+        placeholder={t("profilesPage.picker.actionExample")}
+        helperText={t("profilesPage.picker.actionSearchHelp")}
         value={search}
         onChange={(event) => setSearch(event.target.value)}
         fullWidth
@@ -203,7 +225,7 @@ function PermissionPicker({
         </Button>
       </Stack>
       <Paper variant="outlined" sx={{ maxHeight: 320, overflowY: "auto" }}>
-        {available.length === 0 && (
+        {results.length === 0 && (
           <Typography color="text.secondary" sx={{ p: 2 }}>
             {t(
               query
@@ -212,9 +234,8 @@ function PermissionPicker({
             )}
           </Typography>
         )}
-        {available.map((item) => (
+        {results.map((item) => (
           <Stack
-            component="label"
             key={item.id}
             direction="row"
             gap={1}
@@ -222,11 +243,11 @@ function PermissionPicker({
             sx={{
               px: 1.25,
               py: 0.75,
-              cursor: "pointer",
               "&:hover": { bgcolor: "action.hover" },
             }}
           >
-            <Checkbox
+            {!grantedIds.has(item.id) && canAddPermission(item) && <Checkbox
+              inputProps={{ "aria-label": item.code }}
               checked={selected.has(item.id)}
               onChange={(event) =>
                 setSelectedIds((current) =>
@@ -235,18 +256,24 @@ function PermissionPicker({
                     : current.filter((id) => id !== item.id),
                 )
               }
-            />
+            />}
             <Stack sx={{ flex: 1, minWidth: 0 }}>
-              <Typography fontWeight={700} dir="ltr">
-                {item.code}
-              </Typography>
+              {actionLabel(item.code) && <Typography fontWeight={700}>{actionLabel(item.code)}</Typography>}
               <Typography variant="body2" color="text.secondary">
                 {item.description}
               </Typography>
               <Typography variant="caption" color="text.secondary" dir="ltr">
-                {item.module}
+                {item.module} · {item.code}
               </Typography>
             </Stack>
+            {grantedIds.has(item.id) && (
+              <Chip size="small" color="success" variant="outlined" label={t("profilesPage.picker.inDraft")} />
+            )}
+            {!canAddPermission(item) && <Chip size="small" color="warning" variant="outlined"
+              label={t(`profilesPage.usage.lifecycle.${item.grant_status}`)} />}
+            <Button size="small" onClick={() => setInspectedPermission(item)}>
+              {t("profilesPage.usage.details")}
+            </Button>
             {item.is_high_risk && (
               <Chip
                 size="small"
@@ -257,6 +284,7 @@ function PermissionPicker({
           </Stack>
         ))}
       </Paper>
+      <PermissionUsageDialog permission={inspectedPermission} onClose={() => setInspectedPermission(null)} />
     </Stack>
   );
 }
@@ -741,6 +769,9 @@ export function ProfilesPage() {
           <DialogContent>
             <Typography color="text.secondary">
               {t("profilesPage.cloneHelp")}
+            </Typography>
+            <Typography variant="body2" color="text.secondary">
+              {t("profilesPage.usage.cloneLegacy")}
             </Typography>
             <TextField
               required

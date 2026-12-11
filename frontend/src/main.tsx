@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthContext'
+import { isSupportAssistantAppPath } from './auth/supportAssistantApp'
 import { ApplicationErrorBoundary } from './components/ApplicationErrorBoundary'
 import { GlobalFeedback } from './components/GlobalFeedback'
 import { ApplicationTheme } from './theme/ApplicationTheme'
@@ -12,6 +13,13 @@ import './i18n/config'
 import './utils/randomUuid'
 import './utils/serverTime'
 import { queryClient } from './queryClient'
+
+const appPath = window.location.pathname.slice(import.meta.env.BASE_URL.length - 1)
+if (isSupportAssistantAppPath(appPath)) {
+  document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute(
+    'href', `${import.meta.env.BASE_URL}manifest.webmanifest`,
+  )
+}
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {

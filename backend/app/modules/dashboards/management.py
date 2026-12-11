@@ -40,6 +40,7 @@ from app.modules.contracts.service import working_minutes_between
 from app.modules.iam.models import Department, User
 from app.modules.iam.service import effective_permissions
 from app.modules.sla.service import AccountableSlaResult, resolution_sla_results
+from app.modules.tickets.inquiry import inquiry_sla_exempt
 from app.modules.tickets.models import (
     RootCause,
     Ticket,
@@ -203,6 +204,7 @@ def analytics(period: Literal["MONTH", "QUARTER", "YEAR"] = "MONTH", anchor: dat
             .where(
                 current_period_filter,
             TicketSlaClock.clock_type == "FIRST_RESPONSE",
+            ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
             TicketSlaClock.completed_at.is_not(None),
             )
         )
@@ -228,6 +230,7 @@ def analytics(period: Literal["MONTH", "QUARTER", "YEAR"] = "MONTH", anchor: dat
             .where(
                 current_period_filter,
                 TicketSlaClock.clock_type == "RESOLUTION",
+                ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
             )
         )
     )
@@ -280,6 +283,7 @@ def analytics(period: Literal["MONTH", "QUARTER", "YEAR"] = "MONTH", anchor: dat
                 Ticket.created_at >= start,
                 Ticket.created_at < end,
                 TicketSlaClock.clock_type == "RESOLUTION",
+                ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
                 incomplete_resolution_snapshot,
             )
             .options(
@@ -435,30 +439,15 @@ def analytics(period: Literal["MONTH", "QUARTER", "YEAR"] = "MONTH", anchor: dat
             .order_by(func.count(scoped_tickets.c.id).desc(), Client.name)
         )
     ]
-    approved_worklog_minutes: dict[int, int] = {}
     customer_minutes: dict[int, int] = defaultdict(int)
-    for ticket_id, linked_client_id, minutes in db.execute(
-        select(TicketWorklog.ticket_id, scoped_tickets.c.client_id, func.sum(TicketWorklog.duration_minutes))
+    for linked_client_id, minutes in db.execute(
+        select(scoped_tickets.c.client_id, func.sum(TicketWorklog.duration_minutes))
         .select_from(TicketWorklog)
         .join(scoped_tickets, scoped_tickets.c.id == TicketWorklog.ticket_id)
         .where(TicketWorklog.status == "APPROVED", TicketWorklog.started_at >= start, TicketWorklog.started_at < end)
-        .group_by(TicketWorklog.ticket_id, scoped_tickets.c.client_id)
+        .group_by(scoped_tickets.c.client_id)
     ):
-        approved_worklog_minutes[int(ticket_id)] = int(minutes or 0)
         customer_minutes[int(linked_client_id)] += int(minutes or 0)
-    if sla:
-        for ticket_id, linked_client_id in db.execute(
-            select(scoped_tickets.c.id, scoped_tickets.c.client_id)
-            .select_from(scoped_tickets)
-            .join(TicketStatus, TicketStatus.id == scoped_tickets.c.status_id)
-            .where(
-                current_period_scope,
-                scoped_tickets.c.id.in_(set(sla)),
-                TicketStatus.code.in_(["RESOLVED", "CLOSED"]),
-            )
-        ):
-            if int(ticket_id) not in approved_worklog_minutes:
-                customer_minutes[int(linked_client_id)] += sla[int(ticket_id)].accountable_minutes
     customer_workhours = [
         {"key": str(linked_client_id), "label": clients[linked_client_id].name, "value": round(minutes / 60, 2)}
         for linked_client_id, minutes in sorted(

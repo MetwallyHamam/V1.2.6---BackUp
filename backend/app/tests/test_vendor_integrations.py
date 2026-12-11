@@ -3,7 +3,14 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.clients.models import Client, ClientStatus
-from app.modules.iam.models import Profile, User, UserClientScope, UserProfile
+from app.modules.iam.models import (
+    Permission,
+    Profile,
+    User,
+    UserClientScope,
+    UserPermissionOverride,
+    UserProfile,
+)
 from app.modules.iam.security import hash_password
 from app.modules.integrations.vendor_routes import _nearest_client
 from app.modules.integrations.vendor_schemas import ExternalPreTicketCreate
@@ -77,3 +84,31 @@ def test_api_user_can_create_unmatched_pre_ticket_and_scoped_form(
                        json={"client_id": customer.id})
     assert form.status_code == 201, form.text
     assert "/external/pre-ticket/" in form.json()["form_url"]
+
+    form_permission = database.scalar(select(Permission).where(Permission.code == "integration.form.create"))
+    assert form_permission is not None
+    deny_form = UserPermissionOverride(
+        user_id=user.id, permission_id=form_permission.id, effect="DENY", reason="Pre-ticket only",
+    )
+    database.add(deny_form)
+    database.commit()
+    assert client.post("/api/v1/integrations/form-sessions", headers=headers,
+                       json={"client_id": customer.id}).status_code == 403
+
+    pre_permission = database.scalar(select(Permission).where(Permission.code == "integration.pre_ticket.create"))
+    assert pre_permission is not None
+    database.delete(deny_form)
+    database.add(UserPermissionOverride(
+        user_id=user.id, permission_id=pre_permission.id, effect="DENY", reason="External forms only",
+    ))
+    database.commit()
+    form_only_login = client.post("/api/v1/integrations/auth/token", json={
+        "username": "whatsapp.api", "password": "ApiPassword!123",
+    })
+    assert form_only_login.status_code == 200, form_only_login.text
+    form_only_headers = {**headers, "Authorization": f"Bearer {form_only_login.json()['access_token']}"}
+    assert client.post("/api/v1/integrations/form-sessions", headers=form_only_headers,
+                       json={"client_id": customer.id}).status_code == 201
+    assert client.post("/api/v1/integrations/pre-tickets", headers=form_only_headers, json={
+        "subject": "Another integration ticket", "description": "This account can issue forms only.",
+    }).status_code == 403

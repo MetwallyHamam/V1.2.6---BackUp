@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   ArrowDownward,
@@ -142,7 +143,7 @@ export function DashboardAdminPage() {
   });
   const users = useQuery({
     queryKey: ["users", "dashboard-admin"],
-    queryFn: async () => (await api.get<Option[]>("/users")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/users", signal),
   });
   const preview = useQuery({
     queryKey: ["dashboard-admin-preview", previewUserId, adminDestination],

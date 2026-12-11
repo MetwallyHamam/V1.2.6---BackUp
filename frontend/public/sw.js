@@ -1,7 +1,24 @@
 const CACHE = "support-assistant-shell-v3";
-const BASE = "/SupportHub/";
+const BASE = new URL(self.registration.scope).pathname;
 const ASSISTANT = `${BASE}support-assistant-app`;
 const SHELL = [ASSISTANT, `${BASE}manifest.webmanifest`, `${BASE}support-hub-login.webp`];
+
+self.addEventListener("push", event => {
+  const ticket = event.data?.json();
+  if (!Number.isSafeInteger(ticket?.id) || typeof ticket.number !== "string") return;
+  event.waitUntil(self.registration.showNotification("SupportHub", {
+    body: `New ticket ${ticket.number}`,
+    tag: `new-ticket-${ticket.id}`,
+    data: { ticketId: ticket.id },
+  }));
+});
+
+self.addEventListener("notificationclick", event => {
+  const id = event.notification.data?.ticketId;
+  if (!Number.isSafeInteger(id)) return;
+  event.notification.close();
+  event.waitUntil(self.clients.openWindow(new URL(`tickets/${id}`, self.registration.scope)));
+});
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));

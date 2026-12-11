@@ -1,20 +1,28 @@
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select
 
 from app.modules.clients.models import (
+    Branch,
+    ClientInstallation,
     ClientStatus,
+    Environment,
     Product,
     ProductModule,
     SupportTeam,
     SupportTeamMember,
 )
+from app.modules.contracts.models import (
+    BusinessCalendar, Contract, ContractCoverage, ContractRenewalOpportunity, ContractType, SlaPolicy, SlaTarget,
+)
+from app.modules.contracts.service import evaluate_entitlement
 from app.modules.iam.models import (
     Department,
     Permission,
     Profile,
     ProfilePermission,
     User,
+    UserClientScope,
     UserProfile,
 )
 from app.modules.iam.security import create_access_token, hash_password
@@ -22,6 +30,7 @@ from app.modules.notifications.models import Notification
 from app.modules.projects.models import (
     CompanyProject,
     ProjectAssignmentRequest,
+    ProjectDeliveryScope,
     ProjectEvidence,
     ProjectModuleScope,
     ProjectPhase,
@@ -30,6 +39,7 @@ from app.modules.projects.models import (
     ProjectTask,
 )
 from app.tests.conftest import TEST_SETTINGS
+from scripts.backfill_warranty_links import ReviewedBatch, backfill_batch
 
 
 def _scoped_user_headers(database, department: Department, *permission_codes: str):
@@ -81,6 +91,412 @@ def _scope(client, headers, database):
         json={"name": "UHIA Luxor", "status_id": status_id, "organization_id": organization["id"]},
     ).json()
     return account, organization, customer
+
+
+def test_create_internal_project_without_customer(client, admin_headers, database):
+    department = Department(code="INT-PRJ", name="Internal Projects", is_active=True)
+    database.add(department)
+    database.commit()
+    manager = database.scalar(select(User.id).where(User.username == "admin"))
+    payload = {
+        "project_number": "INTERNAL-001",
+        "name": "Internal rollout",
+        "kind": "INTERNAL",
+        "owning_department_id": department.id,
+        "project_manager_user_id": manager,
+    }
+    rejected = client.post("/api/v1/projects", headers=admin_headers, json={**payload, "client_id": 1})
+    assert rejected.status_code == 422
+    response = client.post("/api/v1/projects", headers=admin_headers, json=payload)
+    assert response.status_code == 201, response.text
+    project = response.json()
+    assert project["kind"] == "INTERNAL"
+    assert all(project[key] is None for key in ("account_id", "organization_id", "client_id"))
+    scopes = client.get(f"/api/v1/projects/{project['id']}/delivery-scopes", headers=admin_headers)
+    assert scopes.status_code == 200
+    assert [scope["kind"] for scope in scopes.json()] == ["INTERNAL"]
+
+
+def test_delivery_scope_list_filters_customer_before_pagination(client, admin_headers, database):
+    account, organization, customer = _scope(client, admin_headers, database)
+    second = client.post(
+        "/api/v1/clients",
+        headers=admin_headers,
+        json={
+            "name": "Second site customer",
+            "status_id": database.scalar(select(ClientStatus.id)),
+            "organization_id": organization["id"],
+        },
+    ).json()
+    department = Department(code="DELIVERY", name="Delivery", is_active=True)
+    database.add(department)
+    database.commit()
+    actor, headers = _scoped_user_headers(
+        database, department, "project.portfolio.view", "client.view", "project.manage.assigned"
+    )
+    project = CompanyProject(
+        project_number="SCOPE-001", name="Scoped rollout", account_id=account["id"],
+        organization_id=organization["id"], client_id=customer["id"],
+        owning_department_id=department.id, project_manager_user_id=actor.id,
+        created_by_user_id=actor.id,
+    )
+    database.add(project)
+    database.flush()
+    product = Product(code="SCOPE-PRODUCT", name="Scope product")
+    environment = Environment(code="SCOPE-ENV", name="Scope environment")
+    database.add_all([product, environment])
+    database.flush()
+    database.add_all([
+        ClientInstallation(client_id=customer["id"], product_id=product.id,
+                           environment_id=environment.id, installation_name="Visible installation"),
+        ClientInstallation(client_id=second["id"], product_id=product.id,
+                           environment_id=environment.id, installation_name="Hidden installation"),
+    ])
+    database.add_all([
+        UserClientScope(user_id=actor.id, client_id=customer["id"]),
+        ProjectDeliveryScope(project_id=project.id, scope_key="hidden", kind="CUSTOMER", client_id=second["id"]),
+        ProjectDeliveryScope(project_id=project.id, scope_key="visible", kind="CUSTOMER", client_id=customer["id"]),
+    ])
+    database.commit()
+    url = f"/api/v1/projects/{project.id}/delivery-scopes"
+    options = client.get(f"{url}/options", headers=headers)
+    assert options.status_code == 200
+    assert [row["id"] for row in options.json()["clients"]] == [customer["id"]]
+    assert [row["name"] for row in options.json()["installations"]] == ["Visible installation"]
+    response = client.get(url, headers=headers, params={"limit": 1})
+    assert response.status_code == 200
+    assert [row["client_id"] for row in response.json()] == [customer["id"]]
+    assert response.json()[0]["client_name"] == customer["name"]
+    assert client.get(url, headers=headers, params={"after_id": response.json()[0]["id"]}).json() == []
+    assert client.post(url, headers=headers, json={"client_id": second["id"]}).status_code == 404
+    payload = {"client_id": customer["id"]}
+    created = client.post(url, headers=headers, json=payload)
+    assert created.status_code == 201
+    assert created.json()["client_id"] == customer["id"]
+    assert client.post(url, headers=headers, json=payload).status_code == 409
+
+    calendar_id = database.scalar(select(BusinessCalendar.id))
+    contracts = [
+        Contract(
+            contract_number=number, client_id=client_id, name=number, status=state,
+            start_date=date.today() - timedelta(days=1),
+            end_date=date.today() + timedelta(days=30), calendar_id=calendar_id,
+        )
+        for number, client_id, state in (
+            ("SCOPE-ACTIVE", customer["id"], "ACTIVE"),
+            ("SCOPE-DRAFT", customer["id"], "DRAFT"),
+            ("SCOPE-OTHER", second["id"], "ACTIVE"),
+        )
+    ]
+    database.add_all(contracts)
+    database.commit()
+    active, draft, other = contracts
+    scope_path = f"{url}/{created.json()['id']}"
+    assign = f"{scope_path}/contract"
+    choices = client.get(f"{scope_path}/contract-options", headers=admin_headers)
+    assert choices.status_code == 200, choices.text
+    assert {row["id"] for row in choices.json()} == {active.id, draft.id}
+    assert client.put(assign, headers=headers, json={
+        "contract_id": active.id, "expected_contract_id": None,
+    }).status_code == 403
+    assert client.put(assign, headers=admin_headers, json={
+        "contract_id": other.id, "expected_contract_id": None,
+    }).status_code == 404
+    branch = Branch(client_id=customer["id"], code="SCOPE-BRANCH", name="Covered branch")
+    database.add(branch)
+    database.flush()
+    branch_coverage = ContractCoverage(contract_id=active.id, branch_id=branch.id)
+    database.add(branch_coverage)
+    database.commit()
+    restricted = client.put(assign, headers=admin_headers, json={
+        "contract_id": active.id, "expected_contract_id": None,
+    })
+    assert restricted.status_code == 409, restricted.text
+    assert "coverage amendment" in restricted.text
+    database.delete(branch_coverage)
+    database.commit()
+    assigned = client.put(assign, headers=admin_headers, json={
+        "contract_id": active.id, "expected_contract_id": None,
+    })
+    assert assigned.status_code == 200, assigned.text
+    assert assigned.json()["contract_id"] == active.id
+    assert client.put(assign, headers=admin_headers, json={
+        "contract_id": draft.id, "expected_contract_id": None,
+    }).status_code == 409
+    linked_draft = client.put(assign, headers=admin_headers, json={
+        "contract_id": draft.id, "expected_contract_id": active.id,
+    })
+    assert linked_draft.status_code == 200, linked_draft.text
+    assert linked_draft.json()["contract_id"] == draft.id
+    assert client.delete(f"/api/v1/contracts/{draft.id}", headers=admin_headers).status_code == 409
+    assert all(row["contract_id"] is None for row in client.get(url, headers=headers).json())
+    cleared = client.put(assign, headers=admin_headers, json={
+        "contract_id": None, "expected_contract_id": draft.id,
+    })
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["contract_id"] is None
+
+    branch_scope = client.post(url, headers=admin_headers, json={
+        "client_id": customer["id"], "branch_id": branch.id, "product_id": product.id,
+    })
+    assert branch_scope.status_code == 201, branch_scope.text
+    draft_url = f"{url}/{branch_scope.json()['id']}/contract-draft"
+    warranty_id = database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY"))
+    owner_id = database.scalar(select(User.id).where(User.username == "admin"))
+    policy = SlaPolicy(code="PROJECT-WARRANTY", name="Project Warranty", calendar_id=calendar_id)
+    database.add(policy)
+    database.flush()
+    database.add(SlaTarget(policy_id=policy.id, priority="P1", first_response_minutes=15, resolution_minutes=60))
+    database.commit()
+    publication = client.post(f"/api/v1/sla-policies/{policy.id}/publish", headers=admin_headers)
+    assert publication.status_code == 201, publication.text
+    handover = client.post("/api/v1/project-handovers", headers=admin_headers, json={
+        "client_id": customer["id"], "project_name": project.name,
+        "company_project_number": project.project_number, "warranty_months": 1,
+        "warranty_start_date": date.today().isoformat(),
+    })
+    assert handover.status_code == 201, handover.text
+    assert handover.json()["company_project_number"] == project.project_number
+    defaults = client.get(draft_url.replace("contract-draft", "warranty-draft-options"), headers=admin_headers)
+    assert defaults.status_code == 200, defaults.text
+    assert defaults.json()["dates"]["start_date"] == date.today().isoformat()
+    draft_payload = {
+        "contract_number": "SCOPE-WARRANTY",
+        "name": "New branch warranty",
+        "contract_type_id": warranty_id,
+        "calendar_id": calendar_id,
+        "start_date": date.today().isoformat(),
+        "end_date": (date.today() + timedelta(days=30)).isoformat(),
+        "expected_contract_id": None,
+        "sla_policy_id": policy.id,
+        "renewal_owner_user_id": owner_id,
+    }
+    duplicate = client.post(draft_url, headers=admin_headers, json={
+        **draft_payload, "contract_number": active.contract_number,
+    })
+    assert duplicate.status_code == 409, duplicate.text
+    generated = client.post(draft_url, headers=admin_headers, json=draft_payload)
+    assert generated.status_code == 201, generated.text
+    draft_id = generated.json()["id"]
+    assert generated.json()["status"] == "DRAFT"
+    assert generated.json()["coverage_validation_level"] == "FULL"
+    assert generated.json()["sla_policy_id"] == policy.id
+    renewal = database.scalar(select(ContractRenewalOpportunity).where(
+        ContractRenewalOpportunity.source_contract_id == draft_id,
+    ))
+    assert renewal is not None and renewal.owner_user_id == owner_id
+    warranty_terms = client.get("/api/v1/project-handovers/options/warranty-terms", headers=admin_headers, params={
+        "project_number": project.project_number, "client_id": customer["id"],
+    })
+    assert warranty_terms.status_code == 200, warranty_terms.text
+    assert warranty_terms.json() == [{
+        "id": draft_id, "number": draft_payload["contract_number"],
+        "start_date": draft_payload["start_date"], "end_date": draft_payload["end_date"],
+    }]
+    repeated = client.post(draft_url, headers=admin_headers, json=draft_payload)
+    assert repeated.status_code == 201, repeated.text
+    assert repeated.json()["id"] == draft_id
+    coverage = database.scalar(select(ContractCoverage).where(ContractCoverage.contract_id == draft_id))
+    assert coverage is not None
+    assert (coverage.branch_id, coverage.product_id) == (branch.id, product.id)
+    planned = database.get(Contract, draft_id)
+    assert planned is not None
+    planned.status = "ACTIVE"
+    database.commit()
+    legacy_handover = client.post("/api/v1/project-handovers", headers=admin_headers, json={
+        "client_id": customer["id"], "project_name": "Historical Warranty handover",
+        "current_status": "DELIVERED", "warranty_start_date": date.today().isoformat(),
+    })
+    assert legacy_handover.status_code == 201, legacy_handover.text
+    legacy_id = legacy_handover.json()["id"]
+    assert legacy_handover.json()["company_project_number"] is None
+    batch = ReviewedBatch.model_validate({"handovers": [{
+        "handover_id": legacy_id, "project_id": project.id, "warranty_id": planned.id,
+        "review_reference": "Contracts approval 124",
+    }]})
+    reviewer = database.get(User, owner_id)
+    assert backfill_batch(database, batch, reviewer)[0]["status"] == "ready"
+    assert backfill_batch(database, batch, reviewer, apply=True)[0]["status"] == "linked"
+    database.commit()
+    assert backfill_batch(database, batch, reviewer, apply=True)[0]["status"] == "already_linked"
+    linked = client.get(f"/api/v1/project-handovers/{legacy_id}", headers=admin_headers)
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["company_project_number"] == project.project_number
+    _, unscoped, _ = evaluate_entitlement(database, client_id=customer["id"], product_id=product.id)
+    _, scoped, _ = evaluate_entitlement(
+        database, client_id=customer["id"], branch_id=branch.id, product_id=product.id,
+    )
+    assert unscoped is None or unscoped.id != draft_id
+    assert scoped is not None and scoped.id == draft_id
+    coverage_url = "/api/v1/contracts/client-coverage"
+    overview = client.get(coverage_url, headers=admin_headers, params={"client_id": customer["id"]})
+    assert overview.status_code == 200, overview.text
+    terms = {term["id"]: term for term in overview.json()["items"]}
+    assert other.id not in terms
+    assert terms[draft_id]["type"] == "Warranty"
+    assert terms[draft_id]["coverage"][0]["branch"] == branch.name
+    assert terms[draft_id]["coverage"][0]["product"] == product.name
+    assert client.get(coverage_url, headers=headers, params={"client_id": customer["id"]}).status_code == 403
+
+
+def test_delivery_coverage_request_creates_coverage_only_after_contract_review(
+    client, admin_headers, database,
+):
+    account, organization, customer = _scope(client, admin_headers, database)
+    department = Department(code="COVERAGE-PM", name="Coverage Project Management", is_active=True)
+    database.add(department)
+    database.commit()
+    manager, manager_headers = _scoped_user_headers(
+        database, department, "project.portfolio.view", "project.manage.assigned", "client.view", "contract.view",
+    )
+    project = CompanyProject(
+        project_number="COVERAGE-REQ-01", name="Branch delivery", account_id=account["id"],
+        organization_id=organization["id"], client_id=customer["id"], owning_department_id=department.id,
+        project_manager_user_id=manager.id, created_by_user_id=manager.id,
+    )
+    covered = Branch(client_id=customer["id"], code="COVERED", name="Covered branch")
+    new = Branch(client_id=customer["id"], code="NEW", name="New delivery branch")
+    denied = Branch(client_id=customer["id"], code="DENIED", name="Separate delivery branch")
+    today = date.today()
+    contract = Contract(
+        contract_number="COVERAGE-WORKFLOW", name="Existing support agreement", client_id=customer["id"],
+        start_date=today - timedelta(days=1), end_date=today + timedelta(days=30),
+        calendar_id=database.scalar(select(BusinessCalendar.id)), coverage_validation_level="FULL",
+    )
+    database.add_all([project, covered, new, denied, contract])
+    database.flush()
+    database.add(ContractCoverage(contract_id=contract.id, branch_id=covered.id))
+    database.commit()
+    scopes = f"/api/v1/projects/{project.id}/delivery-scopes"
+    queue = "/api/v1/contracts/delivery-coverage-requests"
+    unassigned_queue = "/api/v1/contracts/unassigned-delivery-scopes"
+    requested = []
+    for branch in (new, denied):
+        scope = client.post(scopes, headers=manager_headers, json={
+            "client_id": customer["id"], "branch_id": branch.id,
+        })
+        assert scope.status_code == 201, scope.text
+        path = f"{scopes}/{scope.json()['id']}/coverage-requests"
+        payload = {
+            "contract_id": contract.id, "effective_from": today.isoformat(),
+            "reason": f"Extend support to {branch.name}",
+        }
+        response = client.post(path, headers=manager_headers, json=payload)
+        assert response.status_code == 201, response.text
+        assert response.json()["status"] == "PENDING"
+        duplicate = client.post(path, headers=manager_headers, json=payload)
+        assert duplicate.json()["id"] == response.json()["id"]
+        requested.append((path, response.json()["id"]))
+    unassigned = client.get(unassigned_queue, headers=admin_headers)
+    assert unassigned.status_code == 200, unassigned.text
+    assert {row["branch_name"] for row in unassigned.json()} == {new.name, denied.name}
+    assert client.get(unassigned_queue, headers=manager_headers).status_code == 403
+    approvals = {"decision": "APPROVED", "note": "Coverage approved for the delivery branch."}
+    first_path, first_id = requested[0]
+    rejected_path, rejected_id = requested[1]
+    assert not database.scalar(select(ContractCoverage.id).where(ContractCoverage.branch_id == new.id))
+    assert client.get(queue, headers=manager_headers).status_code == 403
+    assert client.post(f"{queue}/{first_id}/decision", headers=manager_headers, json=approvals).status_code == 403
+    pending = client.get(queue, headers=admin_headers)
+    assert pending.status_code == 200, pending.text
+    assert {row["branch_name"] for row in pending.json()} == {new.name, denied.name}
+    overlap_path = f"{queue}/{first_id}/overlap"
+    assert client.get(overlap_path, headers=manager_headers).status_code == 403
+    assert client.get(overlap_path, headers=admin_headers).json() == {
+        "effective_from": today.isoformat(), "contract_numbers": [],
+    }
+    competing = Contract(
+        contract_number="COVERAGE-OTHER", name="Separate support agreement", client_id=customer["id"],
+        start_date=today, end_date=contract.end_date, calendar_id=contract.calendar_id,
+        coverage_validation_level="FULL",
+    )
+    database.add(competing)
+    database.flush()
+    database.add(ContractCoverage(contract_id=competing.id, branch_id=denied.id))
+    database.commit()
+    assert client.get(f"{queue}/{rejected_id}/overlap", headers=admin_headers).json() == {
+        "effective_from": today.isoformat(), "contract_numbers": [competing.contract_number],
+    }
+    approved = client.post(f"{queue}/{first_id}/decision", headers=admin_headers, json=approvals)
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["applied_effective_from"] == today.isoformat()
+    applied = database.get(ContractCoverage, approved.json()["applied_coverage_id"])
+    assert applied is not None and applied.branch_id == new.id
+    assert applied.client_ids == [customer["id"]]
+    scopes_after_review = client.get(scopes, headers=admin_headers).json()
+    assigned = next(row for row in scopes_after_review if row["branch_id"] == new.id)
+    assert assigned["contract_id"] == contract.id
+    assert assigned["contract_start_date"] == contract.start_date.isoformat()
+    assert assigned["contract_end_date"] == contract.end_date.isoformat()
+    unassigned = client.get(unassigned_queue, headers=admin_headers)
+    assert unassigned.status_code == 200, unassigned.text
+    assert {row["branch_name"] for row in unassigned.json()} == {denied.name}
+    again = client.post(f"{queue}/{first_id}/decision", headers=admin_headers, json=approvals)
+    assert again.status_code == 200, again.text
+    assert again.json()["applied_coverage_id"] == applied.id
+    assert client.get(first_path, headers=manager_headers).json()[0]["status"] == "APPROVED"
+    rejected = client.post(f"{queue}/{rejected_id}/decision", headers=admin_headers, json={
+        "decision": "REJECTED", "note": "This branch needs a separate contract.",
+    })
+    assert rejected.status_code == 200, rejected.text
+    assert client.get(rejected_path, headers=manager_headers).json()[0]["status"] == "REJECTED"
+    assert not database.scalar(select(ContractCoverage.id).where(
+        ContractCoverage.branch_id == denied.id, ContractCoverage.contract_id == contract.id,
+    ))
+    assert len(database.scalars(select(Notification).where(
+        Notification.recipient_user_id == manager.id, Notification.notification_type == "DELIVERY_COVERAGE_REVIEW",
+    )).all()) == 2
+    contract_permission = database.scalars(select(ProfilePermission)
+        .join(UserProfile, UserProfile.profile_id == ProfilePermission.profile_id)
+        .join(Permission, Permission.id == ProfilePermission.permission_id)
+        .where(UserProfile.user_id == manager.id, Permission.code == "contract.view")
+    ).one()
+    database.delete(contract_permission)
+    database.commit()
+    restricted = client.get(scopes, headers=manager_headers)
+    assert restricted.status_code == 200, restricted.text
+    restricted_scope = next(row for row in restricted.json() if row["branch_id"] == new.id)
+    assert restricted_scope["contract_start_date"] is None
+    assert restricted_scope["contract_end_date"] is None
+
+
+def test_wizard_contract_options_show_scope_coverage_and_future_overlap(client, admin_headers, database):
+    _, _, customer = _scope(client, admin_headers, database)
+    today = date.today()
+    future = today + timedelta(days=4)
+    branch = Branch(client_id=customer["id"], code="PREVIEW", name="Preview branch")
+    database.add(branch)
+    calendar_id = database.scalar(select(BusinessCalendar.id))
+    terms = [
+        Contract(
+            contract_number=number, name=number, client_id=customer["id"], calendar_id=calendar_id,
+            coverage_validation_level="FULL", start_date=start, end_date=today + timedelta(days=30),
+        )
+        for number, start in (("PREVIEW-CURRENT", today), ("PREVIEW-FUTURE", future), ("PREVIEW-BRANCH", today))
+    ]
+    database.add_all(terms)
+    database.flush()
+    database.add(ContractCoverage(contract_id=terms[2].id, branch_id=branch.id))
+    database.commit()
+
+    url = "/api/v1/projects/wizard/contract-options"
+    response = client.get(url, headers=admin_headers, params={"client_id": customer["id"]})
+    assert response.status_code == 200, response.text
+    options = {row["number"]: row for row in response.json()}
+    assert options["PREVIEW-BRANCH"]["coverage_status"] == "PARTIAL"
+    assert options["PREVIEW-CURRENT"]["coverage_status"] == "FULL"
+    assert options["PREVIEW-CURRENT"]["assignment_resolution"] == "SELECTED"
+    assert options["PREVIEW-CURRENT"]["overlaps"] == {"PREVIEW-FUTURE": future.isoformat()}
+    assert options["PREVIEW-FUTURE"]["future"] is True
+    assert options["PREVIEW-FUTURE"]["coverage_checked_on"] == future.isoformat()
+    assert options["PREVIEW-FUTURE"]["assignment_resolution"] == "SELECTED"
+
+    response = client.get(url, headers=admin_headers, params={"client_id": customer["id"], "branch_id": branch.id})
+    assert response.status_code == 200, response.text
+    options = {row["number"]: row for row in response.json()}
+    assert options["PREVIEW-BRANCH"]["coverage_status"] == "FULL"
+    assert options["PREVIEW-BRANCH"]["assignment_resolution"] == "SELECTED"
+    assert options["PREVIEW-CURRENT"]["assignment_resolution"] == "BLOCKED"
 
 
 def test_project_intake_plan_and_assignment_workflow(client, admin_headers, database):
@@ -273,6 +689,7 @@ def test_project_wizard_saves_draft_and_publishes_governed_plan(client, admin_he
     database.flush()
     module = ProductModule(product_id=product.id, code="RIS", name="RIS", is_active=True)
     manager = database.scalar(select(User).where(User.username == "admin"))
+    manager.department_id = implementation.id
     team = SupportTeam(
         code="IMP-TEAM",
         name="Implementation Team",
@@ -332,10 +749,113 @@ def test_project_wizard_saves_draft_and_publishes_governed_plan(client, admin_he
             }
         ],
     }
-    draft = client.post("/api/v1/projects/wizard", headers=admin_headers, json=payload)
+    other_account = client.post(
+        "/api/v1/accounts", headers=admin_headers, json={"code": "OTHER", "name": "Other account"}
+    ).json()
+    other_org = client.post(
+        "/api/v1/organizations", headers=admin_headers,
+        json={"account_id": other_account["id"], "code": "OTHER", "name": "Other organization"},
+    ).json()
+    other_client = client.post(
+        "/api/v1/clients", headers=admin_headers,
+        json={"name": "Other customer", "organization_id": other_org["id"],
+              "status_id": database.scalar(select(ClientStatus.id))},
+    ).json()
+    branch = Branch(client_id=customer["id"], code="NEW-BRANCH", name="New branch")
+    calendar_id = database.scalar(select(BusinessCalendar.id))
+    primary_contract, additional_contract = [
+        Contract(
+            contract_number=number, client_id=client_id, name=number, status="DRAFT",
+            start_date=date.today(), end_date=date.today() + timedelta(days=30),
+            calendar_id=calendar_id,
+        )
+        for number, client_id in (("WIZ-PRIMARY", customer["id"]), ("WIZ-OTHER", other_client["id"]))
+    ]
+    database.add_all([branch, primary_contract, additional_contract])
+    database.commit()
+    options = client.get("/api/v1/projects/wizard/contract-options", headers=admin_headers, params={
+        "client_id": customer["id"], "branch_id": branch.id,
+    })
+    assert options.status_code == 200, options.text
+    assert [option["id"] for option in options.json()] == [primary_contract.id]
+    assignment = {
+        "client_id": customer["id"], "branch_id": branch.id, "product_id": product.id,
+        "product_module_id": module.id, "contract_id": primary_contract.id,
+    }
+    wizard_payload = {**payload, "branch_ids": [branch.id], "additional_client_ids": [other_client["id"]]}
+    invalid = client.post("/api/v1/projects/wizard", headers=admin_headers, json={
+        **wizard_payload, "contract_assignments": [{**assignment, "contract_id": additional_contract.id}],
+    })
+    assert invalid.status_code == 404, invalid.text
+    duplicate = client.post("/api/v1/projects/wizard", headers=admin_headers, json={
+        **wizard_payload, "contract_assignments": [assignment, assignment],
+    })
+    assert duplicate.status_code == 409, duplicate.text
+    draft = client.post(
+        "/api/v1/projects/wizard", headers=admin_headers,
+        json={**wizard_payload, "contract_assignments": [
+            assignment, {"client_id": other_client["id"], "contract_id": additional_contract.id},
+        ]},
+    )
     assert draft.status_code == 201, draft.text
     assert draft.json()["status"] == "DRAFT"
     assert draft.json()["assignment_request_id"] is None
+    scope_url = f"/api/v1/projects/{draft.json()['project_id']}/delivery-scopes"
+    scopes = client.get(scope_url, headers=admin_headers)
+    assert scopes.status_code == 200
+    assert {row["client_id"] for row in scopes.json()} == {payload["client_id"], other_client["id"]}
+    assert len(scopes.json()) == 3
+    assigned = {row["contract_id"]: row for row in scopes.json()}
+    assert assigned[primary_contract.id]["branch_id"] == branch.id
+    assert assigned[primary_contract.id]["product_module_id"] == module.id
+    assert assigned[additional_contract.id]["client_id"] == other_client["id"]
+
+    draft_terms = {
+        "contract_number": "WIZ-NEW-COVERAGE",
+        "name": "Branch warranty",
+        "contract_type_id": database.scalar(select(ContractType.id).where(ContractType.code == "WARRANTY")),
+        "calendar_id": calendar_id,
+        "start_date": date.today().isoformat(),
+        "end_date": (date.today() + timedelta(days=30)).isoformat(),
+    }
+    draft_assignment = {**assignment, "contract_id": None, "draft": draft_terms}
+    mixed_payload = {
+        **wizard_payload, "project_number": "WIZ-MIXED", "contract_assignments": [
+            draft_assignment,
+            {"client_id": other_client["id"], "draft": {**draft_terms, "contract_number": additional_contract.contract_number}},
+        ],
+    }
+    failure = client.post("/api/v1/projects/wizard", headers=admin_headers, json=mixed_payload)
+    assert failure.status_code == 409, failure.text
+    assert database.scalar(select(CompanyProject.id).where(CompanyProject.project_number == "WIZ-MIXED")) is None
+    assert database.scalar(select(Contract.id).where(Contract.contract_number == "WIZ-NEW-COVERAGE")) is None
+
+    mixed_payload["contract_assignments"][1] = {"client_id": other_client["id"], "contract_id": additional_contract.id}
+    mixed = client.post("/api/v1/projects/wizard", headers=admin_headers, json=mixed_payload)
+    assert mixed.status_code == 201, mixed.text
+    new_contract = database.scalar(select(Contract).where(Contract.contract_number == "WIZ-NEW-COVERAGE"))
+    assert new_contract.status == "DRAFT"
+    coverage = database.scalar(select(ContractCoverage).where(ContractCoverage.contract_id == new_contract.id))
+    assert (coverage.branch_id, coverage.product_id, coverage.product_module_id) == (branch.id, product.id, module.id)
+    mixed_scopes = client.get(
+        f"/api/v1/projects/{mixed.json()['project_id']}/delivery-scopes", headers=admin_headers,
+    )
+    assert mixed_scopes.status_code == 200, mixed_scopes.text
+    assert {new_contract.id, additional_contract.id}.issubset({row["contract_id"] for row in mixed_scopes.json()})
+
+    internal = client.post(
+        "/api/v1/projects/wizard", headers=admin_headers,
+        json={
+            **payload, "project_number": "WIZ-INTERNAL", "kind": "INTERNAL",
+            "account_id": None, "organization_id": None, "client_id": None, "branch_ids": [],
+        },
+    )
+    assert internal.status_code == 201, internal.text
+    internal_scopes = client.get(
+        f"/api/v1/projects/{internal.json()['project_id']}/delivery-scopes", headers=admin_headers
+    )
+    assert internal_scopes.status_code == 200
+    assert [scope["kind"] for scope in internal_scopes.json()] == ["INTERNAL"]
 
     queue = client.post("/api/v1/projects/wizard", headers=admin_headers, json={
         **payload, "project_number": "WIZ-QUEUE", "publish": True,

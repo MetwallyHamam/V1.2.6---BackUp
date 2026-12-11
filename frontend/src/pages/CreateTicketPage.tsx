@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack } from "@mui/icons-material";
 import {
   Alert,
@@ -31,6 +32,7 @@ import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { MobileMultiAutocomplete } from "../components/MobileMultiAutocomplete";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantAppPath, supportAssistantReturnPath } from "../auth/supportAssistantApp";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput } from "../utils/serverTime";
 
@@ -132,7 +134,7 @@ type ContractCatalog = {
   visibility_mode: "CONTRACT_ONLY" | "ALL_WITH_COVERAGE_STATUS";
   products: Array<Catalog & { covered: boolean }>;
   modules: Array<Catalog & { product_id: number; covered: boolean }>;
-  services: Array<Catalog & { covered: boolean }>;
+  services: Array<Catalog & { covered: boolean; estimated_effort_minutes?: number | null }>;
 };
 type ContractCandidate = {
   contract_id: number;
@@ -285,11 +287,14 @@ export function CreateTicketPage({
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
   const navigate = useNavigate();
   const location = useLocation();
+  const assistant = isSupportAssistantAppPath(location.pathname);
+  const ticketsPath = assistant ? `${supportAssistantAppPath}/tickets` : "/tickets";
   const [searchParams] = useSearchParams();
   const copyFromId = Number(searchParams.get("copy_from")) || null;
   const workAssignmentId =
     Number(searchParams.get("work_assignment_id")) || null;
-  const returnTo = (location.state as { returnTo?: string } | null)?.returnTo;
+  const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
+  const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const goBack = () => (returnTo ? navigate(returnTo) : navigate(-1));
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
@@ -448,12 +453,10 @@ export function CreateTicketPage({
       selectedClientId,
       deferredCallerSearch,
     ],
-    queryFn: async () =>
-      (
-        await api.get<Contact[]>("/contacts/search-existing", {
-          params: { client_id: selectedClientId, query: deferredCallerSearch },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<Contact>("/contacts/search-existing", signal, {
+      client_id: selectedClientId ?? undefined,
+      query: deferredCallerSearch,
+    }),
     enabled:
       newCallerOpen &&
       hasPermission("contact.link_existing") &&
@@ -462,7 +465,7 @@ export function CreateTicketPage({
   });
   const assignees = useQuery({
     queryKey: ["ticket-assignees"],
-    queryFn: async () => (await api.get<Assignee[]>("/ticket-assignees")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal),
     enabled: hasPermission("ticket.assign.team"),
   });
   const teams = useQuery({
@@ -529,6 +532,8 @@ export function CreateTicketPage({
   });
   const products = contractCatalog.data?.products ?? [];
   const services = contractCatalog.data?.services ?? [];
+  const selectedService = services.find((service) => service.id === selectedServiceId);
+  const serviceEstimate = selectedService?.estimated_effort_minutes;
   const modules = useMemo(
     () =>
       contractCatalog.data?.modules.filter(
@@ -859,7 +864,7 @@ export function CreateTicketPage({
         return;
       }
       if (workAssignment.data) {
-        navigate(`/tickets/${response.data.id}`, {
+        navigate(`${ticketsPath}/${response.data.id}`, {
           replace: true,
           state: {
             ticketCreated: true,
@@ -938,6 +943,9 @@ export function CreateTicketPage({
         ? Number(values.environment_id)
         : null,
       service_id: values.service_id ? Number(values.service_id) : null,
+      estimated_effort_minutes: values.service_id && values.estimated_effort_minutes
+        ? Number(values.estimated_effort_minutes)
+        : undefined,
       category_id: values.category_id ? Number(values.category_id) : null,
       subcategory_id: values.subcategory_id
         ? Number(values.subcategory_id)
@@ -1196,7 +1204,7 @@ export function CreateTicketPage({
                 required
                 name="ticket_type_id"
                 label={t("createTicket.ticketType")}
-                options={types.data ?? []}
+                options={(types.data ?? []).filter((type) => type.code !== "CHANGE_REQUEST")}
                 defaultValueId={defaultTicketTypeId}
               />
               <SearchableSelect
@@ -1214,6 +1222,7 @@ export function CreateTicketPage({
                 }
                 onChange={(raw) => {
                   setSelectedClientId(raw?.id ?? null);
+                  setSelectedServiceId(null);
                   setSelectedProductId(null);
                   setSelectedCaller(null);
                   setSelectedBranchId(null);
@@ -1330,7 +1339,7 @@ export function CreateTicketPage({
                       <Button
                         size="small"
                         onClick={() =>
-                          navigate(`/tickets/${selectedSimilar.id}`)
+                          navigate(`${ticketsPath}/${selectedSimilar.id}`)
                         }
                       >
                         {t("createTicket.viewTicket")}
@@ -1469,6 +1478,7 @@ export function CreateTicketPage({
                     name="service_id"
                     label={t("createTicket.contractService")}
                     options={services}
+                    valueId={selectedServiceId}
                     getLabel={(item) =>
                       `${getLocalizedName(item, language)} — ${t(item.covered ? "createTicket.included" : "createTicket.notIncluded")}`
                     }
@@ -1485,6 +1495,18 @@ export function CreateTicketPage({
                   />
                 )}
               </Stack>
+            )}
+            {isVisible("service_id") && selectedService && (
+              <TextField
+                key={String(selectedServiceId) + ":" + (serviceEstimate ?? "")}
+                name="estimated_effort_minutes"
+                label="Estimated effort (minutes)"
+                type="number"
+                defaultValue={serviceEstimate ?? ""}
+                inputProps={{ min: 1, max: 525600, step: 1 }}
+                margin="normal"
+                fullWidth
+              />
             )}
             {contractCandidates.data?.length === 1 && (
               <Alert severity="info" sx={{ mt: 2 }}>
@@ -1741,7 +1763,7 @@ export function CreateTicketPage({
                     label={t("createTicket.recentCallerTickets")}
                     value=""
                     onChange={(event) =>
-                      navigate(`/tickets/${event.target.value}`)
+                      navigate(`${ticketsPath}/${event.target.value}`)
                     }
                     sx={{ mt: 1 }}
                   >

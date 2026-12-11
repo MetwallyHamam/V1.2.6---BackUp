@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
@@ -15,7 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import Client
-from app.modules.contracts.models import Contract
+from app.modules.contracts.models import Contract, ContractClientLink
 from app.modules.iam.models import AuditLog, Department, Profile, User, UserProfile
 from app.modules.iam.service import effective_permissions
 from app.modules.internal_operations.attachments import document_path, store_document
@@ -83,7 +83,7 @@ def ensure_default_operation_types(db: Session) -> None:
 
 
 def resolve_visit_entitlement(
-    db: Session, client_id: int, operation_type_code: str, operation_date: date
+    db: Session, client_id: int, operation_type_code: str, start: date, end: date
 ) -> ClientVisitEntitlement | None:
     """Match the exact visit type and an effective contract for an operation."""
     visit_type_ids = select(VisitType.id).join(
@@ -100,12 +100,17 @@ def resolve_visit_entitlement(
             ClientVisitEntitlement.client_id == client_id,
             ClientVisitEntitlement.visit_type_id.in_(visit_type_ids),
             ClientVisitEntitlement.status == "ACTIVE",
-            ClientVisitEntitlement.service_period_start <= operation_date,
-            ClientVisitEntitlement.service_period_end >= operation_date,
+            ClientVisitEntitlement.service_period_start <= start,
+            ClientVisitEntitlement.service_period_end >= end,
             Contract.status == "ACTIVE",
             Contract.is_active.in_([True]),
-            Contract.start_date <= operation_date,
-            Contract.end_date >= operation_date,
+            Contract.start_date <= start,
+            Contract.end_date >= end,
+            or_(
+                Contract.applies_to_all_clients.in_([True]),
+                Contract.client_id == client_id,
+                Contract.client_links.any(ContractClientLink.client_id == client_id),
+            ),
         )
         .order_by(ClientVisitEntitlement.service_period_end, ClientVisitEntitlement.id)
         .limit(1)
@@ -322,7 +327,7 @@ def apply_operation_template(template_id:int,data:OperationTemplateApply,db:Sess
         operation=InternalOperation(title=item.name,operation_type=item.operation_type,status=item.default_status,template_id=item.id,client_id=data.client_id,timezone="Africa/Cairo",starts_at=starts_at,ends_at=ends_at,location=item.location,description=item.description,created_by_user_id=actor.id);db.add(operation);db.flush();db.add_all(InternalOperationAssignee(operation_id=operation.id,user_id=user_id) for user_id in selected)
         if item.operation_type == "OUTDOOR_VISIT":
             assert data.client_id is not None
-            entitlement = resolve_visit_entitlement(db, data.client_id, item.operation_type, operation_date)
+            entitlement = resolve_visit_entitlement(db, data.client_id, item.operation_type, starts_at.date(), ends_at.date())
             if not entitlement:
                 raise ConflictError("VISIT_ENTITLEMENT_REQUIRED", f"No active visit entitlement covers {operation_date}.")
             sequence = (db.scalar(select(func.max(ClientVisitOccurrence.sequence_number)).where(ClientVisitOccurrence.entitlement_id == entitlement.id)) or 0) + 1
@@ -449,7 +454,7 @@ def create_operation(data: OperationCreate, db: Session = Depends(get_db), actor
     db.flush()
     db.add_all(InternalOperationAssignee(operation_id=operation.id, user_id=user_id) for user_id in data.assignee_user_ids)
     if data.operation_type == "OUTDOOR_VISIT" and data.client_id:
-        entitlement = resolve_visit_entitlement(db, data.client_id, data.operation_type, data.starts_at.date())
+        entitlement = resolve_visit_entitlement(db, data.client_id, data.operation_type, data.starts_at.date(), data.ends_at.date())
         if not entitlement:
             raise ConflictError("VISIT_ENTITLEMENT_REQUIRED", "Outdoor client operations require an active exact-client visit entitlement covering the scheduled date.")
         sequence = (db.scalar(select(func.max(ClientVisitOccurrence.sequence_number)).where(ClientVisitOccurrence.entitlement_id == entitlement.id)) or 0) + 1

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UnicodeText,
     UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -24,6 +25,7 @@ class ProjectHandover(Base):
     id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
     project_number: Mapped[str] = mapped_column(String(50), unique=True)
     project_name: Mapped[str] = mapped_column(String(200))
+    company_project_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("company_projects.id"))
     client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
     delivered_by_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
     source_template_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("contract_templates.id"))
@@ -36,6 +38,7 @@ class ProjectHandover(Base):
     warranty_months: Mapped[int | None] = mapped_column(Integer)
     warranty_start_date: Mapped[date | None] = mapped_column(Date)
     acceptance_date: Mapped[date | None] = mapped_column(Date)
+    customizations_json: Mapped[str | None] = mapped_column(UnicodeText)
     pending_points: Mapped[str | None] = mapped_column(Text)
     current_status: Mapped[str] = mapped_column(String(30), default="DRAFT")
     notes: Mapped[str | None] = mapped_column(Text)

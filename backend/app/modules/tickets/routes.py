@@ -6,11 +6,11 @@ from difflib import SequenceMatcher
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import String, and_, case, cast, func, literal_column, or_, select
+from sqlalchemy import and_, case, func, literal_column, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
-from app.api.dependencies import current_user, require_any_permission, require_permission
+from app.api.dependencies import current_employee, current_user, require_any_permission, require_permission
 from app.core.clock import server_now, server_timezone, server_today
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
@@ -45,6 +45,7 @@ from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.notifications.ticket_creation import queue_ticket_reassignment_email
 from app.modules.sla.service import attach_ticket_sla_evidence, resolution_sla_results
+from app.modules.ticket_flags.help import apply_development, locked_ticket, remove_development
 from app.modules.tickets.attachments import attachment_path, save_attachment
 from app.modules.tickets.models import (
     ResolutionOutcome,
@@ -136,6 +137,8 @@ from app.modules.tickets.schemas import (
     TicketWorklogUpdate,
 )
 from app.modules.tickets.service import (
+    CHANGE_DEVELOPMENT_SOURCE,
+    resolution_sla_risk_tickets,
     DateTimeBoundary,
     apply_first_dedicated_assignment,
     apply_ticket_filters,
@@ -346,7 +349,7 @@ def record_personal_workspace_visit(
     )
 
 
-@router.put("/{ticket_id}/support-follow-up", response_model=TicketRead)
+@router.put("/{ticket_id}/support-follow-up", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def update_support_follow_up(
     ticket_id: int,
     data: SupportFollowUpUpdate,
@@ -628,6 +631,7 @@ def ticket_contract_catalog(
         db.scalars(
             select(ServiceCatalogItem)
             .where(ServiceCatalogItem.is_active.in_([True]))
+            .options(selectinload(ServiceCatalogItem.modules))
             .order_by(ServiceCatalogItem.name)
         )
     )
@@ -691,9 +695,12 @@ def ticket_contract_catalog(
         "services": [
             {
                 "id": value.id,
+                "code": value.code,
                 "name": value.name,
                 "name_ar": value.name_ar,
                 "is_default_resolution_service": value.is_default_resolution_service,
+                **({"estimated_effort_minutes": value.estimated_effort_minutes} if actor.user_type == "EMPLOYEE" else {}),
+                "module_ids": value.module_ids,
                 "covered": (blanket or value.id in service_ids)
                 and value.id not in excluded_service_ids,
             }
@@ -889,7 +896,7 @@ def _trusted_database_id_literals(values: list[int]) -> list[object]:
     return [literal_column(str(value)) for value in values]
 
 
-@router.get("", response_model=list[TicketRead])
+@router.get("", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def list_tickets(
     response: Response,
     search: str | None = Query(default=None, max_length=100),
@@ -1049,22 +1056,7 @@ def list_tickets(
             base_statement = base_statement.where(Ticket.support_follow_up_flag.in_([True]))
         elif assistant_module == "sla-risk":
             open_only = True
-            now = server_now()
-            if db.bind is not None and db.bind.dialect.name == "mssql":
-                halfway = func.dateadd(
-                    literal_column("minute"),
-                    TicketSlaClock.target_minutes / 2,
-                    TicketSlaClock.started_at,
-                )
-            else:
-                modifier = "+" + cast(TicketSlaClock.target_minutes / 2, String) + " minutes"
-                halfway = func.datetime(TicketSlaClock.started_at, modifier)
-            at_risk_ids = select(TicketSlaClock.ticket_id).where(
-                TicketSlaClock.clock_type == "RESOLUTION",
-                TicketSlaClock.state == "RUNNING",
-                halfway <= now,
-            )
-            base_statement = base_statement.where(Ticket.id.in_(at_risk_ids))
+            base_statement = base_statement.where(Ticket.id.in_(resolution_sla_risk_tickets(db, server_now())))
         elif assistant_module == "missing-resolution":
             assigned_user_id = str(user.id)
             resolved_status_ids = select(TicketStatus.id).where(TicketStatus.code == "RESOLVED")
@@ -1148,9 +1140,13 @@ def list_tickets(
         base_statement = base_statement.where(Ticket.shift_handover_status == "PENDING")
     if exclude_ticket_type_code and not ticket_type_id:
         excluded_type_ids = select(TicketType.id).where(TicketType.code == exclude_ticket_type_code)
-        base_statement = base_statement.where(Ticket.ticket_type_id.not_in(excluded_type_ids))
+        exclude_type = Ticket.ticket_type_id.not_in(excluded_type_ids)
+        if exclude_ticket_type_code == "CHANGE_REQUEST":
+            exclude_type = or_(exclude_type, Ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE)
+        base_statement = base_statement.where(exclude_type)
     statement = apply_ticket_filters(
         base_statement,
+        db=db,
         search=search,
         ticket_number=ticket_number,
         subject=subject,
@@ -1301,7 +1297,7 @@ def list_tickets(
         statement = statement.order_by(reopened_first, ordering)
     else:
         statement = statement.order_by(ordering)
-    tickets = list(db.scalars(statement.offset(offset).limit(limit)))
+    tickets = list(db.scalars(statement.order_by(Ticket.id).offset(offset).limit(limit)))
     return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, tickets))
 
 
@@ -1329,20 +1325,20 @@ def ticket_filter_options(
     }
 
 
-@router.post("", response_model=TicketRead, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=TicketRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(current_employee)])
 def create_ticket_endpoint(
     data: TicketCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("ticket.create")),
 ) -> Ticket:
-    if data.source_channel == "CLIENT_PORTAL":
+    if data.source_channel in {"CLIENT_PORTAL", CHANGE_DEVELOPMENT_SOURCE}:
         raise ConflictError(
             "INVALID_TICKET_ORIGIN", "Client Portal origin is assigned only by the portal."
         )
     return create_ticket(db, data, actor)
 
 
-@router.post("/advanced-search", response_model=list[TicketRead])
+@router.post("/advanced-search", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def advanced_ticket_search(
     data: TicketAdvancedSearch,
     response: Response,
@@ -1561,7 +1557,7 @@ def bulk_change_ticket_status(
     return {"updated": len(tickets)}
 
 
-@router.get("/trash", response_model=list[TicketRead])
+@router.get("/trash", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def trash_tickets(
     response: Response,
     limit: int = Query(default=50, ge=1, le=200),
@@ -1758,7 +1754,7 @@ def bulk_delete_tickets(
     return created
 
 
-@router.post("/{ticket_id}/restore", response_model=TicketRead)
+@router.post("/{ticket_id}/restore", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def restore_ticket(
     ticket_id: int,
     data: TicketArchiveRestore,
@@ -2005,7 +2001,7 @@ def create_ticket_template(
     return template
 
 
-@router.get("/similar", response_model=list[TicketRead])
+@router.get("/similar", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def similar_tickets(
     subject: str = Query(min_length=3, max_length=300),
     client_id: int | None = None,
@@ -2040,7 +2036,7 @@ def similar_tickets(
     ]
 
 
-@router.get("/{ticket_id}/department-requests", response_model=list[TicketRead])
+@router.get("/{ticket_id}/department-requests", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def department_requests(
     ticket_id: int,
     db: Session = Depends(get_db),
@@ -2063,7 +2059,7 @@ def department_requests(
     return attach_ticket_sla_evidence(db, children)
 
 
-@router.get("/{ticket_id}", response_model=TicketRead)
+@router.get("/{ticket_id}", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def get_ticket(
     ticket_id: int,
     db: Session = Depends(get_db),
@@ -2110,7 +2106,7 @@ def ticket_sla_preview(
     }
 
 
-@router.patch("/{ticket_id}", response_model=TicketRead)
+@router.patch("/{ticket_id}", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def edit_ticket(
     ticket_id: int,
     data: TicketEdit,
@@ -2170,10 +2166,15 @@ def edit_ticket(
         "affected_users": "ticket.edit.classification",
         "patient_safety_flag": "ticket.edit.classification",
         "security_incident_flag": "ticket.edit.classification",
+        "estimated_effort_minutes": "ticket.edit.classification",
     }
     denied = [field for field in changes if field_permissions[field] not in permissions]
     if denied:
         raise AuthorizationError(f"You do not have permission to edit: {', '.join(denied)}.")
+    if "service_id" in changes and changes["service_id"] != ticket.service_id:
+        if "estimated_effort_minutes" not in changes:
+            service = db.get(ServiceCatalogItem, changes["service_id"]) if changes["service_id"] else None
+            changes["estimated_effort_minutes"] = service.estimated_effort_minutes if service else None
     if {"impact", "urgency"}.intersection(changes) and "priority" not in changes:
         changes["priority"] = derive_priority(
             str(changes.get("impact", ticket.impact)),
@@ -2507,7 +2508,7 @@ def get_ticket_timeline(
     )
 
 
-@router.post("/{ticket_id}/transition", response_model=TicketRead)
+@router.post("/{ticket_id}/transition", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def transition(
     ticket_id: int,
     data: TicketTransition,
@@ -2566,7 +2567,7 @@ def transition(
     return result
 
 
-@router.patch("/{ticket_id}/requester", response_model=TicketRead)
+@router.patch("/{ticket_id}/requester", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def update_ticket_requester(
     ticket_id: int,
     data: TicketRequesterUpdate,
@@ -2827,7 +2828,7 @@ def _validate_worklog(
     return duration
 
 
-@router.get("/{ticket_id}/worklogs", response_model=list[TicketWorklogRead])
+@router.get("/{ticket_id}/worklogs", response_model=list[TicketWorklogRead], dependencies=[Depends(current_employee)])
 def list_ticket_worklogs(
     ticket_id: int, db: Session = Depends(get_db), actor: User = Depends(current_user)
 ) -> list[TicketWorklog]:
@@ -2844,7 +2845,7 @@ def list_ticket_worklogs(
     )
 
 
-@router.post("/{ticket_id}/worklogs", response_model=TicketWorklogRead, status_code=201)
+@router.post("/{ticket_id}/worklogs", response_model=TicketWorklogRead, status_code=201, dependencies=[Depends(current_employee)])
 def create_ticket_worklog(
     ticket_id: int,
     data: TicketWorklogCreate,
@@ -2888,7 +2889,7 @@ def create_ticket_worklog(
     return item
 
 
-@router.patch("/{ticket_id}/worklogs/{worklog_id}", response_model=TicketWorklogRead)
+@router.patch("/{ticket_id}/worklogs/{worklog_id}", response_model=TicketWorklogRead, dependencies=[Depends(current_employee)])
 def update_ticket_worklog(
     ticket_id: int,
     worklog_id: int,
@@ -2939,7 +2940,7 @@ def update_ticket_worklog(
     return item
 
 
-@router.post("/{ticket_id}/worklogs/{worklog_id}/submit", response_model=TicketWorklogRead)
+@router.post("/{ticket_id}/worklogs/{worklog_id}/submit", response_model=TicketWorklogRead, dependencies=[Depends(current_employee)])
 def submit_ticket_worklog(
     ticket_id: int,
     worklog_id: int,
@@ -2974,7 +2975,7 @@ def submit_ticket_worklog(
     return item
 
 
-@router.post("/{ticket_id}/worklogs/{worklog_id}/decision", response_model=TicketWorklogRead)
+@router.post("/{ticket_id}/worklogs/{worklog_id}/decision", response_model=TicketWorklogRead, dependencies=[Depends(current_employee)])
 def decide_ticket_worklog(
     ticket_id: int,
     worklog_id: int,
@@ -3614,7 +3615,7 @@ def delete_relation(
     return Response(status_code=204)
 
 
-@router.post("/{ticket_id}/shift-handover", response_model=TicketRead)
+@router.post("/{ticket_id}/shift-handover", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def create_shift_handover(
     ticket_id: int,
     data: TicketShiftHandoverCreate,
@@ -3730,7 +3731,7 @@ def create_shift_handover(
     return ticket
 
 
-@router.post("/{ticket_id}/shift-handover/complete", response_model=TicketRead)
+@router.post("/{ticket_id}/shift-handover/complete", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def complete_shift_handover(
     ticket_id: int,
     data: TicketShiftHandoverComplete,
@@ -3785,7 +3786,7 @@ def complete_shift_handover(
     return ticket
 
 
-@router.post("/{ticket_id}/assignment", response_model=TicketRead)
+@router.post("/{ticket_id}/assignment", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def assign_ticket(
     ticket_id: int,
     data: TicketAssignment,
@@ -3928,7 +3929,7 @@ def assign_ticket(
     return ticket
 
 
-@router.post("/{ticket_id}/claim", response_model=TicketRead)
+@router.post("/{ticket_id}/claim", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def claim_ticket(
     ticket_id: int,
     data: TicketAssignment,
@@ -3971,7 +3972,59 @@ def claim_ticket(
     return result
 
 
-@router.post("/{ticket_id}/help-request", response_model=TicketRead, status_code=201)
+@router.get("/{ticket_id}/help-routing-options")
+def list_help_routing_options(
+    ticket_id: int,
+    department_id: int | None = Query(default=None, ge=1),
+    team_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("ticket.help.request")),
+) -> dict[str, list[dict[str, object]]]:
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise NotFoundError()
+    ensure_ticket_access(db, actor, ticket)
+    if ticket.assigned_user_id != actor.id or ticket.entitlement_status == "PENDING_APPROVAL":
+        raise AuthorizationError("Only the assigned engineer can select routing options after approval.")
+    if department_id is None:
+        if team_id is not None:
+            raise ConflictError("INVALID_ROUTING_TEAM", "Select a department before selecting a team.")
+        departments = db.scalars(select(Department).where(
+            Department.is_active.in_([True]),
+        ).order_by(Department.name, Department.id))
+        return {"departments": [
+            {"id": item.id, "name": item.name, "name_ar": item.name_ar} for item in departments
+        ]}
+    department = db.get(Department, department_id)
+    if not department or not department.is_active:
+        raise ConflictError("INVALID_ROUTING_DEPARTMENT", "Select an active department.")
+    teams = list(db.scalars(select(SupportTeam).where(
+        SupportTeam.department_id == department_id,
+        SupportTeam.is_active.in_([True]),
+    ).order_by(SupportTeam.name, SupportTeam.id)))
+    statement = select(User).where(
+        User.department_id == department_id,
+        User.user_type == "EMPLOYEE",
+        User.is_active.in_([True]),
+    )
+    if team_id is not None:
+        team = next((item for item in teams if item.id == team_id), None)
+        if team is None:
+            raise ConflictError("INVALID_ROUTING_TEAM", "The selected team does not belong to that department.")
+        statement = statement.where(or_(
+            User.id == team.leader_user_id,
+            User.id.in_(select(SupportTeamMember.user_id).where(SupportTeamMember.team_id == team_id)),
+        ))
+    engineers = db.scalars(statement.order_by(User.full_name, User.id))
+    return {
+        "teams": [{"id": item.id, "name": item.name} for item in teams],
+        "engineers": [
+            {"id": item.id, "full_name": item.full_name, "job_title": item.job_title} for item in engineers
+        ],
+    }
+
+
+@router.post("/{ticket_id}/help-request", response_model=TicketRead, status_code=201, dependencies=[Depends(current_employee)])
 def request_department_help(
     ticket_id: int,
     data: TicketEscalation,
@@ -3980,7 +4033,7 @@ def request_department_help(
     actor: User = Depends(require_permission("ticket.help.request")),
 ) -> Ticket:
     """Create one controlled departmental work item while Support retains the parent."""
-    parent = db.get(Ticket, ticket_id)
+    parent = locked_ticket(db, ticket_id)
     if not parent:
         raise NotFoundError()
     ensure_ticket_access(db, actor, parent)
@@ -3996,6 +4049,16 @@ def request_department_help(
         )
     if parent.version != data.version:
         raise ConflictError("CONCURRENT_UPDATE", "The ticket was updated by another user.")
+    child = create_department_help(db, parent, data, actor, request.state.correlation_id)
+    db.commit()
+    db.refresh(child)
+    return child
+
+
+def create_department_help(
+    db: Session, parent: Ticket, data: TicketEscalation, actor: User,
+    correlation_id: str | None, *, change_work: bool = False,
+) -> Ticket:
     department = db.get(Department, data.department_id) if data.department_id else None
     if not department or not department.is_active:
         raise ConflictError("INVALID_ROUTING_DEPARTMENT", "Select an active department.")
@@ -4050,16 +4113,18 @@ def request_department_help(
         product_module_id=parent.product_module_id,
         environment_id=parent.environment_id,
         service_id=parent.service_id,
-        source_channel="INTERNAL",
+        source_channel=CHANGE_DEVELOPMENT_SOURCE if change_work else "INTERNAL",
         impact=parent.impact,
         urgency=parent.urgency,
         priority=parent.priority,
-        subject=f"Help request: {parent.subject}",
+        subject=(f"CR request: {parent.subject}" if change_work else f"Help request: {parent.subject}")[:300],
         description=f"Department request from {parent.ticket_number}.\n\nHelp required: {data.reason}",
     )
     db.add(child)
     db.flush()
     child.ticket_number = f"{ticket_type.number_prefix}-{server_now().year}-{child.id:06d}"
+    apply_development(db, child, actor.id, data.reason)
+    apply_development(db, parent, actor.id, data.reason)
     parent.escalation_level = "OTHER_DEPARTMENT"
     parent.escalation_reason = data.reason
     parent.escalated_at = server_now()
@@ -4120,7 +4185,7 @@ def request_department_help(
             entity_id=str(parent.id),
             action="ticket.help.requested",
             reason=data.reason,
-            correlation_id=request.state.correlation_id,
+            correlation_id=correlation_id,
             new_values_json=json.dumps(
                 {
                     "child_ticket_id": child.id,
@@ -4131,12 +4196,10 @@ def request_department_help(
             ),
         )
     )
-    db.commit()
-    db.refresh(child)
     return child
 
 
-@router.post("/{ticket_id}/return-result", response_model=TicketRead)
+@router.post("/{ticket_id}/return-result", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def return_department_result(
     ticket_id: int,
     data: TicketHelpReturn,
@@ -4147,6 +4210,8 @@ def return_department_result(
     child = db.get(Ticket, ticket_id)
     if not child or child.escalation_parent_ticket_id is None:
         raise NotFoundError("Department help request does not exist.")
+    parent = locked_ticket(db, child.escalation_parent_ticket_id)
+    db.refresh(child)
     ensure_ticket_access(db, actor, child)
     if child.version != data.version:
         raise ConflictError("CONCURRENT_UPDATE", "The request was updated by another user.")
@@ -4156,9 +4221,12 @@ def return_department_result(
     child.returned_at = now
     child.returned_by_user_id = actor.id
     child.version += 1
-    parent = db.get(Ticket, child.escalation_parent_ticket_id)
+    db.flush()
+    remove_development(db, child, actor.id)
     if parent:
+        remove_development(db, parent, actor.id)
         parent.last_activity_at = now
+        parent.version += 1
         db.add(
             Notification(
                 recipient_user_id=parent.assigned_user_id or parent.created_by_user_id,
@@ -4185,7 +4253,42 @@ def return_department_result(
     return child
 
 
-@router.post("/{ticket_id}/escalation", response_model=TicketRead)
+@router.get("/{ticket_id}/escalation-recipients", response_model=list[TicketAssigneeRead])
+def list_escalation_recipients(
+    ticket_id: int,
+    q: str | None = Query(default=None, max_length=150),
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("ticket.escalate")),
+) -> list[User]:
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise NotFoundError()
+    ensure_ticket_access(db, actor, ticket)
+    if ticket.assigned_user_id != actor.id or ticket.entitlement_status == "PENDING_APPROVAL":
+        raise AuthorizationError("Only the assigned engineer can select an escalation recipient after approval.")
+    statement = select(User).where(
+        User.is_active.in_([True]),
+        User.user_type == "EMPLOYEE",
+        User.department_id == actor.department_id,
+    )
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        statement = statement.where(or_(
+            User.id == ticket.escalation_assignee_user_id,
+            User.full_name.ilike(pattern),
+            User.username.ilike(pattern),
+            User.job_title.ilike(pattern),
+        ))
+    return list(db.scalars(statement.order_by(
+        case((User.id == ticket.escalation_assignee_user_id, 0), else_=1),
+        User.full_name,
+        User.id,
+    ).offset(offset).limit(limit)))
+
+
+@router.post("/{ticket_id}/escalation", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def escalate_ticket(
     ticket_id: int,
     data: TicketEscalation,
@@ -4472,6 +4575,7 @@ def update_ticket_status(
 def list_ticket_assignees(
     q: str | None = Query(default=None, max_length=150),
     limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     include_user_id: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("ticket.assign.team")),
@@ -4527,7 +4631,8 @@ def list_ticket_assignees(
     rows = list(
         db.execute(
             statement.add_columns(recent_use.label("last_assigned_at"))
-            .order_by(recent_use.desc(), User.full_name)
+            .order_by(recent_use.desc(), User.full_name, User.id)
+            .offset(offset)
             .limit(limit)
         )
     )

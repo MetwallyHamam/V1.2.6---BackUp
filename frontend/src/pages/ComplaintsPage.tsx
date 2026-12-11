@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Autocomplete,Alert,Button,Chip,Dialog,DialogActions,DialogContent,DialogTitle,Link,MenuItem,Paper,Stack,Table,TableBody,TableCell,TableHead,TableRow,TextField,Typography } from '@mui/material'
 import { useMutation,useQuery,useQueryClient } from '@tanstack/react-query'
 import { FormEvent,useEffect,useState } from 'react'
@@ -18,9 +19,15 @@ export function ComplaintsPage(){
  const {id}=useParams(),navigate=useNavigate(),qc=useQueryClient(),{hasPermission}=useAuth();const [params,setParams]=useSearchParams()
  const [createOpen,setCreateOpen]=useState(false),[statusFilter,setStatusFilter]=useState(''),[statusOpen,setStatusOpen]=useState(false),[nextStatus,setNextStatus]=useState(''),[note,setNote]=useState(''),[delivery,setDelivery]=useState('')
  const [client,setClient]=useState<Option|null>(null),[caller,setCaller]=useState<Option|null>(null),[ticket,setTicket]=useState<Ticket|null>(null),[handler,setHandler]=useState<Option|null>(null),[team,setTeam]=useState<Option|null>(null),[subjects,setSubjects]=useState<Option[]>([]),[ticketSearch,setTicketSearch]=useState('')
- const clients=useQuery({queryKey:['complaint-clients'],queryFn:async()=>(await api.get<Option[]>('/clients/ticket-options')).data}),reasons=useQuery({queryKey:['complaint-reasons'],queryFn:async()=>(await api.get<Option[]>('/complaints/reasons')).data}),users=useQuery({queryKey:['ticket-assignees'],queryFn:async()=>(await api.get<Option[]>('/ticket-assignees')).data}),teams=useQuery({queryKey:['support-teams'],queryFn:async()=>(await api.get<Option[]>('/support-teams')).data})
+ const clients=useQuery({queryKey:['complaint-clients'],queryFn:async()=>(await api.get<Option[]>('/clients/ticket-options')).data}),reasons=useQuery({queryKey:['complaint-reasons'],queryFn:async()=>(await api.get<Option[]>('/complaints/reasons')).data}),users=useQuery({queryKey:['ticket-assignees'],queryFn: ({ signal }) => getAllOptionPages<Option>('/ticket-assignees', signal)}),teams=useQuery({queryKey:['support-teams'],queryFn:async()=>(await api.get<Option[]>('/support-teams')).data})
  const contacts=useQuery({queryKey:['complaint-contacts',client?.id],queryFn:async()=>(await api.get<Option[]>('/contacts',{params:{client_id:client!.id}})).data,enabled:!!client})
- const tickets=useQuery({queryKey:['complaint-tickets',client?.id,ticketSearch],queryFn:async()=>(await api.get<{items:Ticket[]}>('/tickets',{params:{client_id:client!.id,search:ticketSearch||undefined,limit:50}})).data.items,enabled:!!client})
+ const tickets=useQuery({
+   queryKey:['complaint-tickets',client?.id,ticketSearch],
+   queryFn: ({ signal }) => getAllOptionPages<Ticket>('/tickets', signal, {
+     client_id: client?.id, search: ticketSearch.trim() || undefined,
+   }),
+   enabled: createOpen && Boolean(client),
+ })
  const list=useQuery({queryKey:['complaints',statusFilter],queryFn:async()=>(await api.get<Complaint[]>('/complaints',{params:{status:statusFilter||undefined}})).data,enabled:!id}),detail=useQuery({queryKey:['complaint',id],queryFn:async()=>(await api.get<Complaint>(`/complaints/${id}`)).data,enabled:!!id})
  useEffect(()=>{if(params.get('register')==='1'){setCreateOpen(true);const found=clients.data?.find(x=>x.id===Number(params.get('client_id')));if(found)setClient(found)}},[params,clients.data])
  useEffect(()=>{const found=tickets.data?.find(x=>x.id===Number(params.get('ticket_id')));if(found)setTicket(found);const contact=contacts.data?.find(x=>x.id===Number(params.get('caller_id')||found?.requester_contact_id));if(contact)setCaller(contact)},[params,tickets.data,contacts.data])

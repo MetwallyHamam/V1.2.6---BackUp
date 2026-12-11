@@ -1,6 +1,5 @@
 import io
 import json
-from collections import Counter
 from datetime import date, datetime, time, timedelta
 from typing import Any, cast
 
@@ -17,6 +16,8 @@ from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.client_portal.schemas import (
     PortalAnnouncement,
+    PortalChangeRequestPage,
+    PortalChangeRequestSummary,
     PortalContractRead,
     PortalResolutionAction,
     PortalTicketRead,
@@ -32,6 +33,12 @@ from app.modules.clients.models import (
 )
 from app.modules.clients.routes import create_contact
 from app.modules.clients.schemas import ContactCreate, ContactRead
+from app.modules.clients.working_hours import (
+    WORKING_HOUR_SOURCES,
+    WorkingHourCategory,
+    WorkingHourEntry,
+    working_hours_for_period,
+)
 from app.modules.contracts.models import (
     BusinessCalendar,
     BusinessCalendarDay,
@@ -45,10 +52,10 @@ from app.modules.contracts.models import (
 )
 from app.modules.iam.models import AuditLog, User
 from app.modules.iam.service import effective_permissions
-from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
 from app.modules.knowledge_base.models import Article, ArticleClientLink
 from app.modules.onboarding.models import OnboardingMaterial, OnboardingMaterialResource
 from app.modules.onboarding.routes import portal_safe_url
+from app.modules.service_management.lifecycle import LEGACY_GUIDED_START
 from app.modules.service_management.models import (
     ChangeRequestDetail,
     MajorIncident,
@@ -82,6 +89,7 @@ from app.modules.tickets.schemas import (
     TicketTransition,
 )
 from app.modules.tickets.service import (
+    CHANGE_DEVELOPMENT_SOURCE,
     create_ticket,
     ensure_ticket_access,
     transition_ticket,
@@ -165,6 +173,24 @@ def require_portal_client(db: Session, user: User, client_id: int) -> None:
     require_portal_user(user)
     if client_id not in effective_permissions(db, user).client_scope_ids:
         raise NotFoundError("Client does not exist.")
+
+
+@router.get("/client-profile/working-hours")
+def get_portal_working_hours(
+    client_id: int,
+    year: int | None = Query(default=None, ge=1900, le=9998),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    category: WorkingHourCategory | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("portal.client_profile.view")),
+) -> dict[str, object]:
+    require_portal_client(db, user, client_id)
+    if effective_permissions(db, user).branch_scope_ids:
+        raise AuthorizationError("Client-wide hours require access to the entire client.")
+    return working_hours_for_period(
+        db, client_id, year or server_today().year, date_from, date_to, detail_category=category, portal=True,
+    )
 
 
 @router.get("/client-profile")
@@ -572,6 +598,7 @@ def get_portal_catalog(
         "services": [
             {
                 "id": item.id,
+                "code": item.code,
                 "name": item.name,
                 "covered": service_covered(item),
                 "module_ids": item.module_ids,
@@ -613,6 +640,7 @@ def portal_contract_insights(
             db.scalars(
                 select(Ticket).where(
                     Ticket.client_id.in_(client_ids),
+                    Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE,
                     Ticket.created_at >= period_start,
                     Ticket.created_at < period_end,
                 )
@@ -669,32 +697,16 @@ def portal_contract_insights(
         and (started := first_assignments.get(item.id)) is not None
         and completed >= started
     ]
-    operations = list(
-        db.scalars(
-            select(InternalOperation).where(
-                InternalOperation.client_id.in_(client_ids or [-1]),
-                InternalOperation.starts_at >= period_start,
-                InternalOperation.starts_at < period_end,
-                InternalOperation.status == "COMPLETED",
-            )
-        )
+    can_view_effort = (
+        not access.branch_scope_ids
+        and ("portal.client_profile.view" if user.user_type == "CLIENT_PORTAL" else "client.profile.view") in access.permissions
     )
-    operation_ids = {item.id for item in operations}
-    assignee_counts = Counter(
-        db.scalars(
-            select(InternalOperationAssignee.operation_id).where(
-                InternalOperationAssignee.operation_id.in_(operation_ids or {-1})
-            )
-        )
+    working_minutes = sum(
+        cast(int, working_hours_for_period(db, scoped_id, date_from.year, date_from, date_to)["total_minutes"])
+        for scoped_id in client_ids
+        if can_view_effort and (not access.client_scope_ids or scoped_id in access.client_scope_ids)
     )
-    operation_working_hours = round(
-        sum(
-            max(0.0, (item.ends_at - item.starts_at).total_seconds() / 3600)
-            * max(1, assignee_counts[item.id])
-            for item in operations
-        ),
-        1,
-    )
+
     product_names = {item.id: item.name for item in db.scalars(select(Product))}
     module_names = {item.id: item.name for item in db.scalars(select(ProductModule))}
     service_names = {item.id: item.name for item in db.scalars(select(ServiceCatalogItem))}
@@ -710,9 +722,23 @@ def portal_contract_insights(
         else []
     )
     targets = (
-        list(db.scalars(select(SlaTarget).where(SlaTarget.policy_id.in_(policy_ids))))
+        db.scalars(
+            select(SlaTarget).where(SlaTarget.policy_id.in_(policy_ids)).order_by(SlaTarget.id)
+        )
         if policy_ids
-        else []
+        else ()
+    )
+    # Contract policies and product scopes can share the same customer-facing terms.
+    display_targets = dict.fromkeys(
+        (
+            service_names.get(item.service_id, "All services")
+            if item.service_id is not None
+            else "All services",
+            item.priority,
+            item.first_response_minutes,
+            item.resolution_minutes,
+        )
+        for item in targets
     )
     calendar_ids = (
         {
@@ -780,14 +806,12 @@ def portal_contract_insights(
         },
         "sla_targets": [
             {
-                "service": service_names.get(item.service_id, "All services")
-                if item.service_id is not None
-                else "All services",
-                "priority": item.priority,
-                "first_response_minutes": item.first_response_minutes,
-                "resolution_minutes": item.resolution_minutes,
+                "service": service,
+                "priority": priority,
+                "first_response_minutes": response,
+                "resolution_minutes": resolution,
             }
-            for item in targets
+            for service, priority, response, resolution in display_targets
         ],
         "support_calendars": [
             {
@@ -837,11 +861,7 @@ def portal_contract_insights(
             "spent_business_hours": round(
                 sum(result.accountable_minutes for result in sla_results.values()) / 60, 1
             ),
-            "total_working_hours": round(
-                sum(result.accountable_minutes for result in sla_results.values()) / 60
-                + operation_working_hours,
-                1,
-            ),
+            "total_working_hours": round(working_minutes / 60, 1),
             "sla_evidence_excluded": sum(1 for item in closed if item.id not in sla_results),
             "customer_pending_minutes_excluded": sum(
                 result.customer_pending_minutes for result in sla_results.values()
@@ -935,6 +955,35 @@ def export_portal_contract_report(
     metrics = data["metrics"]
     for key, label in labels.items():
         summary.append([label, metrics.get(key)])
+    access = effective_permissions(db, user)
+    portal = user.user_type == "CLIENT_PORTAL"
+    can_export_effort = not access.branch_scope_ids and bool(
+        ({"portal.client_profile.view"} if portal else {"client.profile.view", "report.export"})
+        & set(access.permissions)
+    )
+    if can_export_effort:
+        effort_sheet = book.create_sheet("Working Hours Detail")
+        effort_sheet.append(["Client", "Category", "Work date", "Source", "Reference", "Minutes"])
+        first, last = data["period"]["date_from"], data["period"]["date_to"]
+        total_minutes = 0
+        for item in data["clients"]:
+            if access.client_scope_ids and item["id"] not in access.client_scope_ids:
+                continue
+            effort = working_hours_for_period(
+                db, item["id"], first.year, first, last, include_entries=True, portal=True,
+            )
+            total_minutes += cast(int, effort["total_minutes"])
+            for entry in cast(list[WorkingHourEntry], effort["entries"]):
+                effort_sheet.append([
+                    item["name"], entry["category"].title(),
+                    entry["work_date"] or "Historical total", WORKING_HOUR_SOURCES[entry["source"]],
+                    entry["reference"], entry["minutes"],
+                ])
+                for cell in effort_sheet[effort_sheet.max_row]:
+                    if cell.data_type == "f":
+                        cell.data_type = "s"
+        effort_sheet.auto_filter.ref = effort_sheet.dimensions
+        summary.append(["Total working hours", round(total_minutes / 60, 2)])
     contracts_sheet = book.create_sheet("Contracts & Coverage")
     contracts_sheet.append(
         ["Contract", "Name", "Start", "End", "Days to expiry", "Support summary"]
@@ -1000,6 +1049,42 @@ def export_portal_contract_report(
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/change-requests", response_model=PortalChangeRequestPage)
+def list_portal_change_requests(
+    search: str | None = Query(default=None, max_length=100),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> PortalChangeRequestPage:
+    require_portal_user(user)
+    visible = visible_ticket_query(db, user).with_only_columns(Ticket.id)
+    updated_at = func.coalesce(ChangeRequestDetail.updated_at, Ticket.updated_at)
+    statement = (
+        select(Ticket.id, Ticket.ticket_number, Ticket.subject, Client.name, ChangeRequestDetail.change_status,
+               TicketStatus.code, updated_at)
+        .join(TicketType, TicketType.id == Ticket.ticket_type_id)
+        .join(TicketStatus, TicketStatus.id == Ticket.status_id)
+        .join(Client, Client.id == Ticket.client_id)
+        .outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id)
+        .where(Ticket.id.in_(visible), TicketType.code == "CHANGE_REQUEST")
+    )
+    if search and (term := search.strip()):
+        statement = statement.where(or_(Ticket.ticket_number.contains(term, autoescape=True),
+                                        Ticket.subject.contains(term, autoescape=True)))
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = db.execute(statement.order_by(updated_at.desc(), Ticket.id.desc()).offset(offset).limit(limit))
+    return PortalChangeRequestPage(total=total, items=[
+        PortalChangeRequestSummary(
+            id=ticket_id, ticket_number=number, subject=subject, client_name=client_name,
+            change_status=LEGACY_GUIDED_START.get(change_status, change_status)
+            if change_status else ("CLOSED" if ticket_status == "CLOSED" else "CREATED"),
+            updated_at=updated,
+        )
+        for ticket_id, number, subject, client_name, change_status, ticket_status, updated in rows
+    ])
 
 
 @router.get("/tickets", response_model=list[PortalTicketRead])
@@ -1266,36 +1351,7 @@ def create_portal_ticket(
             "Change details are accepted only for the Change Request ticket type.",
         )
     source_channel = "MOSAIC" if data.creation_method == "MOSAIC" else "CLIENT_PORTAL"
-    ticket = create_ticket(
-        db, data.model_copy(update={"source_channel": source_channel}), user, commit=False
-    )
-    if (
-        is_change
-        and data.change_request
-        and not db.scalar(
-            select(ChangeRequestDetail.id).where(ChangeRequestDetail.ticket_id == ticket.id)
-        )
-    ):
-        detail = ChangeRequestDetail(
-            ticket_id=ticket.id,
-            affected_product_id=ticket.product_id,
-            affected_module_id=ticket.product_module_id,
-            **data.change_request.model_dump(),
-        )
-        db.add(detail)
-        db.flush()
-        db.add(
-            AuditLog(
-                actor_user_id=user.id,
-                entity_type="ChangeRequestDetail",
-                entity_id=str(detail.id),
-                action="change_request.created_from_portal",
-                new_values_json=json.dumps(data.change_request.model_dump(), default=str),
-            )
-        )
-    db.commit()
-    db.refresh(ticket)
-    return ticket
+    return create_ticket(db, data.model_copy(update={"source_channel": source_channel}), user)
 
 
 @router.get("/tickets/{ticket_id}", response_model=PortalTicketRead)
@@ -1309,6 +1365,11 @@ def get_portal_ticket(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, user, ticket)
+    change_status = db.scalar(select(ChangeRequestDetail.change_status).where(
+        ChangeRequestDetail.ticket_id == ticket.id
+    ))
+    if change_status:
+        ticket.__dict__["change_request_status"] = LEGACY_GUIDED_START.get(change_status, change_status)
     return attach_ticket_sla_evidence(db, [ticket])[0]
 
 

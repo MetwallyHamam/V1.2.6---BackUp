@@ -11,8 +11,8 @@ export type AttentionResponse = { generated_at: string; total: number; counts: R
 type AttentionPreferences = { enabled_categories: AttentionCategory[]; snoozed_until: Record<string, string> };
 const categories: AttentionCategory[] = ["CRITICAL", "ACTION_REQUIRED", "DUE_SOON", "WAITING", "INFORMATION"];
 
-export function useAttention(limit = 30) {
-  return useQuery({ queryKey: ["unified-attention", limit], queryFn: async () => (await api.get<AttentionResponse>("/home/attention", { params: { limit } })).data, refetchInterval: 60_000, refetchIntervalInBackground: false });
+export function useAttention(limit = 30, enabled = true) {
+  return useQuery({ queryKey: ["unified-attention", limit], enabled, queryFn: async () => (await api.get<AttentionResponse>("/home/attention", { params: { limit } })).data, refetchInterval: 60_000, refetchIntervalInBackground: false });
 }
 
 const color = (category: AttentionCategory): "error" | "warning" | "info" | "default" => category === "CRITICAL" ? "error" : category === "ACTION_REQUIRED" ? "warning" : category === "DUE_SOON" ? "info" : "default";

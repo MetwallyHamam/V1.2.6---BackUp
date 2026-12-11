@@ -13,12 +13,13 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { TechnicalText } from "../components/TechnicalText";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 
 type Ticket = {
+  change_request_status?: string | null;
   id: number;
   ticket_number: string;
   service_id?: number;
@@ -95,7 +96,7 @@ type ServiceAdvisories = {
     updated_at: string;
   }>;
 };
-export function PortalTicketDetailPage() {
+export function PortalTicketDetailPage({ changeRequest = false }: { changeRequest?: boolean }) {
   const commentOperationKey = useRef<string | null>(null);
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
@@ -252,6 +253,9 @@ export function PortalTicketDetailPage() {
     : undefined;
   return (
     <Paper sx={{ p: 3, maxWidth: 900 }}>
+      {changeRequest && <Button component={Link} to="/portal/change-requests" sx={{ mb: 1 }}>
+        {t("portalChangeRequests.back")}
+      </Button>}
       <Stack direction="row" spacing={1} alignItems="center">
         <Typography variant="h4">
           <TechnicalText>{ticket.data.ticket_number}</TechnicalText>
@@ -265,6 +269,12 @@ export function PortalTicketDetailPage() {
       <Typography variant="h5" sx={{ my: 2 }}>
         {ticket.data.subject}
       </Typography>
+      {ticket.data.change_request_status && <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 2 }}>
+        <Chip label={t(`portalChangeRequests.status.${ticket.data.change_request_status}`, {
+          defaultValue: ticket.data.change_request_status.replaceAll("_", " "),
+        })} size="small" color="primary" />
+        {ticket.data.change_request_status === "UAT_APPROVAL" && <Button component={Link} to="/portal/uat">Open UAT</Button>}
+      </Stack>}
       <Typography sx={{ whiteSpace: "pre-wrap" }}>
         {ticket.data.description}
       </Typography>

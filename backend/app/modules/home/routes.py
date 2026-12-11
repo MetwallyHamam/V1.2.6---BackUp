@@ -13,9 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.api.dependencies import current_user
 from app.core.clock import server_now, server_timezone, server_today
-from app.core.exceptions import ConflictError
+from app.core.exceptions import AuthorizationError, ConflictError
 from app.db.session import get_db
 from app.modules.clients.models import Client
+from app.modules.clients.working_hours import minutes_in_period
 from app.modules.contracts.models import TicketSlaClock
 from app.modules.entitlements.models import EntitlementApproval
 from app.modules.iam.models import User
@@ -28,8 +29,12 @@ from app.modules.service_checklists.models import (
 )
 from app.modules.shifts.models import Shift
 from app.modules.sla.service import resolution_sla_results
-from app.modules.tickets.models import SupportAssistantPreference, Ticket, TicketStatus
-from app.modules.tickets.service import visible_ticket_query
+from app.modules.tickets.models import SupportAssistantPreference, Ticket, TicketStatus, TicketWorklog
+from app.modules.tickets.service import (
+    resolution_sla_risk_tickets,
+    apply_ticket_filters,
+    visible_ticket_query,
+)
 from app.modules.visits.models import ClientVisitAssignment, ClientVisitOccurrence
 
 router = APIRouter(prefix="/home", tags=["operational home"])
@@ -160,6 +165,8 @@ def unified_attention(
     now = server_now()
     soon = now + timedelta(hours=24)
     permissions = set(effective_permissions(db, user).permissions)
+    if "workspace.admin.access" in permissions:
+        raise AuthorizationError("The Administration workspace does not include operational attention.")
     _, attention_settings = _attention_settings(db, user.id)
     attention_preferences = _attention_preference_payload(attention_settings)
     enabled_categories = set(attention_preferences["enabled_categories"])
@@ -421,7 +428,7 @@ def client_hours(
         client_ids.intersection_update({client_id})
     results = resolution_sla_results(db, tickets)
     values: dict[int, dict[str, int]] = {
-        key: {"target": 0, "spent": 0, "saved": 0, "operation": 0} for key in client_ids
+        key: {"target": 0, "worklog": 0, "saved": 0, "operation": 0} for key in client_ids
     }
     for ticket in tickets:
         result = results.get(ticket.id)
@@ -431,11 +438,24 @@ def client_hours(
         # Keep the aggregation keyed to the tickets actually selected above.
         client_ids.add(ticket.client_id)
         row = values.setdefault(
-            ticket.client_id, {"target": 0, "spent": 0, "saved": 0, "operation": 0}
+            ticket.client_id, {"target": 0, "worklog": 0, "saved": 0, "operation": 0}
         )
         row["target"] += result.target_minutes
-        row["spent"] += result.accountable_minutes
         row["saved"] += result.saved_minutes
+    visible = (
+        select(Ticket.id).where(Ticket.archived_at.is_(None))
+        if global_hours else visible_ticket_query(db, user).with_only_columns(Ticket.id)
+    )
+    log_query = select(Ticket.client_id, TicketWorklog.duration_minutes, TicketWorklog.started_at, TicketWorklog.ended_at).join(
+        Ticket, Ticket.id == TicketWorklog.ticket_id,
+    ).where(Ticket.id.in_(visible), TicketWorklog.status == "APPROVED",
+            TicketWorklog.started_at < end, TicketWorklog.ended_at > start)
+    if client_id is not None:
+        log_query = log_query.where(Ticket.client_id == client_id)
+    for work_client_id, minutes, started_at, ended_at in db.execute(log_query):
+        client_ids.add(work_client_id)
+        row = values.setdefault(work_client_id, {"target": 0, "worklog": 0, "saved": 0, "operation": 0})
+        row["worklog"] += min(minutes, minutes_in_period(started_at, ended_at, start, end))
     if client_ids or global_hours or "ticket.view.all" in access.permissions:
         operation_query = select(InternalOperation).where(
             InternalOperation.status == "COMPLETED",
@@ -452,7 +472,7 @@ def client_hours(
             operation.client_id for operation in operations if operation.client_id is not None
         )
         for key in client_ids:
-            values.setdefault(key, {"target": 0, "spent": 0, "saved": 0, "operation": 0})
+            values.setdefault(key, {"target": 0, "worklog": 0, "saved": 0, "operation": 0})
         assignee_counts: dict[int, int] = {}
         operation_ids = [operation.id for operation in operations]
         for offset in range(0, len(operation_ids), 1000):
@@ -483,7 +503,7 @@ def client_hours(
         {
             "client_id": key,
             "client_name": names.get(key, str(key)),
-            "working_hours": round((value["spent"] + value["operation"]) / 60, 1),
+            "working_hours": round((value["worklog"] + value["operation"]) / 60, 1),
             "target_hours": round(value["target"] / 60, 1),
             "saved_hours": round(value["saved"] / 60, 1),
         }
@@ -513,13 +533,24 @@ def operational_snapshot(
     db: Session = Depends(get_db), user: User = Depends(current_user)
 ) -> dict[str, object]:
     """Return a small current-state snapshot; never run historical analytics."""
+    permissions = set(effective_permissions(db, user).permissions)
+    if "workspace.admin.access" in permissions:
+        raise AuthorizationError("The Administration workspace does not include Support Now.")
     if cached := _cached(user.id):
         return cached
 
     now = server_now()
     today_start = datetime.combine(server_today(), time.min, tzinfo=now.tzinfo)
     tomorrow_start = today_start + timedelta(days=1)
-    scoped = visible_ticket_query(db, user).subquery("home_visible_tickets")
+    visible = visible_ticket_query(db, user)
+    scoped = visible.subquery("home_visible_tickets")
+    unassigned = db.scalar(
+        select(func.count()).select_from(
+            apply_ticket_filters(visible, open_only=True, unassigned_only=True)
+            .with_only_columns(Ticket.id)
+            .subquery()
+        )
+    )
     open_condition = TicketStatus.code.not_in(_terminal_statuses)
     pending_ticket_condition = TicketStatus.code.in_(
         ["PENDING_CLIENT", "PENDING_INTERNAL", "PENDING_VENDOR"]
@@ -530,23 +561,16 @@ def operational_snapshot(
     actionable_open_condition = (
         open_condition & ~pending_ticket_condition & ~pending_approval_condition
     )
-    attention_condition = and_(
-        actionable_open_condition,
-        scoped.c.due_at.is_not(None),
-        scoped.c.due_at > now,
-        scoped.c.due_at < tomorrow_start,
+    sla_risk = resolution_sla_risk_tickets(db, now).subquery("home_sla_risk")
+    attention_condition = open_condition & ~pending_approval_condition & or_(
+        and_(~pending_ticket_condition, scoped.c.due_at > now, scoped.c.due_at < tomorrow_start),
+        sla_risk.c.ticket_id.is_not(None),
     )
     totals = db.execute(
         select(
             func.count(scoped.c.id),
             func.sum(case((actionable_open_condition, 1), else_=0)),
             func.sum(case((TicketStatus.code == "IN_PROGRESS", 1), else_=0)),
-            func.sum(
-                case(
-                    (actionable_open_condition & scoped.c.assigned_user_id.is_(None), 1),
-                    else_=0,
-                )
-            ),
             func.sum(case((attention_condition, 1), else_=0)),
             func.sum(
                 case(
@@ -559,6 +583,7 @@ def operational_snapshot(
         )
         .select_from(scoped)
         .join(TicketStatus, TicketStatus.id == scoped.c.status_id)
+        .outerjoin(sla_risk, sla_risk.c.ticket_id == scoped.c.id)
     ).one()
 
     attention_rows = db.execute(
@@ -575,6 +600,7 @@ def operational_snapshot(
         )
         .select_from(scoped)
         .join(TicketStatus, TicketStatus.id == scoped.c.status_id)
+        .outerjoin(sla_risk, sla_risk.c.ticket_id == scoped.c.id)
         .join(Client, Client.id == scoped.c.client_id)
         .where(attention_condition)
         .order_by(
@@ -615,7 +641,6 @@ def operational_snapshot(
         for offset in range(6, -1, -1)
     ]
 
-    permissions = set(effective_permissions(db, user).permissions)
     internal_user = user.user_type != "CLIENT_PORTAL"
     online_engineers = 0
     active_shifts = 0
@@ -715,11 +740,11 @@ def operational_snapshot(
             "total": int(totals[0] or 0),
             "open": int(totals[1] or 0),
             "in_progress": int(totals[2] or 0),
-            "unassigned": int(totals[3] or 0),
-            "needs_attention": int(totals[4] or 0),
-            "created_today": int(totals[5] or 0),
-            "pending_approval": int(totals[6] or 0),
-            "pending": int(totals[7] or 0),
+            "unassigned": int(unassigned or 0),
+            "needs_attention": int(totals[3] or 0),
+            "created_today": int(totals[4] or 0),
+            "pending_approval": int(totals[5] or 0),
+            "pending": int(totals[6] or 0),
         },
         "operations": {
             "online_engineers": online_engineers,

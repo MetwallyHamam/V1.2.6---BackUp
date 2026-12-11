@@ -1,15 +1,110 @@
 from pathlib import Path
 
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from sqlalchemy import delete, select
 
 from app.db.compatibility import EXPECTED_DATABASE_REVISION, REQUIRED_COLUMNS
+from app.modules.iam.models import Permission, Profile, ProfilePermission
+from app.modules.ticket_flags.help import DEVELOPMENT_FLAG_CODE
+from app.modules.tickets.inquiry import INQUIRY_FLAG_CODE
+from app.modules.tickets.models import TicketFlag
+
+
+def test_report_action_migration_preserves_export_profiles(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0300_ticket_report_actions").module
+    existing_ids = select(Permission.id).where(Permission.code.in_(migration.REPORT_ACTIONS))
+    database.execute(delete(ProfilePermission).where(
+        ProfilePermission.permission_id.in_(existing_ids)
+    ))
+    database.execute(delete(Permission).where(Permission.code.in_(migration.REPORT_ACTIONS)))
+    database.flush()
+    export_id = database.scalar(select(Permission.id).where(Permission.code == "report.export"))
+    before = set(database.execute(select(
+        ProfilePermission.profile_id, ProfilePermission.scope_type,
+    ).where(ProfilePermission.permission_id == export_id)))
+    assert before
+
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        for code in migration.REPORT_ACTIONS:
+            permission = database.scalar(select(Permission).where(Permission.code == code))
+            assert permission is not None and permission.is_active and permission.is_high_risk
+            actual = set(database.execute(select(
+                ProfilePermission.profile_id, ProfilePermission.scope_type,
+            ).where(ProfilePermission.permission_id == permission.id)))
+            assert actual == before
+        migration.downgrade()
+        migration.upgrade()
+        active = list(database.scalars(select(Permission).where(
+            Permission.code.in_(migration.REPORT_ACTIONS), Permission.is_active.in_([True]),
+        )))
+        assert len(active) == 2
+
+
+def test_visit_assignment_migration_backfills_existing_scheduler_grants(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0301_visit_assignment_grants").module
+    schedule_id = database.scalar(select(Permission.id).where(Permission.code == "visit.schedule"))
+    assign_id = database.scalar(select(Permission.id).where(Permission.code == "visit.assign"))
+    assert schedule_id is not None and assign_id is not None
+    scheduler = Profile(code="SCHEDULER-LEGACY", name="Legacy scheduler", profile_type="EMPLOYEE")
+    database.add(scheduler)
+    database.flush()
+    database.add(ProfilePermission(profile_id=scheduler.id, permission_id=schedule_id, scope_type="TEAM"))
+    database.flush()
+
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.upgrade()
+
+    grant = database.get(ProfilePermission, (scheduler.id, assign_id))
+    assert grant is not None and grant.scope_type == "TEAM"
+
+
+def test_page_access_migration_does_not_use_dashboard_or_client_grants(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0302_page_access_permissions").module
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.upgrade()
+
+    def grants(profile_code: str) -> set[str]:
+        return set(database.scalars(select(Permission.code)
+            .join(ProfilePermission, ProfilePermission.permission_id == Permission.id)
+            .join(Profile, Profile.id == ProfilePermission.profile_id)
+            .where(Profile.code == profile_code)))
+
+    page_permissions = {"work_assignment.access", "customer_structure.access", "report.view"}
+    assert page_permissions <= grants("ADMINISTRATOR")
+    assert "customer_structure.access" in grants("SUPPORT_MANAGER")
+    assert {"client.view", "dashboard.agent"} <= grants("CALL_CENTER")
+    assert not page_permissions & grants("CALL_CENTER")
+
+
+def test_inquiry_and_development_flag_migration(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0310_inquiry_sla_flag").module
+    flags = select(TicketFlag).where(TicketFlag.code.in_([INQUIRY_FLAG_CODE, DEVELOPMENT_FLAG_CODE]))
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.downgrade()
+        assert not list(database.scalars(flags))
+        migration.upgrade()
+        migration.upgrade()
+        rows = {flag.code: flag for flag in database.scalars(flags)}
+        assert set(rows) == {INQUIRY_FLAG_CODE, DEVELOPMENT_FLAG_CODE}
+        assert all(flag.is_active and flag.pauses_sla for flag in rows.values())
 
 
 def test_release_compatibility_matches_current_migration_head() -> None:
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
     assert scripts.get_current_head() == EXPECTED_DATABASE_REVISION
-    assert EXPECTED_DATABASE_REVISION == "0297_project_wizard_drafts"
+    assert EXPECTED_DATABASE_REVISION == "0313_investigation_activity"
+    assert "status" in REQUIRED_COLUMNS["delivery_coverage_requests"]
+    assert "contract_id" in REQUIRED_COLUMNS["project_delivery_scopes"]
     assert "row_version" in REQUIRED_COLUMNS["company_projects"]
     assert "row_version" in REQUIRED_COLUMNS["company_project_assignment_requests"]
     assert "project_status_transitions" in REQUIRED_COLUMNS

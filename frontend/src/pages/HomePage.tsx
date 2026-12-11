@@ -279,7 +279,7 @@ const cards = [
     label: "Unassigned",
     icon: <AssignmentInd />,
     color: "#f59e0b",
-    query: "unassigned_only=true",
+    query: "unassigned_only=true&open_only=true",
   },
   {
     key: "needs_attention",

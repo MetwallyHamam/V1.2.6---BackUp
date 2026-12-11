@@ -23,6 +23,10 @@ export const permissionRegistry: Record<string, ProtectedCapability> = {
   '/support-readiness': { permission: 'analytics.support_readiness.view', capability: 'View governed Support readiness analytics', module: 'Project delivery', resource: '/support-readiness' },
   'action:implementation-task': { permission: 'implementation.task.view', capability: 'View implementation execution', module: 'Project delivery', resource: 'action:implementation.task.view' },
   'action:project-handover-edit': { permission: 'project_handover.edit_pending', capability: 'Edit draft and pending project handovers', module: 'Project delivery', resource: 'action:project_handover.edit_pending' },
+  'action:implementation-history': { permission: 'cross_department.history.view', capability: 'View shared implementation history', module: 'Project collaboration', resource: 'action:cross_department.history.view' },
+  'action:assign-team-ticket': { permission: 'ticket.assign.team', capability: 'Assign team tickets', module: 'Tickets', resource: 'action:ticket.assign.team' },
+  'action:schedule-visit': { permission: 'visit.schedule', capability: 'Schedule or reschedule field visits', module: 'Visits', resource: 'action:visit.schedule' },
+  'action:decide-entitlement': { permission: 'entitlement_approval.decide', capability: 'Approve or deny entitlement requests', module: 'Entitlement approvals', resource: 'action:entitlement_approval.decide' },
 }
 
 export function capabilityForPath(pathname: string) {

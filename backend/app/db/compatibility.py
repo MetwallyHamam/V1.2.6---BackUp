@@ -5,8 +5,13 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0297_project_wizard_drafts"
+EXPECTED_DATABASE_REVISION = "0313_investigation_activity"
 REQUIRED_COLUMNS = {
+    "client_work_activities": {"client_id", "year", "work_date", "category", "minutes", "source_key"},
+    "uat_test_attempts": {"work_minutes"},
+    "ticket_worklogs": {"work_category"},
+    "delivery_coverage_requests": {"scope_id", "contract_id", "status", "applied_effective_from"},
+    "project_delivery_scopes": {"contract_id"},
     "project_wizard_drafts": {"owner_user_id", "version", "checkpoint"},
     "project_templates": {"id", "owner_user_id", "name", "archived_at"},
     "project_template_versions": {
@@ -822,7 +827,7 @@ REQUIRED_COLUMNS = {
     },
     "kpi_submission_batch_items": {"batch_id", "review_id", "submission_version"},
     "project_managers": {"id", "full_name", "is_active"},
-    "project_handovers": {"project_manager_id"},
+    "project_handovers": {"project_manager_id", "customizations_json", "company_project_id"},
     "company_projects": {
         "project_number",
         "account_id",

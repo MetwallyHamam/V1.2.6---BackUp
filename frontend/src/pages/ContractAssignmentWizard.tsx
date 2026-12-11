@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { Alert, Button, Checkbox, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
@@ -6,7 +7,7 @@ import { api } from '../api/client'
 import { MobileMultiAutocomplete } from '../components/MobileMultiAutocomplete'
 import { getLocalizedName } from '../i18n/localizedMasterData'
 
-type Option = { id: number; code?: string; name: string; name_ar?: string; product_id?: number }
+type Option = { id: number; code?: string; name: string; name_ar?: string; product_id?: number; is_active?: boolean }
 type ContractScope = { id: number; client_id: number; linked_client_ids: number[]; applies_to_all_clients: boolean }
 
 export function ContractAssignmentWizard({ contract, onContractUpdated, onSaved }: { contract: ContractScope; onContractUpdated: (contract: ContractScope) => void; onSaved: () => Promise<void> }) {
@@ -25,7 +26,7 @@ export function ContractAssignmentWizard({ contract, onContractUpdated, onSaved 
   const productOptions = useQuery({ queryKey: ['assignment-products'], queryFn: async () => (await api.get<Option[]>('/products')).data })
   const serviceOptions = useQuery({ queryKey: ['assignment-services'], queryFn: async () => (await api.get<Option[]>('/services')).data })
   const linkedClients = useQuery({ queryKey: ['contract-linked-clients', contract.id], queryFn: async () => (await api.get<Option[]>(`/contracts/${contract.id}/clients`)).data })
-  const clientSearch = useQuery({ queryKey: ['contract-assignment-client-search', debouncedSearch], queryFn: async () => (await api.get<Option[]>('/clients', { params: { search: debouncedSearch || undefined, active_only: false, limit: 50 } })).data })
+  const clientSearch = useQuery({ queryKey: ['contract-assignment-client-search', debouncedSearch], queryFn: ({ signal }) => getAllOptionPages<Option>('/clients', signal, { search: debouncedSearch || undefined, active_only: false }) })
   const moduleOptions = useQuery({ queryKey: ['assignment-modules', products.map(item => item.id)], queryFn: async () => { const responses = await Promise.all(products.map(product => api.get<Option[]>(`/products/${product.id}/modules`))); return responses.flatMap(response => response.data) }, enabled: products.length > 0 })
   const clientOptions = useMemo(() => {
     const searchRows = clientSearch.data ?? []
@@ -47,8 +48,8 @@ export function ContractAssignmentWizard({ contract, onContractUpdated, onSaved 
       <Button variant="outlined" disabled={saveScope.isPending || contractAll === contract.applies_to_all_clients} onClick={() => saveScope.mutate()}>{t(saveScope.isPending?'contractAssignment.saving':'contractAssignment.saveScope')}</Button>
     </Stack>
     <Typography fontWeight={700} mt={3}>{t('contractAssignment.stepProducts')}</Typography>
-    <MobileMultiAutocomplete options={productOptions.data ?? []} value={products} onChange={(_, value) => { setProducts(value); setModules(current => current.filter(module => value.some(product => product.id === module.product_id))) }} getOptionLabel={item => getLocalizedName(item,language)} isOptionEqualToValue={(a, b) => a.id === b.id} renderInput={params => <TextField {...params} label={t('contractAssignment.products')} placeholder={t('contractAssignment.selectProducts')} margin="normal" />} />
-    <MobileMultiAutocomplete options={moduleOptions.data ?? []} value={modules} onChange={(_, value) => setModules(value)} groupBy={item => getLocalizedName(productOptions.data?.find(product => product.id === item.product_id),language)||t('contractAssignment.productGroup')} getOptionLabel={item => getLocalizedName(item,language)} isOptionEqualToValue={(a, b) => a.id === b.id} renderInput={params => <TextField {...params} label={t('contractAssignment.modules')} helperText={t('contractAssignment.modulesHelp')} margin="normal" />} />
+    <MobileMultiAutocomplete options={productOptions.data?.filter(item => item.is_active !== false) ?? []} value={products} onChange={(_, value) => { setProducts(value); setModules(current => current.filter(module => value.some(product => product.id === module.product_id))) }} getOptionLabel={item => getLocalizedName(item,language)} isOptionEqualToValue={(a, b) => a.id === b.id} renderInput={params => <TextField {...params} label={t('contractAssignment.products')} placeholder={t('contractAssignment.selectProducts')} margin="normal" />} />
+    <MobileMultiAutocomplete options={moduleOptions.data?.filter(item => item.is_active !== false) ?? []} value={modules} onChange={(_, value) => setModules(value)} groupBy={item => getLocalizedName(productOptions.data?.find(product => product.id === item.product_id),language)||t('contractAssignment.productGroup')} getOptionLabel={item => getLocalizedName(item,language)} isOptionEqualToValue={(a, b) => a.id === b.id} renderInput={params => <TextField {...params} label={t('contractAssignment.modules')} helperText={t('contractAssignment.modulesHelp')} margin="normal" />} />
     <Typography fontWeight={700} mt={2}>{t('contractAssignment.stepServices')}</Typography>
     <MobileMultiAutocomplete options={serviceOptions.data ?? []} value={services} onChange={(_, value) => setServices(value)} getOptionLabel={item => getLocalizedName(item,language)} isOptionEqualToValue={(a, b) => a.id === b.id} renderInput={params => <TextField {...params} label={t('contractAssignment.services')} placeholder={t('contractAssignment.selectServices')} margin="normal" />} />
     <Typography fontWeight={700} mt={2}>{t('contractAssignment.stepAssignmentClients')}</Typography>

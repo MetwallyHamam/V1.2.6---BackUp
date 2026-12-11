@@ -2,6 +2,12 @@ import {
   Alert,
   Button,
   Chip,
+  Checkbox,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  FormControlLabel,
   MenuItem,
   Paper,
   Stack,
@@ -10,6 +16,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { randomUuid } from "../utils/randomUuid";
@@ -21,6 +28,9 @@ type Coverage = {
   product_module_id?: number;
   is_covered?: boolean;
   retired_at?: string;
+  effective_from?: string | null;
+  effective_until?: string | null;
+  label?: string;
 };
 type Employee = { id: number; full_name: string };
 type RenewalLine = {
@@ -52,6 +62,79 @@ type Contract = {
   status: string;
   is_active: boolean;
 };
+
+function ServiceDraftDialog({ contractId, warrantyEnd, coverage, item, onClose, onSaved }: {
+  contractId: number;
+  warrantyEnd: string;
+  coverage: Coverage[];
+  item: Renewal;
+  onClose: () => void;
+  onSaved: () => Promise<void>;
+}) {
+  const firstServiceDay = new Date(Date.parse(`${warrantyEnd}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+  const available = coverage.filter((row) => row.is_covered && !row.retired_at
+    && (!row.effective_from || row.effective_from <= warrantyEnd)
+    && (!row.effective_until || row.effective_until >= warrantyEnd)
+    && item.lines.some((line) => line.coverage_id === row.id));
+  const [selected, setSelected] = useState(() => available.map((row) => row.id));
+  const [draft, setDraft] = useState({ contract_number: "", name: "", start_date: firstServiceDay, end_date: "" });
+  const create = useMutation({
+    mutationFn: () => api.post(`/contracts/${contractId}/renewal-opportunities/${item.id}/service-draft`, {
+      ...draft, coverage_ids: selected, version: item.version,
+    }),
+    onSuccess: async () => {
+      await onSaved();
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onClose={create.isPending ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Create Service contract draft</DialogTitle>
+      <DialogContent>
+        <Stack gap={2} pt={1}>
+          <Typography variant="body2">
+            Warranty ends {warrantyEnd}. Select the coverage to carry into Service and configure the Service SLA after creating the draft.
+          </Typography>
+          {create.isError && <Alert severity="error">{apiErrorMessage(create.error, "The Service draft could not be created.")}</Alert>}
+          <TextField label="Service contract number" value={draft.contract_number} disabled={create.isPending}
+            onChange={(event) => setDraft({ ...draft, contract_number: event.target.value })} />
+          <TextField label="Service contract name" value={draft.name} disabled={create.isPending}
+            onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+          <Stack direction={{ xs: "column", sm: "row" }} gap={2}>
+            <TextField fullWidth type="date" label="Service start date" value={draft.start_date} disabled={create.isPending}
+              slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: firstServiceDay } }}
+              onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} />
+            <TextField fullWidth type="date" label="Service end date" value={draft.end_date} disabled={create.isPending}
+              slotProps={{ inputLabel: { shrink: true } }}
+              onChange={(event) => setDraft({ ...draft, end_date: event.target.value })} />
+          </Stack>
+          {draft.start_date > firstServiceDay && <Alert severity="warning">
+            The Service draft starts after the day following warranty expiry. This transition has a coverage gap.
+          </Alert>}
+          {available.map((row) => (
+            <FormControlLabel key={row.id} label={row.label || `Coverage #${row.id}`} control={
+              <Checkbox checked={selected.includes(row.id)} disabled={create.isPending}
+                onChange={(_, checked) => setSelected((current) => checked
+                  ? [...current, row.id] : current.filter((id) => id !== row.id))} />
+            } />
+          ))}
+          {item.lines.length > 0 && available.length === 0 && <Alert severity="info">
+            No coverage lines are eligible on the warranty end date.
+          </Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={create.isPending}>Cancel</Button>
+        <Button variant="contained" onClick={() => create.mutate()} disabled={create.isPending
+          || draft.contract_number.trim().length < 2 || draft.name.trim().length < 2
+          || draft.start_date < firstServiceDay || draft.end_date <= draft.start_date
+          || (item.lines.length > 0 && selected.length === 0)}>
+          Create and link draft
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
 
 function RenewalEditor({
   item,
@@ -326,14 +409,17 @@ export function ContractRenewalsPanel({
   contractId,
   coverage,
   canManage,
+  warrantyEnd,
 }: {
   contractId: number;
   coverage: Coverage[];
   canManage: boolean;
+  warrantyEnd?: string;
 }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [creationKey, setCreationKey] = useState(() => randomUuid());
+  const [serviceDraftFor, setServiceDraftFor] = useState<Renewal | null>(null);
   const renewals = useQuery({
     queryKey: ["renewal-opportunities", contractId],
     queryFn: async () =>
@@ -416,6 +502,16 @@ export function ContractRenewalsPanel({
             <Chip label={item.stage} />
             {item.outcome && <Chip label={item.outcome} />}
           </Stack>
+          {warrantyEnd && (
+            <Stack direction="row" gap={1} flexWrap="wrap" mt={1}>
+              {canManage && item.stage !== "CLOSED" && !item.successor_contract_id && (
+                <Button onClick={() => setServiceDraftFor(item)}>Create Service contract draft</Button>
+              )}
+              {item.successor_contract_id && (
+                <Button component={Link} to={`/contracts?contract_id=${item.successor_contract_id}`}>Open successor</Button>
+              )}
+            </Stack>
+          )}
           {canManage && item.stage !== "CLOSED" ? (
             <RenewalEditor
               key={`${item.id}:${item.version}`}
@@ -440,6 +536,10 @@ export function ContractRenewalsPanel({
           )}
         </Paper>
       ))}
+      {warrantyEnd && serviceDraftFor && <ServiceDraftDialog
+        contractId={contractId} warrantyEnd={warrantyEnd} item={serviceDraftFor} coverage={coverage}
+        onClose={() => setServiceDraftFor(null)} onSaved={refresh}
+      />}
       {!renewals.isPending && !renewals.data?.length && (
         <Typography>{t("contractRenewals.empty")}</Typography>
       )}
@@ -453,6 +553,9 @@ export function ContractRenewalsPanel({
           <Typography fontWeight={800}>
             {t("contractRenewals.create")}
           </Typography>
+          {warrantyEnd && <Typography variant="body2" color="text.secondary">
+            Use a separate renewal opportunity for each Service contract when branches will transition separately.
+          </Typography>}
           <TextField
             select
             required

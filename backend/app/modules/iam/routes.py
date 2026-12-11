@@ -52,6 +52,7 @@ from app.modules.iam.organization import (
     department_descendant_ids,
     department_path,
 )
+from app.modules.iam.permission_lifecycle import NON_GRANTABLE, ensure_grantable
 from app.modules.iam.schemas import (
     AdminPasswordReset,
     CurrentUserRead,
@@ -875,7 +876,7 @@ def list_users(
             statement = statement.where(User.id.in_(select(DepartmentMembership.user_id).where(DepartmentMembership.department_id.in_(department_ids), DepartmentMembership.is_primary.in_([True]), active_on(DepartmentMembership, organization_as_of))))
         else:
             statement = statement.where(User.department_id.in_(department_ids))
-    return list(db.scalars(statement.order_by(User.full_name).offset(offset).limit(limit)))
+    return list(db.scalars(statement.order_by(User.full_name, User.id).offset(offset).limit(limit)))
 
 
 @users_router.post("", response_model=UserRead, status_code=201)
@@ -1291,6 +1292,11 @@ def create_profile(
         raise ConflictError("INVALID_DEFAULT_PAGE", "The selected default page is invalid.")
     if data.profile_type == "CLIENT_PORTAL" and data.default_dashboard_code != "portal":
         raise ConflictError("INVALID_DEFAULT_PAGE", "Client portal profiles must open the portal.")
+    permission_ids = set(data.permission_ids)
+    permissions = list(db.scalars(select(Permission).where(Permission.id.in_(permission_ids))))
+    if len(permissions) != len(permission_ids):
+        raise NotFoundError("One or more permissions do not exist.")
+    ensure_grantable(permission.code for permission in permissions)
     profile = Profile(
         code=data.code or f"PENDING-PRF-{server_now().timestamp()}",
         name=data.name,
@@ -1305,7 +1311,7 @@ def create_profile(
         profile.code = f"PRF-{profile.id:06d}"
     db.add_all(
         ProfilePermission(profile_id=profile.id, permission_id=permission_id)
-        for permission_id in set(data.permission_ids)
+        for permission_id in permission_ids
     )
     db.commit()
     db.refresh(profile)
@@ -1405,10 +1411,13 @@ def clone_profile(
     db.flush()
     if not code:
         clone.code = f"PRF-{clone.id:06d}"
-    ids = db.scalars(
-        select(ProfilePermission.permission_id).where(ProfilePermission.profile_id == profile_id)
+    grants = db.execute(
+        select(ProfilePermission.permission_id, ProfilePermission.scope_type)
+        .join(Permission, Permission.id == ProfilePermission.permission_id)
+        .where(ProfilePermission.profile_id == profile_id, Permission.code.not_in(NON_GRANTABLE))
     )
-    db.add_all(ProfilePermission(profile_id=clone.id, permission_id=x) for x in ids)
+    db.add_all(ProfilePermission(profile_id=clone.id, permission_id=permission_id, scope_type=scope)
+               for permission_id, scope in grants)
     db.commit()
     db.refresh(clone)
     return clone
@@ -1455,10 +1464,17 @@ def update_profile_permissions(
             )
         )
     )
-    db.query(ProfilePermission).filter(ProfilePermission.profile_id == profile_id).delete()
+    added_ids = requested_ids - previous_ids
+    ensure_grantable(permission.code for permission in permissions if permission.id in added_ids)
+    removed_ids = previous_ids - requested_ids
+    if removed_ids:
+        db.query(ProfilePermission).filter(
+            ProfilePermission.profile_id == profile_id,
+            ProfilePermission.permission_id.in_(removed_ids),
+        ).delete(synchronize_session=False)
     db.add_all(
         ProfilePermission(profile_id=profile_id, permission_id=permission_id)
-        for permission_id in requested_ids
+        for permission_id in added_ids
     )
     db.add(
         AuditLog(

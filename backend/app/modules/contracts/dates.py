@@ -1,7 +1,7 @@
 import json
 from datetime import date, datetime, time, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.clock import server_timezone
@@ -14,6 +14,7 @@ from app.modules.contracts.models import (
 )
 from app.modules.iam.models import AuditLog, User
 from app.modules.tickets.models import Ticket
+from app.modules.visits.models import ClientVisitEntitlement
 
 
 def reconcile_contract_dates(
@@ -53,6 +54,21 @@ def reconcile_contract_dates(
                 "CONTRACT_DATES_CONFLICT_WITH_TICKETS",
                 f"Ticket {ticket.ticket_number or ticket.id} was created after {end}. The new end date would exclude its contract history.",
             )
+    conflicting_visit = db.scalar(
+        select(ClientVisitEntitlement.id).where(
+            ClientVisitEntitlement.contract_id == contract.id,
+            ClientVisitEntitlement.status.in_(["ACTIVE", "SUSPENDED"]),
+            or_(
+                ClientVisitEntitlement.service_period_start < start,
+                ClientVisitEntitlement.service_period_end > end,
+            ),
+        ).limit(1)
+    )
+    if conflicting_visit is not None:
+        raise ConflictError(
+            "CONTRACT_DATES_CONFLICT_WITH_VISITS",
+            f"Visit entitlement #{conflicting_visit} extends beyond the proposed contract term.",
+        )
     rows = list(
         db.scalars(select(ContractCoverage).where(ContractCoverage.contract_id == contract.id))
     )

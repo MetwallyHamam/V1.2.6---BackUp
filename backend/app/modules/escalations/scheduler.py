@@ -16,6 +16,7 @@ from app.db.session import SessionLocal, engine
 from app.modules.contracts.lifecycle import process_contract_lifecycle
 from app.modules.escalations.service import evaluate_escalations
 from app.modules.notifications.email_service import process_email_outbox
+from app.modules.notifications.web_push import process_ticket_push
 from app.modules.outlook_email.scheduler import run_outlook_cycle
 from app.modules.uat.service import queue_due_reminders
 
@@ -261,6 +262,12 @@ def run_scheduled_cycle() -> int:
                             "failed": 1,
                             "duration_ms": int((perf_counter() - started) * 1000),
                         }
+                    try:
+                        with SessionLocal() as stage_db:
+                            process_ticket_push(stage_db)
+                    except Exception as exc:
+                        logger.exception("Scheduled stage failed: ticket web push")
+                        stage_errors.append(f"ticket_web_push:{type(exc).__name__}")
                     started = perf_counter()
                     memory_before_mb = _working_set_mb()
                     try:

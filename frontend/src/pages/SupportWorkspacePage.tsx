@@ -71,6 +71,8 @@ import {
 } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { CallCenterAssistant } from "./CallCenterAssistant";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { QuickActions } from "../components/QuickActions";
 import { OperationPanels } from "../components/HomeOperations";
@@ -290,6 +292,14 @@ function slaText(
 }
 
 export function SupportWorkspacePage() {
+  const { hasPermission } = useAuth();
+  const { pathname } = useLocation();
+  return hasPermission("support_assistant.call_center.access") && !isSupportAssistantAppPath(pathname)
+    ? <CallCenterAssistant />
+    : <StandardSupportWorkspace />;
+}
+
+function StandardSupportWorkspace() {
   const location = useLocation();
   const isIndependentWindow =
     window.name === "support-assistant" ||
@@ -300,6 +310,8 @@ export function SupportWorkspacePage() {
   const mobile = useMediaQuery(theme.breakpoints.down("sm"));
   const { t, i18n } = useTranslation();
   const { hasPermission, user } = useAuth();
+  const standaloneCallCenter = isSupportAssistantAppPath(location.pathname) &&
+    hasPermission("support_assistant.call_center.access");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const queryClient = useQueryClient();
@@ -355,6 +367,9 @@ export function SupportWorkspacePage() {
       hasPermission("support_assistant.ops.view") &&
       hasPermission("internal_operation.view"),
   };
+  if (standaloneCallCenter) {
+    for (const tab of MODULES) tabAccess[tab] = false;
+  }
   const canViewQueue = Object.entries(tabAccess).some(
     ([key, value]) => key !== "pre-tickets" && value,
   );
@@ -912,6 +927,14 @@ export function SupportWorkspacePage() {
   });
   const refresh = async () => {
     setActionError("");
+    if (standaloneCallCenter) {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["pre-ticket-queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-pre-tickets"] }),
+        queryClient.invalidateQueries({ queryKey: ["call-center-assistant"] }),
+      ]);
+      return;
+    }
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["support-workspace"] }),
       queryClient.invalidateQueries({ queryKey: ["support-workspace-counts"] }),
@@ -1214,7 +1237,14 @@ export function SupportWorkspacePage() {
     );
   const openSupportHub = () =>
     window.open(import.meta.env.BASE_URL, "support-hub");
+  const returnTo = standaloneCallCenter
+    ? `${supportAssistantAppPath}${location.search}`
+    : `/support-workspace?tab=${module}${activeCustomTab ? `&custom=${encodeURIComponent(activeCustomTab.id)}` : ""}`;
   const openSupportHubPath = (path: string, options?: NavigateOptions) => {
+    if (standaloneCallCenter && path.startsWith("/tickets/")) {
+      navigate(`${supportAssistantAppPath}${path}`, { ...options, state: { returnTo } });
+      return;
+    }
     if (isIndependentWindow) {
       window.open(
         `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`,
@@ -1228,7 +1258,7 @@ export function SupportWorkspacePage() {
     setMenu(null);
     openSupportHubPath(`/tickets/${ticket.id}?action=${encodeURIComponent(action)}`, {
       state: {
-        returnTo: `/support-workspace?tab=${module}${activeCustomTab ? `&custom=${activeCustomTab.id}` : ""}`,
+        returnTo,
       },
     });
   };
@@ -1251,7 +1281,7 @@ export function SupportWorkspacePage() {
   const openFullTicket = (ticketId: number) =>
     openSupportHubPath(`/tickets/${ticketId}`, {
       state: {
-        returnTo: `/support-workspace?tab=${module}${activeCustomTab ? `&custom=${activeCustomTab.id}` : ""}`,
+        returnTo,
       },
     });
   const setDefaultTab = (tab: string) => {
@@ -1395,7 +1425,7 @@ export function SupportWorkspacePage() {
               <InfoOutlined />
             </IconButton>
           </Tooltip>
-          <Tooltip title={t("supportWorkspace.openSupportHub")}>
+          {!standaloneCallCenter && <Tooltip title={t("supportWorkspace.openSupportHub")}>
             <IconButton
               sx={{ display: { xs: "none", sm: "inline-flex" } }}
               aria-label={t("supportWorkspace.openSupportHub")}
@@ -1403,7 +1433,14 @@ export function SupportWorkspacePage() {
             >
               <SpaceDashboard />
             </IconButton>
-          </Tooltip>
+          </Tooltip>}
+          {standaloneCallCenter && hasPermission("ticket.create") && (
+            <Tooltip title={t("createTicket.create")}>
+              <IconButton aria-label={t("createTicket.create")} onClick={() => openSupportHubPath("/tickets/create")}>
+                <Add />
+              </IconButton>
+            </Tooltip>
+          )}
           <Tooltip title={t("supportWorkspace.refresh")}>
             <IconButton
               aria-label={t("supportWorkspace.refresh")}
@@ -1526,14 +1563,14 @@ export function SupportWorkspacePage() {
         >
           {t("supportWorkspace.aboutAssistant")}
         </MenuItem>
-        <MenuItem
+        {!standaloneCallCenter && <MenuItem
           onClick={() => {
             openSupportHub();
             setHeaderMenuAnchor(null);
           }}
         >
           {t("supportWorkspace.openSupportHub")}
-        </MenuItem>
+        </MenuItem>}
         <MenuItem
           onClick={() => {
             openSettings();
@@ -2259,6 +2296,7 @@ export function SupportWorkspacePage() {
       {!online && (
         <Alert severity="warning">{t("supportWorkspace.offline")}</Alert>
       )}
+      {standaloneCallCenter ? <CallCenterAssistant tabsOnly /> : <>
       <Paper
         variant="outlined"
         sx={{
@@ -3259,6 +3297,7 @@ export function SupportWorkspacePage() {
           </Button>
         </Stack>
       )}
+      </>}
       <Drawer
         anchor={i18n.dir() === "rtl" ? "left" : "right"}
         open={Boolean(selectedTicket)}
@@ -3489,7 +3528,7 @@ export function SupportWorkspacePage() {
           </Stack>
         </Paper>
       )}
-      {isIndependentWindow && <QuickActions externalNavigation />}
+      {isIndependentWindow && <QuickActions externalNavigation intakeOnly={standaloneCallCenter} />}
       <Menu
         anchorReference="anchorPosition"
         anchorPosition={menu?.position}

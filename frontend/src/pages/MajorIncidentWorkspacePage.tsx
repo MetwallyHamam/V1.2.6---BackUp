@@ -1,3 +1,5 @@
+import { TicketOptionPicker } from "../components/TicketOptionPicker";
+import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack, Edit } from "@mui/icons-material";
 import {
   Alert,
@@ -173,16 +175,6 @@ export function MajorIncidentWorkspacePage() {
       (await api.get<Scope>(`/major-incidents/${incidentId}/scopes`)).data,
     enabled: !!incident.data,
   });
-  const ticketOptions = useQuery({
-    queryKey: ["major-incident-ticket-options"],
-    queryFn: async () =>
-      (
-        await api.get<Option[]>("/tickets", {
-          params: { limit: 200, open_only: true },
-        })
-      ).data,
-    enabled: linkOpen,
-  });
   const problemOptions = useQuery({
     queryKey: ["major-incident-problem-options"],
     queryFn: async () => (await api.get<Option[]>("/problems")).data,
@@ -190,7 +182,7 @@ export function MajorIncidentWorkspacePage() {
   });
   const assignees = useQuery({
     queryKey: ["major-incident-assignees"],
-    queryFn: async () => (await api.get<Assignee[]>("/ticket-assignees")).data,
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal),
     enabled: !!incident.data,
   });
   const clients = useQuery({
@@ -764,30 +756,15 @@ export function MajorIncidentWorkspacePage() {
           </DialogTitle>
           <DialogContent>
             <Stack gap={2} sx={{ pt: 1 }}>
-              <TextField
-                autoFocus
-                select
-                name="ticket_id"
-                label={t(
-                  "serviceManagement.majorIncidents.workspace.visibleOpenTicket",
-                )}
-                required
-                defaultValue=""
-              >
-                {ticketOptions.data
-                  ?.filter(
-                    (item) =>
-                      item.id !== row.primary_ticket_id &&
-                      !tickets.data?.some(
-                        (linked) => linked.ticket_id === item.id,
-                      ),
-                  )
-                  .map((item) => (
-                    <MenuItem key={item.id} value={item.id}>
-                      {item.ticket_number} · {item.subject}
-                    </MenuItem>
-                  ))}
-              </TextField>
+              {linkOpen && (
+                <TicketOptionPicker
+                  name="ticket_id"
+                  label={t("serviceManagement.majorIncidents.workspace.visibleOpenTicket")}
+                  openOnly
+                  excludedIds={[row.primary_ticket_id, ...(tickets.data ?? []).map((item) => item.ticket_id)]
+                    .filter((id): id is number => typeof id === "number")}
+                />
+              )}
               <TextField
                 select
                 name="link_type"

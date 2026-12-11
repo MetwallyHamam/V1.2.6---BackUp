@@ -4,7 +4,7 @@ from datetime import date, datetime, time, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.clock import server_now, server_timezone
+from app.core.clock import as_server_time, server_now, server_timezone
 from app.modules.clients.models import SupportTeam, SupportTeamMember
 from app.modules.configuration.models import SiteSetting
 from app.modules.contracts.models import (
@@ -13,12 +13,14 @@ from app.modules.contracts.models import (
     Holiday,
     SlaPolicy,
     TicketSlaClock,
+    TicketSlaInterval,
 )
-from app.modules.contracts.service import working_minutes_between
+from app.modules.contracts.service import add_working_minutes, working_minutes_between
 from app.modules.escalations.models import EscalationEvent, EscalationRule, EscalationWorkItem
 from app.modules.iam.models import Profile, User, UserProfile
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.tickets.models import Ticket, TicketStatus, TicketType
+from app.modules.tickets.inquiry import INQUIRY_INTERVAL, inquiry_sla_exempt
 from app.modules.tickets.service import SLA_EXEMPT_TICKET_TYPE_CODES
 
 
@@ -102,6 +104,7 @@ def evaluate_escalations(
                 TicketSlaClock.state == "RUNNING",
                 TicketSlaClock.completed_at.is_(None),
                 TicketType.code.not_in(SLA_EXEMPT_TICKET_TYPE_CODES),
+                ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
             )
             .order_by(TicketSlaClock.due_at, TicketSlaClock.id)
         )
@@ -109,6 +112,15 @@ def evaluate_escalations(
     rules = list(db.scalars(select(EscalationRule).where(EscalationRule.is_active.in_([True]))))
     clock_ids = {clock.id for clock in clocks}
     ticket_ids = {clock.ticket_id for clock in clocks}
+    pauses = set(db.execute(
+        select(TicketSlaClock.id, TicketSlaInterval.interval_type)
+        .join(TicketSlaInterval, TicketSlaInterval.ticket_id == TicketSlaClock.ticket_id)
+        .where(
+            TicketSlaClock.id.in_(clock_ids or {-1}),
+            TicketSlaInterval.interval_type.in_([INQUIRY_INTERVAL, "FLAG_PAUSE"]),
+            TicketSlaInterval.ended_at > TicketSlaClock.started_at,
+        )
+    ))
     policy_ids = {clock.policy_id for clock in clocks}
     tickets = {
         ticket.id: ticket
@@ -118,7 +130,9 @@ def evaluate_escalations(
         policy.id: policy
         for policy in db.scalars(select(SlaPolicy).where(SlaPolicy.id.in_(policy_ids or {-1})))
     }
-    calendar_ids = {policy.calendar_id for policy in policies.values()}
+    calendar_ids = {policy.calendar_id for policy in policies.values()} | {
+        clock.calendar_id for clock in clocks if clock.calendar_id is not None
+    }
     calendars = {
         calendar.id: calendar
         for calendar in db.scalars(
@@ -226,6 +240,13 @@ def evaluate_escalations(
             work_item.last_completed_at = now
             continue
         policy = policies.get(clock.policy_id)
+        calendar_id = clock.calendar_id or (policy.calendar_id if policy else None)
+        calendar = calendars.get(calendar_id)
+        schedule = calendar_days.get(calendar_id, {})
+        holidays = calendar_holidays.get(calendar_id, set())
+        adjusted = (clock.id, INQUIRY_INTERVAL) in pauses or (
+            clock.clock_type == "RESOLUTION" and (clock.id, "FLAG_PAUSE") in pauses
+        )
         elapsed_minutes = (
             working_minutes_between(
                 clock.started_at.replace(tzinfo=server_timezone()),
@@ -243,6 +264,9 @@ def evaluate_escalations(
                 ),
             )
         )
+        if adjusted and calendar:
+            working_remaining = working_minutes_between(now, as_server_time(clock.due_at), calendar.timezone, schedule, holidays)
+            elapsed_minutes = max(0, clock.target_minutes - working_remaining)
         consumed = int(elapsed_minutes * 100 / max(clock.target_minutes, 1))
         if now >= clock.due_at.replace(tzinfo=server_timezone()):
             consumed = max(consumed, 100)
@@ -302,6 +326,19 @@ def evaluate_escalations(
             warning_thresholds.get(clock.clock_type, []) if warning_enabled else [],
             now,
         )
+        if adjusted and calendar and clock.state == "RUNNING" and next_evaluation is not None:
+            pending = [
+                (clock.target_minutes * rule.threshold_percent + 99) // 100 - elapsed_minutes
+                for rule in rules if rule.clock_type == clock.clock_type and rule.threshold_percent > consumed
+            ]
+            if warning_enabled:
+                pending.extend(remaining_minutes - minutes for minutes in warning_thresholds.get(clock.clock_type, []))
+            next_evaluation = min(
+                (as_server_time(clock.due_at), *(
+                    add_working_minutes(now, minutes, calendar.timezone, schedule, holidays)
+                    for minutes in pending if minutes > 0
+                ))
+            )
         work_item.last_completed_at = now
         work_item.processed_count += 1
         work_item.last_error = None

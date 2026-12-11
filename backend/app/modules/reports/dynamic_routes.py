@@ -121,6 +121,8 @@ def report_filter_options(
     source: str,
     q: str | None = Query(default=None, max_length=100),
     parent_value: int | None = None,
+    limit: int = Query(default=100, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("report.view")),
 ) -> list[dict[str, str | int]]:
@@ -137,51 +139,51 @@ def report_filter_options(
         )
         if term:
             statement = statement.where(or_(Client.name.ilike(term), Client.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(Client.name).limit(100)))
+        rows = list(db.execute(statement.order_by(Client.name, Client.id).offset(offset).limit(limit)))
     elif source == "users":
         statement = select(User.id, User.full_name, User.username).where(User.is_active.in_([True]))
         if term:
             statement = statement.where(or_(User.full_name.ilike(term), User.username.ilike(term)))
-        rows = list(db.execute(statement.order_by(User.full_name).limit(100)))
+        rows = list(db.execute(statement.order_by(User.full_name, User.id).offset(offset).limit(limit)))
     elif source == "products":
         statement = select(Product.id, Product.name, Product.code).where(Product.is_active.in_([True]))
         if term:
             statement = statement.where(or_(Product.name.ilike(term), Product.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(Product.name).limit(100)))
+        rows = list(db.execute(statement.order_by(Product.name, Product.id).offset(offset).limit(limit)))
     elif source == "modules":
         statement = select(ProductModule.id, ProductModule.name, ProductModule.code).where(ProductModule.is_active.in_([True]))
         if parent_value is not None:
             statement = statement.where(ProductModule.product_id == parent_value)
         if term:
             statement = statement.where(or_(ProductModule.name.ilike(term), ProductModule.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(ProductModule.name).limit(100)))
+        rows = list(db.execute(statement.order_by(ProductModule.name, ProductModule.id).offset(offset).limit(limit)))
     elif source == "environments":
         statement = select(Environment.id, Environment.name, Environment.code).where(Environment.is_active.in_([True]))
         if term:
             statement = statement.where(or_(Environment.name.ilike(term), Environment.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(Environment.name).limit(100)))
+        rows = list(db.execute(statement.order_by(Environment.name, Environment.id).offset(offset).limit(limit)))
     elif source == "services":
         statement = select(ServiceCatalogItem.id, ServiceCatalogItem.name, ServiceCatalogItem.code).where(ServiceCatalogItem.is_active.in_([True]))
         if term:
             statement = statement.where(or_(ServiceCatalogItem.name.ilike(term), ServiceCatalogItem.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(ServiceCatalogItem.name).limit(100)))
+        rows = list(db.execute(statement.order_by(ServiceCatalogItem.name, ServiceCatalogItem.id).offset(offset).limit(limit)))
     elif source == "categories":
         statement = select(TicketCategory.id, TicketCategory.name, TicketCategory.code).where(TicketCategory.is_active.in_([True]))
         if term:
             statement = statement.where(or_(TicketCategory.name.ilike(term), TicketCategory.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(TicketCategory.name).limit(100)))
+        rows = list(db.execute(statement.order_by(TicketCategory.name, TicketCategory.id).offset(offset).limit(limit)))
     elif source == "subcategories":
         statement = select(TicketSubcategory.id, TicketSubcategory.name, TicketSubcategory.code).where(TicketSubcategory.is_active.in_([True]))
         if parent_value is not None:
             statement = statement.where(TicketSubcategory.category_id == parent_value)
         if term:
             statement = statement.where(or_(TicketSubcategory.name.ilike(term), TicketSubcategory.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(TicketSubcategory.name).limit(100)))
+        rows = list(db.execute(statement.order_by(TicketSubcategory.name, TicketSubcategory.id).offset(offset).limit(limit)))
     elif source == "teams":
         statement = select(SupportTeam.name, SupportTeam.name, SupportTeam.code).where(SupportTeam.is_active.in_([True]))
         if term:
             statement = statement.where(or_(SupportTeam.name.ilike(term), SupportTeam.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(SupportTeam.name).limit(100)))
+        rows = list(db.execute(statement.order_by(SupportTeam.name, SupportTeam.id).offset(offset).limit(limit)))
     elif source == "contracts":
         statement = select(Contract.id, Contract.name, Contract.contract_number).where(
             or_(Contract.applies_to_all_clients.in_([True]), Contract.client_id.in_(visible_client_ids), Contract.client_links.any(ContractClientLink.client_id.in_(visible_client_ids)))
@@ -190,17 +192,17 @@ def report_filter_options(
             statement = statement.where(or_(Contract.applies_to_all_clients.in_([True]), Contract.client_id == parent_value, Contract.client_links.any(ContractClientLink.client_id == parent_value)))
         if term:
             statement = statement.where(or_(Contract.name.ilike(term), Contract.contract_number.ilike(term)))
-        rows = list(db.execute(statement.order_by(Contract.name).limit(100)))
+        rows = list(db.execute(statement.order_by(Contract.name, Contract.id).offset(offset).limit(limit)))
     elif source == "ticket_types":
         statement = select(TicketType.name, TicketType.name, TicketType.code).where(TicketType.is_active.in_([True]))
         if term:
             statement = statement.where(or_(TicketType.name.ilike(term), TicketType.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(TicketType.name).limit(100)))
+        rows = list(db.execute(statement.order_by(TicketType.name, TicketType.id).offset(offset).limit(limit)))
     else:
         statement = select(TicketStatus.code, TicketStatus.name, TicketStatus.code)
         if term:
             statement = statement.where(or_(TicketStatus.name.ilike(term), TicketStatus.code.ilike(term)))
-        rows = list(db.execute(statement.order_by(TicketStatus.name).limit(100)))
+        rows = list(db.execute(statement.order_by(TicketStatus.name, TicketStatus.id).offset(offset).limit(limit)))
     return [
         {"value": value, "label": str(label), "code": str(code or "")}
         for value, label, code in rows

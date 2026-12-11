@@ -25,6 +25,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { consumeReturnPath, consumeSessionEndReason } from "../api/client";
 
 type Form = { login: string; password: string };
@@ -129,6 +130,14 @@ export function LoginPage() {
     try {
       const user = await login(values.login, values.password);
       resetField("password");
+      if (isSupportAssistantAppPath(location.pathname)) {
+        const from = (location.state as LoginNavigationState | null)?.from;
+        const destination = from?.pathname && isSupportAssistantAppPath(from.pathname)
+          ? `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`
+          : supportAssistantAppPath;
+        navigate(user.require_password_change ? `${supportAssistantAppPath}/change-password` : destination, { replace: true });
+        return;
+      }
       navigate(
         loginDestination(
           user,
@@ -623,7 +632,7 @@ export function LoginPage() {
         >
           {isSubmitting ? t("auth.signingIn") : t("auth.signIn")}
         </Button>
-        <Button fullWidth component={Link} to="/forgot-password" sx={{ mt: 1, color: "#0a1f46" }}>
+        <Button fullWidth component={Link} to="/forgot-password" target={isSupportAssistantAppPath(location.pathname) ? "_blank" : undefined} rel="noopener" sx={{ mt: 1, color: "#0a1f46" }}>
           {t("auth.forgotPassword")}
         </Button>
         <Divider sx={{ my: 2.25, "@media (max-height: 700px)": { my: 1 } }} />

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import Select, func, or_, select, true
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,7 @@ from app.modules.clients.models import (
     ProductModule,
     SupportTeamMember,
 )
-from app.modules.iam.models import AuditLog, User
+from app.modules.iam.models import AuditLog, Department, User, UserClientScope
 from app.modules.iam.service import effective_permissions
 from app.modules.knowledge_base.models import (
     Article,
@@ -31,13 +31,16 @@ from app.modules.knowledge_base.models import (
     ArticleProductLink,
     ArticleVersion,
 )
-from app.modules.notifications.models import Notification
+from app.modules.notifications.models import EventOutbox, Notification
+from app.modules.notifications.ticket_creation import authorized_ticket_addresses, normalized_addresses
 from app.modules.service_management.attachments import (
     problem_attachment_path,
     save_problem_attachment,
 )
 from app.modules.service_management.lifecycle import (
     CHANGE_TRANSITIONS,
+    GUIDED_CHANGE_TRANSITIONS,
+    LEGACY_GUIDED_START,
     MAJOR_INCIDENT_TRANSITIONS,
     PROBLEM_TRANSITIONS,
     validate_transition,
@@ -72,7 +75,10 @@ from app.modules.tickets.models import (
     TicketStatusHistory,
     TicketType,
 )
-from app.modules.tickets.service import visible_ticket_query
+from app.modules.tickets.service import CHANGE_DEVELOPMENT_SOURCE, complete_sla_clocks, visible_ticket_query
+from app.modules.ticket_flags.help import apply_development, locked_ticket, open_help_requests, remove_development
+from app.modules.tickets.schemas import TicketEscalation
+from app.modules.uat.models import UatCycle, UatCycleTest
 from app.modules.tickets.workflow import allowed_transition_codes, authorize_transition_actor
 
 router = APIRouter(tags=["service management"])
@@ -99,6 +105,14 @@ def _incident_overview_actions(
 
 
 CHANGE_PARENT_TICKET_STATUS = {
+    "CREATED": "IN_PROGRESS",
+    "BUSINESS_REVIEW": "PENDING_INTERNAL",
+    "BUSINESS_APPROVED": "PENDING_INTERNAL",
+    "BUSINESS_REJECTED": "PENDING_INTERNAL",
+    "DEVELOPING": "IN_PROGRESS",
+    "UAT_APPROVAL": "PENDING_INTERNAL",
+    "WAITING_FOR_DEPLOYMENT": "PENDING_INTERNAL",
+    "CLOSED": "CLOSED",
     "SUBMITTED": "IN_PROGRESS",
     "UNDER_ASSESSMENT": "IN_PROGRESS",
     "AWAITING_APPROVAL": "PENDING_INTERNAL",
@@ -152,8 +166,11 @@ def _synchronize_change_parent_ticket(
         )
         ticket.pending_owner_user_id = actor.id
         ticket.pending_follow_up_at = None
-    elif target_code == "RESOLVED":
-        ticket.resolved_at = now
+    elif target_code in {"RESOLVED", "CLOSED"}:
+        ticket.resolved_at = ticket.resolved_at or now
+        if target_code == "CLOSED":
+            ticket.closed_at = now
+            complete_sla_clocks(db, ticket, {"FIRST_RESPONSE", "RESOLUTION"}, now)
         ticket.pending_reason = None
         ticket.pending_owner_user_id = None
         ticket.pending_follow_up_at = None
@@ -1289,8 +1306,278 @@ def create_major_problem(incident_id: int, data: ProblemCreate, request: Request
 
 def _change_ticket(db: Session, actor: User, ticket_id: int) -> Ticket:
     ticket = _visible_ticket(db, actor, ticket_id); kind = db.get(TicketType, ticket.ticket_type_id)
-    if not kind or kind.code != "CHANGE_REQUEST": raise ConflictError("CHANGE_REQUEST_TICKET_REQUIRED", "Structured change details can only be attached to a Change Request ticket.")
+    if not kind or kind.code != "CHANGE_REQUEST" or ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE: raise ConflictError("CHANGE_REQUEST_TICKET_REQUIRED", "Structured change details can only be attached to a Change Request ticket.")
     return ticket
+
+
+class GuidedChangeMove(BaseModel):
+    version: int = Field(ge=1)
+    status: str = Field(max_length=40)
+    reason: str | None = Field(default=None, max_length=1000)
+    department_id: int | None = None
+    engineer_id: int | None = None
+    client_tester_id: int | None = None
+    create_uat: bool = False
+    review_recipients: list[EmailStr] = Field(default_factory=list, max_length=20)
+
+
+def _guided_work_item(db: Session, ticket_id: int) -> Ticket | None:
+    return db.scalar(select(Ticket).where(
+        Ticket.escalation_parent_ticket_id == ticket_id,
+        Ticket.routed_department_id.is_not(None),
+        Ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE,
+    ).order_by(Ticket.id.desc()).limit(1))
+
+
+def _guided_records(db: Session, actor: User, ticket_id: int, *, lock: bool = False) -> tuple[Ticket, ChangeRequestDetail, Ticket | None]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    ticket = locked_ticket(db, ticket_id) if lock else db.get(Ticket, ticket_id)
+    if ticket is None:
+        raise NotFoundError("Change Request not found.")
+    detail = db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket_id))
+    if detail is None or (
+        detail.change_status not in GUIDED_CHANGE_TRANSITIONS
+        and detail.change_status not in LEGACY_GUIDED_START
+    ):
+        raise NotFoundError("Guided Change Request not found.")
+    child = _guided_work_item(db, ticket_id)
+    if not child or child.assigned_user_id != actor.id:
+        _change_ticket(db, actor, ticket_id)
+        _require(db, actor, "change_request.view")
+    return ticket, detail, child
+
+
+def _guided_targets(db: Session, ticket: Ticket, detail: ChangeRequestDetail, child: Ticket | None, actor: User) -> list[str]:
+    permissions = set(effective_permissions(db, actor).permissions)
+    movement_permissions = {
+        "BUSINESS_REVIEW": "change_request.assess",
+        "BUSINESS_APPROVED": "change_request.approve",
+        "BUSINESS_REJECTED": "change_request.approve",
+        "CREATED": "change_request.assess",
+        "DEVELOPING": "change_request.implement",
+        "CLOSED": "change_request.complete",
+    }
+    targets = []
+    stage = LEGACY_GUIDED_START.get(detail.change_status, detail.change_status)
+    for target in GUIDED_CHANGE_TRANSITIONS[stage]:
+        if target == "UAT_APPROVAL":
+            if actor.id in {ticket.assigned_user_id, child.assigned_user_id if child else None}:
+                targets.append(target)
+        elif movement_permissions[target] in permissions:
+            targets.append(target)
+    return targets
+
+
+def _guided_testers(db: Session, ticket: Ticket) -> list[User]:
+    candidates = db.scalars(select(User).join(UserClientScope, UserClientScope.user_id == User.id).where(
+        UserClientScope.client_id == ticket.client_id, User.user_type == "CLIENT_PORTAL",
+        User.is_active.in_([True]),
+    ).order_by(User.full_name)).all()
+    required = {"uat.portal.view", "uat.portal.execute", "uat.portal.signoff"}
+    return [user for user in candidates if required.issubset(effective_permissions(db, user).permissions)]
+
+
+def _guided_cycle(db: Session, ticket_id: int) -> UatCycle | None:
+    return db.scalar(select(UatCycle).where(UatCycle.code == f"CR-UAT-{ticket_id}"))
+
+
+@router.get("/tickets/{ticket_id}/change-request/guided")
+def guided_change_actions(ticket_id: int, db: Session = Depends(get_db), actor: User = Depends(current_user)) -> dict[str, object]:
+    ticket, detail, child = _guided_records(db, actor, ticket_id)
+    targets = _guided_targets(db, ticket, detail, child, actor)
+    departments = []
+    if "DEVELOPING" in targets and child is None:
+        departments = list(db.scalars(select(Department).where(Department.is_active.in_([True])).order_by(Department.name)))
+    testers = _guided_testers(db, ticket) if "UAT_APPROVAL" in targets else []
+    cycle = _guided_cycle(db, ticket.id)
+    return {
+        "status": LEGACY_GUIDED_START.get(detail.change_status, detail.change_status),
+        "version": detail.version, "targets": targets,
+        "work_ticket_id": child.id if child else None, "uat_cycle_id": cycle.id if cycle else None,
+        "client_tester_id": cycle.client_approver_user_id if cycle else None,
+        "departments": [{"id": item.id, "name": item.name} for item in departments],
+        "testers": [{"id": item.id, "name": item.full_name} for item in testers],
+    }
+
+
+@router.get("/tickets/{ticket_id}/change-request/guided/engineers")
+def guided_department_engineers(ticket_id: int, department_id: int, db: Session = Depends(get_db),
+                                actor: User = Depends(current_user)) -> list[dict[str, object]]:
+    ticket, detail, child = _guided_records(db, actor, ticket_id)
+    if "DEVELOPING" not in _guided_targets(db, ticket, detail, child, actor):
+        raise AuthorizationError()
+    return [{"id": user.id, "name": user.full_name} for user in db.scalars(select(User).where(
+        User.department_id == department_id, User.user_type == "EMPLOYEE", User.is_active.in_([True]),
+    ).order_by(User.full_name))]
+
+
+def _record_guided_move(db: Session, ticket: Ticket, detail: ChangeRequestDetail, status_code: str,
+                        actor: User, reason: str | None) -> None:
+    previous = detail.change_status
+    detail.change_status = status_code
+    detail.version += 1
+    _synchronize_change_parent_ticket(db, ticket, status_code, actor, reason)
+    db.add(ChangeRequestStatusHistory(change_request_id=detail.id, from_status=previous,
+                                     to_status=status_code, reason=reason, changed_by_user_id=actor.id))
+    db.add(AuditLog(actor_user_id=actor.id, entity_type="ChangeRequestDetail", entity_id=str(detail.id),
+                    action="change_request.guided_transition", reason=reason,
+                    old_values_json=json.dumps({"status": previous}), new_values_json=json.dumps({"status": status_code})))
+    if ticket.assigned_user_id and ticket.assigned_user_id != actor.id:
+        db.add(Notification(
+            recipient_user_id=ticket.assigned_user_id, notification_type="CHANGE_STATUS_UPDATED",
+            severity="INFO", title=f"Change Request {ticket.ticket_number}",
+            message=f"{status_code.replace('_', ' ').title()}{f' — {reason}' if reason else ''}"[:1000],
+            deep_link=f"/tickets/{ticket.id}/change-request", deduplication_key=f"guided-change:{detail.id}:{detail.version}",
+        ))
+
+
+def _reopen_guided_development(db: Session, ticket: Ticket, child: Ticket, actor: User, reason: str) -> None:
+    child.routing_status = "NEW"
+    child.returned_at = None
+    child.returned_by_user_id = None
+    child.help_request_result = None
+    _synchronize_change_parent_ticket(db, child, "DEVELOPING", actor, reason)
+    apply_development(db, child, actor.id, reason)
+    apply_development(db, ticket, actor.id, reason)
+    if child.assigned_user_id:
+        db.add(Notification(
+            recipient_user_id=child.assigned_user_id, notification_type="DEPARTMENT_HELP_REQUEST",
+            severity="WARNING", title=f"Rework required for {ticket.ticket_number}",
+            message=reason[:1000], deep_link=f"/tickets/{child.id}",
+            deduplication_key=f"guided-change-rework:{child.id}:{child.version}",
+        ))
+
+
+def _publish_guided_uat(db: Session, ticket: Ticket, detail: ChangeRequestDetail, actor: User,
+                        tester_id: int | None) -> None:
+    if tester_id is None or tester_id not in {user.id for user in _guided_testers(db, ticket)}:
+        raise ConflictError("CHANGE_UAT_TESTER_REQUIRED", "Select a client user with UAT testing and sign-off access.")
+    cycle = _guided_cycle(db, ticket.id)
+    if cycle is None:
+        cycle = UatCycle(
+            code=f"CR-UAT-{ticket.id}", client_id=ticket.client_id, contract_id=ticket.contract_id,
+            product_id=ticket.product_id, title=f"UAT for {ticket.ticket_number}: {ticket.subject}"[:250],
+            description=detail.expected_result, release_version=detail.target_release or ticket.ticket_number,
+            environment="TEST", coordinator_user_id=ticket.assigned_user_id or actor.id, created_by_user_id=actor.id,
+            allow_client_testing=True, allow_client_pass=True, allow_client_fail=True, allow_client_signoff=True,
+            allow_client_comments=True,
+        )
+        db.add(cycle)
+        db.flush()
+    test = db.scalar(select(UatCycleTest).where(UatCycleTest.cycle_id == cycle.id))
+    if test is None:
+        test = UatCycleTest(cycle_id=cycle.id, snapshot_json="{}")
+        db.add(test)
+    test.snapshot_json = json.dumps({
+        "code": ticket.ticket_number, "title": ticket.subject, "is_mandatory": True,
+        "description": detail.detailed_description, "expected_result": detail.expected_result,
+        "steps": [{"order": 1, "action": "Verify the requested change against the acceptance criteria.",
+                   "expected_result": detail.expected_result}],
+    }, ensure_ascii=False)
+    test.client_tester_user_id = tester_id
+    test.client_workflow_status = "READY"
+    test.client_test_result = "NOT_TESTED"
+    test.client_tested_at = None
+    cycle.client_approver_user_id = tester_id
+    cycle.portal_visible = True
+    cycle.status = "ACTIVE"
+    db.add(Notification(
+        recipient_user_id=tester_id, notification_type="CHANGE_UAT_READY", severity="INFO",
+        title=f"UAT ready for {ticket.ticket_number}", message="Review the acceptance criteria in portal UAT.",
+        deep_link="/portal/uat", deduplication_key=f"guided-change-uat:{detail.id}:{detail.version + 1}",
+    ))
+
+
+@router.post("/tickets/{ticket_id}/change-request/guided", response_model=ChangeRead)
+def move_guided_change(ticket_id: int, data: GuidedChangeMove, request: Request,
+                       db: Session = Depends(get_db), actor: User = Depends(current_user)) -> ChangeRequestDetail:
+    from app.modules.tickets.routes import _is_shared_support_assignee, create_department_help
+
+    ticket, detail, child = _guided_records(db, actor, ticket_id, lock=True)
+    _version(detail.version, data.version)
+    if data.status not in _guided_targets(db, ticket, detail, child, actor):
+        raise AuthorizationError("This workflow action is unavailable.")
+    reason = (data.reason or "").strip()
+    if data.status in {"CREATED", "BUSINESS_REJECTED", "DEVELOPING", "UAT_APPROVAL", "CLOSED"} and len(reason) < 5:
+        raise ConflictError("CHANGE_REASON_REQUIRED", "Enter at least five characters describing this action.")
+    if data.review_recipients and data.status != "BUSINESS_REVIEW":
+        raise ConflictError("INVALID_CHANGE_REVIEW_EMAIL", "Review email can only be sent when requesting business review.")
+
+    if data.status == "BUSINESS_REVIEW" and data.review_recipients:
+        recipients = normalized_addresses(",".join(data.review_recipients))
+        if authorized_ticket_addresses(db, ticket, recipients) != recipients:
+            raise AuthorizationError("Each email recipient must be an active user with access to this Change Request.")
+        db.add(EventOutbox(
+            event_type="TICKET_CREATION_EMAIL", aggregate_type="Ticket", aggregate_id=str(ticket.id),
+            deduplication_key=f"change-business-review:{detail.id}:{detail.version + 1}",
+            payload_json=json.dumps({
+                "to": recipients, "cc": [], "subject": f"Business review requested for {ticket.ticket_number}",
+                "body": "A Change Request is ready for business review. Open SupportHub to review the request.",
+                "deep_link": f"/tickets/{ticket.id}/change-request",
+            }),
+        ))
+    elif data.status == "DEVELOPING":
+        if ticket.entitlement_status == "PENDING_APPROVAL":
+            raise ConflictError("TICKET_AWAITING_ENTITLEMENT_APPROVAL", "Approve the ticket entitlement before starting Development.")
+        if child is None:
+            if _is_shared_support_assignee(db, ticket.assigned_user_id):
+                ticket.assigned_user_id = actor.id
+            create_department_help(db, ticket, TicketEscalation(
+                escalation_level="OTHER_DEPARTMENT", department_id=data.department_id,
+                escalation_assignee_user_id=data.engineer_id, reason=reason, version=ticket.version,
+            ), actor, getattr(request.state, "correlation_id", None), change_work=True)
+        else:
+            _reopen_guided_development(db, ticket, child, actor, reason)
+    elif data.status == "UAT_APPROVAL":
+        if child is None:
+            raise ConflictError("CHANGE_DEVELOPMENT_REQUIRED", "Route the Change Request to Development first.")
+        if data.create_uat:
+            _publish_guided_uat(db, ticket, detail, actor, data.client_tester_id)
+        else:
+            detail.validation_result = f"Client UAT skipped. Development result: {reason}"
+        child.routing_status = "RETURNED"
+        child.returned_at = server_now()
+        child.returned_by_user_id = actor.id
+        child.help_request_result = reason
+        _synchronize_change_parent_ticket(db, child, "COMPLETED", actor, reason)
+        db.flush()
+        remove_development(db, child, actor.id)
+        if not open_help_requests(db, ticket.id):
+            remove_development(db, ticket, actor.id)
+    elif data.status == "CLOSED":
+        detail.actual_implemented_at = server_now()
+        detail.implementation_outcome = "SUCCESSFUL"
+    final_status = "WAITING_FOR_DEPLOYMENT" if data.status == "UAT_APPROVAL" and not data.create_uat else data.status
+    _record_guided_move(db, ticket, detail, final_status, actor, reason or None)
+    db.commit()
+    db.refresh(detail)
+    return detail
+
+
+def synchronize_guided_uat_decision(db: Session, cycle: UatCycle, actor: User, decision: str, reason: str | None) -> None:
+    prefix = "CR-UAT-"
+    if not cycle.code.startswith(prefix) or not cycle.code[len(prefix):].isdigit():
+        return
+    ticket = locked_ticket(db, int(cycle.code[len(prefix):]))
+    if ticket is None or ticket.client_id != cycle.client_id:
+        raise ConflictError("CHANGE_UAT_TICKET_MISSING", "The Change Request for this UAT is unavailable.")
+    detail = db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket.id))
+    if detail is None or detail.change_status != "UAT_APPROVAL":
+        raise ConflictError("CHANGE_UAT_STATE_CHANGED", "The Change Request is no longer awaiting UAT approval.")
+    if decision == "APPROVED":
+        detail.validation_result = reason or "Approved by the assigned client UAT approver."
+        cycle.status = "COMPLETED"
+        _record_guided_move(db, ticket, detail, "WAITING_FOR_DEPLOYMENT", actor, detail.validation_result)
+    else:
+        child = _guided_work_item(db, ticket.id)
+        if child is None:
+            raise ConflictError("CHANGE_DEVELOPMENT_REQUIRED", "The linked Development request is unavailable.")
+        rework = reason or "Client requested more testing."
+        cycle.status = "DRAFT"
+        cycle.portal_visible = False
+        _reopen_guided_development(db, ticket, child, actor, rework)
+        _record_guided_move(db, ticket, detail, "DEVELOPING", actor, rework)
 
 
 @router.get("/change-requests")
@@ -1303,6 +1590,7 @@ def list_change_requests(
     created_to: date | None = None,
     search: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=100, ge=1, le=250),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("change_request.view")),
 ) -> list[dict[str, object]]:
@@ -1314,8 +1602,9 @@ def list_change_requests(
         .outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id)
         .join(TicketStatus, TicketStatus.id == Ticket.status_id)
         .join(Client, Client.id == Ticket.client_id)
-        .where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST")
+        .where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST", Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE)
         .order_by(func.coalesce(ChangeRequestDetail.updated_at, Ticket.updated_at).desc(), Ticket.id.desc())
+        .offset(offset)
         .limit(limit)
     )
     if change_status:
@@ -1345,7 +1634,7 @@ def change_request_filter_options(
 ) -> dict[str, object]:
     visible_ids = visible_ticket_query(db, actor, include_archived=True).with_only_columns(Ticket.id)
     base = select(Ticket).join(TicketType, TicketType.id == Ticket.ticket_type_id).where(
-        Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST"
+        Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST", Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE
     )
     tickets = list(db.scalars(base))
     client_ids = {ticket.client_id for ticket in tickets}
@@ -1373,7 +1662,7 @@ def change_request_summary(
     db: Session = Depends(get_db), actor: User = Depends(require_permission("change_request.view")),
 ) -> dict[str, object]:
     visible_ids = visible_ticket_query(db, actor, include_archived=True).with_only_columns(Ticket.id)
-    statement = select(Ticket, ChangeRequestDetail).join(TicketType, TicketType.id == Ticket.ticket_type_id).outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id).join(Client, Client.id == Ticket.client_id).where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST")
+    statement = select(Ticket, ChangeRequestDetail).join(TicketType, TicketType.id == Ticket.ticket_type_id).outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id).join(Client, Client.id == Ticket.client_id).where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST", Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE)
     if change_status: statement = statement.where(ChangeRequestDetail.id.is_(None) if change_status == "DETAILS_REQUIRED" else ChangeRequestDetail.change_status == change_status)
     if client_id is not None: statement = statement.where(Ticket.client_id == client_id)
     if product_id is not None: statement = statement.where(Ticket.product_id == product_id)
@@ -1386,7 +1675,8 @@ def change_request_summary(
     rows = db.execute(statement).all()
     changes = [change for _, change in rows if change is not None]
     details_required = len(rows) - len(changes)
-    active = {"SUBMITTED", "UNDER_ASSESSMENT", "AWAITING_APPROVAL", "APPROVED", "PLANNED", "IMPLEMENTING", "VALIDATION"}
+    active = {"SUBMITTED", "UNDER_ASSESSMENT", "AWAITING_APPROVAL", "APPROVED", "PLANNED", "IMPLEMENTING", "VALIDATION",
+              "CREATED", "BUSINESS_REVIEW", "BUSINESS_APPROVED", "DEVELOPING", "UAT_APPROVAL", "WAITING_FOR_DEPLOYMENT"}
     now = server_now()
     by_status: dict[str, int] = {}
     for row in changes:
@@ -1397,9 +1687,9 @@ def change_request_summary(
         "total": len(rows),
         "active": details_required + sum(row.change_status in active for row in changes),
         "details_required": details_required,
-        "awaiting_approval": by_status.get("AWAITING_APPROVAL", 0),
-        "implementing": by_status.get("IMPLEMENTING", 0),
-        "validation": by_status.get("VALIDATION", 0),
+        "awaiting_approval": by_status.get("AWAITING_APPROVAL", 0) + by_status.get("BUSINESS_REVIEW", 0),
+        "implementing": by_status.get("IMPLEMENTING", 0) + by_status.get("DEVELOPING", 0),
+        "validation": by_status.get("VALIDATION", 0) + by_status.get("UAT_APPROVAL", 0),
         "overdue": sum(row.change_status in active and row.planned_end_at is not None and row.planned_end_at < now for row in changes),
         "by_status": by_status,
     }
@@ -1408,7 +1698,7 @@ def change_request_summary(
 @router.get("/change-requests/export.xlsx")
 def export_change_requests(db: Session = Depends(get_db), actor: User = Depends(require_permission("change_request.view"))) -> StreamingResponse:
     visible_ids = visible_ticket_query(db, actor, include_archived=True).with_only_columns(Ticket.id)
-    rows = db.execute(select(ChangeRequestDetail, Ticket, TicketStatus, Client).select_from(Ticket).join(TicketType, TicketType.id == Ticket.ticket_type_id).outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id).join(TicketStatus, TicketStatus.id == Ticket.status_id).join(Client, Client.id == Ticket.client_id).where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST").order_by(func.coalesce(ChangeRequestDetail.updated_at, Ticket.updated_at).desc())).all()
+    rows = db.execute(select(ChangeRequestDetail, Ticket, TicketStatus, Client).select_from(Ticket).join(TicketType, TicketType.id == Ticket.ticket_type_id).outerjoin(ChangeRequestDetail, ChangeRequestDetail.ticket_id == Ticket.id).join(TicketStatus, TicketStatus.id == Ticket.status_id).join(Client, Client.id == Ticket.client_id).where(Ticket.id.in_(visible_ids), TicketType.code == "CHANGE_REQUEST", Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE).order_by(func.coalesce(ChangeRequestDetail.updated_at, Ticket.updated_at).desc())).all()
     book = Workbook(); sheet = book.active; sheet.title = "Change Requests"
     headers = ["Ticket", "Client", "Subject", "Ticket Status", "Change Status", "Request Kind", "Priority", "Risk", "Target Release", "Planned Start", "Planned End", "Purpose"]
     sheet.append(headers)

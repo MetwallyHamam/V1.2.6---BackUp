@@ -69,6 +69,18 @@ def test_department_master_remains_active_and_assignable(client, admin_headers, 
     listed = client.get("/api/v1/departments", headers=admin_headers)
     assert any(item["id"] == response.json()["id"] for item in listed.json())
 
+    department_id = response.json()["id"]
+    status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    record = _create(client, admin_headers, status_id, "SHARED", "Shared Client")
+    for name in ("First edit", "Second edit"):
+        updated = client.patch(
+            f"/api/v1/clients/{record['id']}",
+            headers=admin_headers,
+            json={"name": name, "shared_department_ids": [department_id]},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["shared_department_ids"] == [department_id]
+
 
 def test_explicit_portal_hierarchy_scope_expands_clients_but_defaults_exact(client, admin_headers, database: Session) -> None:
     status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))

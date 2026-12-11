@@ -13,6 +13,7 @@ from app.modules.projects.analytics_schemas import (
     AnalyticsScopePolicyRead,
     ExecutivePortfolioRead,
     KpiDrilldownRead,
+    ProjectEffortRead,
     ProjectKpiDefinitionRead,
     SupportReadinessQueueRead,
 )
@@ -21,6 +22,7 @@ from app.modules.projects.analytics_service import (
     analytics_options,
     drilldown,
     executive_portfolio,
+    project_effort,
     projection,
     support_readiness_queue,
 )
@@ -153,6 +155,24 @@ def get_projection(
             project_id,
             team_id,
             user_id,
+        ),
+    )
+
+
+@router.get("/project-effort", response_model=ProjectEffortRead)
+def get_project_effort(
+    period_start: date,
+    period_end: date,
+    account_id: int | None = None,
+    organization_id: int | None = None,
+    client_id: int | None = None,
+    department_id: int | None = None,
+    db: Session = Depends(get_db),
+    actor: User = Depends(current_user),
+) -> ProjectEffortRead:
+    return project_effort(
+        db, actor, _filters(
+            period_start, period_end, account_id, organization_id, client_id, department_id, None, None, None,
         ),
     )
 

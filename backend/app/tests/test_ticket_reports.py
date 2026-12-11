@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.clients.models import Client, ClientStatus
-from app.modules.iam.models import User
+from app.modules.iam.models import Permission, User, UserPermissionOverride
 from app.modules.tickets.models import Ticket, TicketStatus, TicketType
 
 
@@ -97,6 +97,26 @@ def test_publish_export_and_mobile_share_flow(
     assert "executive_summary" not in public.text
     public_pdf = client.get(f"/api/v1/public/ticket-reports/{token}/download.pdf")
     assert public_pdf.status_code == 200 and public_pdf.content[:4] == b"%PDF"
+
+    admin_id = database.scalar(select(User.id).where(User.username == "admin"))
+    actions = list(database.scalars(select(Permission).where(
+        Permission.code.in_({"ticket_report.publish", "ticket_report.share.manage"})
+    )))
+    assert len(actions) == 2
+    database.add_all(UserPermissionOverride(
+        user_id=admin_id, permission_id=permission.id, effect="DENY", reason="Export-only access"
+    ) for permission in actions)
+    database.commit()
+    report_url = f"/api/v1/ticket-reports/{report['id']}"
+    for method, path, data in (
+        ("POST", "/publish", None),
+        ("GET", "/share-links", None),
+        ("POST", "/share-links", {"expires_in_days": 7, "allow_download": True}),
+        ("POST", f"/share-links/{shared.json()['id']}/revoke", None),
+    ):
+        denied = client.request(method, f"{report_url}{path}", headers=admin_headers, json=data)
+        assert denied.status_code == 403, denied.text
+    assert client.get(f"{report_url}/export.pdf", headers=admin_headers).status_code == 200
 
 
 def test_report_template_must_match_ticket_type(

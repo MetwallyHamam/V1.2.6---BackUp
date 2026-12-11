@@ -1,4 +1,48 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.clock import server_now
+from app.modules.contracts.models import TicketSlaClock
+from app.modules.tickets.models import TicketType
+from app.tests.test_tickets import create_test_client
+
+
+def test_need_attention_includes_running_sla_risk_without_ticket_due_date(
+    client: TestClient, admin_headers: dict[str, str], database: Session, monkeypatch,
+) -> None:
+    monkeypatch.setattr("app.modules.home.routes._cache", {})
+    client_id = create_test_client(client, admin_headers, database)
+    type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    now = server_now()
+    expected = set()
+    for state, elapsed in [("RUNNING", 61), ("RUNNING", 10), ("PAUSED", 61), ("INQUIRY_PAUSED", 61)]:
+        created = client.post("/api/v1/tickets", headers=admin_headers, json={
+            "ticket_type_id": type_id, "client_id": client_id, "impact": "LOW", "urgency": "LOW",
+            "subject": "SLA risk test", "description": "Verify the attention card and its drilldown.",
+        })
+        assert created.status_code == 201, created.text
+        ticket = created.json()
+        assert ticket["due_at"] is None
+        clock = database.scalar(select(TicketSlaClock).where(
+            TicketSlaClock.ticket_id == ticket["id"], TicketSlaClock.clock_type == "RESOLUTION",
+        ))
+        clock.state = state
+        clock.target_minutes = 120
+        clock.started_at = now - timedelta(minutes=elapsed)
+        clock.due_at = clock.started_at + timedelta(minutes=120)
+        if state == "RUNNING" and elapsed == 61:
+            expected.add(ticket["id"])
+    database.commit()
+    home = client.get("/api/v1/home/snapshot", headers=admin_headers)
+    assert home.status_code == 200, home.text
+    assert home.json()["tickets"]["needs_attention"] == len(expected)
+    assert {row["id"] for row in home.json()["attention"]} == expected
+    listed = client.get("/api/v1/tickets", headers=admin_headers, params={"needs_attention": "true"})
+    assert listed.status_code == 200, listed.text
+    assert {row["id"] for row in listed.json()} == expected
 
 
 def test_operational_home_returns_bounded_current_state(
@@ -37,6 +81,13 @@ def test_operational_home_returns_bounded_current_state(
     )
     assert attention.status_code == 200, attention.text
     assert len(attention.json()) == payload["tickets"]["needs_attention"]
+    unassigned = client.get(
+        "/api/v1/tickets",
+        headers=admin_headers,
+        params={"unassigned_only": "true", "open_only": "true", "limit": 1},
+    )
+    assert unassigned.status_code == 200, unassigned.text
+    assert int(unassigned.headers["x-total-count"]) == payload["tickets"]["unassigned"]
 
 
 def test_unified_attention_returns_governed_action_contract(

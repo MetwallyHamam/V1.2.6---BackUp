@@ -171,7 +171,7 @@ type DefectDraft = {
   urgency: string;
   entitlement_override_reason?: string;
 };
-type ExecutionDraft = { result: "PASS" | "FAIL" | "BLOCKED"; actualResult: string; comment: string; failureReason: string; blockingReason: string; severity: string; failureCategory: string };
+type ExecutionDraft = { result: "PASS" | "FAIL" | "BLOCKED"; actualResult: string; comment: string; failureReason: string; blockingReason: string; severity: string; failureCategory: string; workMinutes?: string };
 const blankCase = () => ({
   code: "",
   title: "",
@@ -210,6 +210,7 @@ export function UatPage() {
   const [selectedTest, setSelectedTest] = useState<number | null>(null);
   const [result, setResult] = useState<"PASS" | "FAIL" | "BLOCKED">("PASS");
   const [actualResult, setActualResult] = useState("");
+  const [workMinutes, setWorkMinutes] = useState("");
   const [comment, setComment] = useState("");
   const [failureReason, setFailureReason] = useState("");
   const [blockingReason, setBlockingReason] = useState("");
@@ -276,11 +277,11 @@ export function UatPage() {
   const executionIndex = selected?.tests.findIndex((test) => test.id === selectedTest) ?? -1;
   useEffect(() => {
     if (selectedTest === null) return;
-    window.sessionStorage.setItem(`uat-execution-draft:${selectedTest}`, JSON.stringify({ result, actualResult, comment, failureReason, blockingReason, severity, failureCategory }));
-  }, [selectedTest, result, actualResult, comment, failureReason, blockingReason, severity, failureCategory]);
+    window.sessionStorage.setItem(`uat-execution-draft:${selectedTest}`, JSON.stringify({ result, actualResult, comment, failureReason, blockingReason, severity, failureCategory, workMinutes }));
+  }, [selectedTest, result, actualResult, comment, failureReason, blockingReason, severity, failureCategory, workMinutes]);
   const saveExecutionDraft = () => {
     if (selectedTest === null) return;
-    window.sessionStorage.setItem(`uat-execution-draft:${selectedTest}`, JSON.stringify({ result, actualResult, comment, failureReason, blockingReason, severity, failureCategory }));
+    window.sessionStorage.setItem(`uat-execution-draft:${selectedTest}`, JSON.stringify({ result, actualResult, comment, failureReason, blockingReason, severity, failureCategory, workMinutes }));
   };
   const openExecution = (testId: number, quickResult?: "PASS" | "FAIL" | "BLOCKED") => {
     saveExecutionDraft();
@@ -290,6 +291,7 @@ export function UatPage() {
     setSelectedTest(testId);
     setResult(quickResult ?? draft?.result ?? "PASS");
     setActualResult(draft?.actualResult ?? "");
+    setWorkMinutes(draft?.workMinutes ?? "");
     setComment(draft?.comment ?? "");
     setFailureReason(draft?.failureReason ?? "");
     setBlockingReason(draft?.blockingReason ?? "");
@@ -317,6 +319,7 @@ export function UatPage() {
     action.mutate(() =>
       api.post(`/uat/cycle-tests/${selectedTest}/attempts`, {
         result,
+        work_minutes: workMinutes ? Number(workMinutes) : null,
         actual_result: result === "BLOCKED" ? blockingReason : actualResult,
         comment,
         failure_reason: result === "FAIL" ? failureReason : null,
@@ -812,6 +815,9 @@ export function UatPage() {
                                         BLOCKED
                                       </MenuItem>
                                     </TextField>
+                                    <TextField type="number" label="Minutes worked" value={workMinutes}
+                                      onChange={(event) => setWorkMinutes(event.target.value)}
+                                      slotProps={{ htmlInput: { min: 1, max: 1440, step: 1 } }} />
                                     {result !== "BLOCKED" && (
                                       <TextField
                                         required

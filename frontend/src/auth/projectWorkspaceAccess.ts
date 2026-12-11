@@ -64,6 +64,9 @@ export function isProjectWorkspaceRoute(pathname: string) {
 }
 
 export function isAllowedDeliveryRoute(pathname: string, hasPermission: (permission: string) => boolean) {
+  if (pathname.replace(/\/$/, "") === "/project-handovers" && hasPermission("project_handover.view")) {
+    return hasPermission(projectWorkspacePermission) || hasPermission(implementationWorkspacePermission);
+  }
   if (hasPermission(projectWorkspacePermission) && isProjectWorkspaceRoute(pathname)) return true;
   return hasPermission(implementationWorkspacePermission) && [
     implementationWorkspacePath, "/implementation-intake", "/implementation-analytics",

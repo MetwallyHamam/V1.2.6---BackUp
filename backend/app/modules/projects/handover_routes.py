@@ -248,6 +248,8 @@ def initialize(
     actor: User = Depends(require_permission("handover.prepare")),
 ) -> dict[str, Any]:
     project = _project(db, project_id, actor)
+    if project.kind == "INTERNAL":
+        raise ConflictError("INTERNAL_PROJECT_HANDOVER", "Internal projects do not require customer Support handover.")
     existing = db.scalar(
         select(ProjectSupportHandover).where(ProjectSupportHandover.project_id == project_id)
     )
@@ -623,7 +625,7 @@ def activate_support(
         "STABILIZATION",
         source="SUPPORT_HANDOVER",
     )
-    client = db.get(Client, project.client_id)
+    client = db.get(Client, project.client_id) if project.client_id is not None else None
     if client and client.support_started_at is None:
         client.support_started_at = server_today()
     _audit(

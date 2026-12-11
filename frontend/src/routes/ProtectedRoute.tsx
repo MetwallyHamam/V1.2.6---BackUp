@@ -2,17 +2,27 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { Box, CircularProgress, Stack, Typography } from '@mui/material'
 import { useAuth } from '../auth/AuthContext'
 import { deliveryWorkspaceLanding, isAllowedDeliveryRoute, preferredWorkspace } from '../auth/projectWorkspaceAccess'
+import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from '../auth/adminWorkspaceAccess'
+import { isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
 
 export function ProtectedRoute() {
   const { user, hasPermission, initializing, reconnecting } = useAuth()
   const location = useLocation()
   if (initializing) return <Box sx={{minHeight:'70vh',display:'grid',placeItems:'center'}}><Stack alignItems="center" gap={2}><CircularProgress aria-label="Restoring session"/><Typography>{reconnecting?'Connection interrupted. Retrying without signing you out…':'Restoring your session…'}</Typography></Stack></Box>
-  if (!user) return <Navigate to="/login" replace state={{ from: location }} />
-  if (user.require_password_change && location.pathname !== '/change-password') {
-    return <Navigate to="/change-password" replace />
+  const assistant = isSupportAssistantAppPath(location.pathname)
+  const loginPath = assistant ? `${supportAssistantAppPath}/login` : '/login'
+  const passwordPath = assistant ? `${supportAssistantAppPath}/change-password` : '/change-password'
+  if (!user) return <Navigate to={loginPath} replace state={{ from: location }} />
+  if (user.require_password_change && location.pathname !== passwordPath) {
+    return <Navigate to={passwordPath} replace />
   }
-  if (!user.require_password_change && location.pathname === '/change-password') {
-    return <Navigate to={user.user_type === 'CLIENT_PORTAL' ? '/portal' : '/'} replace />
+  if (!user.require_password_change && location.pathname === passwordPath) {
+    return <Navigate to={assistant ? supportAssistantAppPath : user.user_type === 'CLIENT_PORTAL' ? '/portal' : '/'} replace />
+  }
+  if (user.user_type === 'EMPLOYEE' && hasPermission(adminWorkspacePermission)) {
+    return isAdminWorkspaceRoute(location.pathname, hasPermission)
+      ? <Outlet />
+      : <Navigate to={adminWorkspacePath} replace />
   }
   const landing = deliveryWorkspaceLanding(user.user_type, hasPermission)
   if (user.user_type === 'EMPLOYEE' && ['/', '/home'].includes(location.pathname)) {

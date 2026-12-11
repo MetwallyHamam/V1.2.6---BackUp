@@ -1,13 +1,15 @@
 import { AccountTreeOutlined, ArrowBack, AssignmentOutlined, FactCheckOutlined, FolderOutlined, HistoryOutlined, HubOutlined, SpaceDashboardOutlined, TimelineOutlined, WarningAmberOutlined } from "@mui/icons-material";
 import { Alert, Avatar, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, NavLink, Outlet, useLocation, useOutletContext, useParams } from "react-router-dom";
+import { Link, Outlet, useOutletContext, useParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import { deliveryContractLabel, type DeliveryContractOption } from "../api/deliveryContractOptions";
 import { useAuth } from "../auth/AuthContext";
 import { implementationWorkspacePermission } from "../auth/projectWorkspaceAccess";
 import { ProjectCollaborationPanel } from "../components/ProjectCollaborationPanel";
 import { ProjectSupportHandoverPanel } from "../components/ProjectSupportHandoverPanel";
+import { ProjectViewLinks } from "../components/ProjectViewNav";
 
 export type Project = {
   id: number;
@@ -18,7 +20,8 @@ export type Project = {
   progress_percent: number;
   row_version: number;
   project_manager_user_id: number;
-  client_id?: number;
+  client_id?: number | null;
+  kind?: "CUSTOMER" | "INTERNAL";
   planned_end_date?: string | null;
   planned_start_date?: string | null;
   priority?: string;
@@ -27,7 +30,6 @@ export type Project = {
 
 export function ProjectWorkspacePage() {
   const { id } = useParams();
-  const { pathname } = useLocation();
   const { hasPermission, user } = useAuth();
   const [editing, setEditing] = useState(false);
   const project = useQuery({
@@ -39,31 +41,22 @@ export function ProjectWorkspacePage() {
     queryFn: async () => (await api.get<{ clients: { id: number; name: string }[]; managers: { id: number; name: string }[] }>("/projects/options")).data,
   });
   const root = `/projects/${id}`;
-  const groups = [
-    { label: "Overview", views: [
-      { path: "", label: "Overview", icon: <SpaceDashboardOutlined />, visible: true },
-    ] },
-    { label: "Plan", views: [
-      { path: "work-packages", label: "Work packages", icon: <AssignmentOutlined />, visible: true },
-      { path: "schedule", label: "Schedule", icon: <TimelineOutlined />, visible: true },
-      { path: "revisions", label: "Schedule revisions", icon: <HistoryOutlined />, visible: project.data?.status !== "DRAFT" },
-      { path: "register", label: "Risks and changes", icon: <WarningAmberOutlined />, visible: true },
-    ] },
-    { label: "Delivery", views: [
-      { path: "intake", label: "Intake decisions", icon: <AccountTreeOutlined />, visible: true },
-      { path: "execution", label: "Implementation", icon: <AssignmentOutlined />, visible: hasPermission("implementation.task.view") },
-      { path: "collaboration", label: "Collaboration", icon: <HubOutlined />, visible: hasPermission("cross_department.request.create") },
-    ] },
-    { label: "Handover", views: [
-      { path: "handover", label: "Support handover", icon: <FactCheckOutlined />, visible: hasPermission("handover.view") },
-    ] },
-  ].map((group) => ({ ...group, views: group.views.filter((view) => view.visible) }))
-    .filter((group) => group.views.length);
   const viewPath = (path: string) => path ? `${root}/${path}` : root;
-  const activeGroup = groups.find((group) => group.views.some((view) => viewPath(view.path) === pathname)) ?? groups[0];
+  const views = [
+    { path: "", label: "Overview", icon: <SpaceDashboardOutlined />, visible: true },
+    { path: "work-packages", label: "Work packages", icon: <AssignmentOutlined />, visible: true },
+    { path: "schedule", label: "Schedule", icon: <TimelineOutlined />, visible: true },
+    { path: "revisions", label: "Revisions", icon: <HistoryOutlined />, visible: project.data?.status !== "DRAFT" },
+    { path: "register", label: "Risks & changes", icon: <WarningAmberOutlined />, visible: true },
+    { path: "intake", label: "Intake", icon: <AccountTreeOutlined />, visible: true },
+    { path: "execution", label: "Implementation", icon: <AssignmentOutlined />, visible: hasPermission("implementation.task.view") },
+    { path: "collaboration", label: "Collaboration", icon: <HubOutlined />, visible: hasPermission("cross_department.request.create") },
+    { path: "handover", label: "Support handover", icon: <FactCheckOutlined />, visible: hasPermission("handover.view") },
+  ].filter((view) => view.visible).map((view) => ({ ...view, path: viewPath(view.path) }));
   const canEdit = hasPermission("project.manage")
     || (hasPermission("project.manage.assigned") && project.data?.project_manager_user_id === user?.id);
-  const clientName = options.data?.clients.find((client) => client.id === project.data?.client_id)?.name;
+  const clientName = project.data?.kind === "INTERNAL" ? "Internal" :
+    options.data?.clients.find((client) => client.id === project.data?.client_id)?.name;
   const managerName = options.data?.managers.find((manager) => manager.id === project.data?.project_manager_user_id)?.name;
   const status = project.data?.status;
   const nextAction = status === "DRAFT" && canEdit
@@ -81,7 +74,7 @@ export function ProjectWorkspacePage() {
       {project.isError && <Alert severity="error">{apiErrorMessage(project.error)}</Alert>}
       {project.data && (
         <>
-          <Box sx={{ minWidth: 0, borderBottom: 1, borderColor: "divider", pb: 2 }}>
+          <Paper variant="outlined" sx={{ minWidth: 0, p: { xs: 2, md: 2.5 }, borderRadius: 3 }}>
             <Stack gap={1.5}>
               <Button component={Link} to="/projects" startIcon={<ArrowBack />} size="small"
                 sx={{ alignSelf: "flex-start", textTransform: "none" }}>Project portfolio</Button>
@@ -101,21 +94,11 @@ export function ProjectWorkspacePage() {
                 {nextAction && <Button size="small" variant="contained" component={Link} to={viewPath(nextAction.path)}>{nextAction.label}</Button>}
               </Stack>
             </Stack>
-          </Box>
-          <Stack gap={1}>
-            <Stack component="nav" aria-label="Project sections" direction="row" flexWrap="wrap" gap={0.75}>
-              {groups.map((group) => <Button key={group.label} component={Link} to={viewPath(group.views[0].path)}
-                aria-current={group === activeGroup ? "true" : undefined}
-                variant={group === activeGroup ? "contained" : "text"} sx={{ textTransform: "none" }}>{group.label}</Button>)}
-            </Stack>
-            {activeGroup.views.length > 1 && <Stack component="nav" aria-label={`${activeGroup.label} views`}
-              direction="row" flexWrap="wrap" gap={0.5} sx={{ borderBottom: 1, borderColor: "divider", pb: 1 }}>
-              {activeGroup.views.map((view) => <Button key={view.path} component={NavLink} end to={viewPath(view.path)}
-                size="small" startIcon={view.icon} sx={{ textTransform: "none", color: "text.secondary",
-                  "&[aria-current=page]": { bgcolor: "action.selected", color: "primary.main", fontWeight: 750 } }}>{view.label}</Button>)}
-            </Stack>}
-          </Stack>
-          <Box sx={{ minWidth: 0 }}><Outlet context={project.data} /></Box>
+          </Paper>
+          <ProjectViewLinks label="Project views" views={views} />
+          <Paper variant="outlined" sx={{ minWidth: 0, borderRadius: 3, p: { xs: 1.5, md: 2.5 } }}>
+            <Outlet context={project.data} />
+          </Paper>
           {editing && canEdit && <ProjectEditDialog project={project.data} onClose={() => setEditing(false)} />}
         </>
       )}
@@ -241,9 +224,510 @@ function DeliverySubmissionCard({ project }: { project: Project }) {
   );
 }
 
+type DeliveryScope = {
+  id: number;
+  kind: "CUSTOMER" | "INTERNAL";
+  client_id: number | null;
+  branch_id: number | null;
+  product_id: number | null;
+  product_module_id: number | null;
+  environment_id: number | null;
+  installation_id: number | null;
+  contract_id?: number | null;
+  contract_number?: string | null;
+  contract_status?: string | null;
+  contract_start_date?: string | null;
+  contract_end_date?: string | null;
+  client_name?: string | null;
+  branch_name?: string | null;
+  product_name?: string | null;
+  product_module_name?: string | null;
+  environment_name?: string | null;
+  installation_name?: string | null;
+};
+
+type ScopeOption = { id: number; name: string };
+type ScopeOptions = {
+  branch_required: boolean;
+  clients: ScopeOption[];
+  branches: (ScopeOption & { client_id: number })[];
+  products: ScopeOption[];
+  modules: (ScopeOption & { product_id: number })[];
+  environments: ScopeOption[];
+  installations: (ScopeOption & {
+    client_id: number;
+    branch_id: number | null;
+    product_id: number;
+    product_module_id: number | null;
+    environment_id: number;
+  })[];
+};
+
+function AddDeliveryScopeDialog({ projectId, onClose }: { projectId: number; onClose: () => void }) {
+  const cache = useQueryClient();
+  const path = `/projects/${projectId}/delivery-scopes`;
+  const options = useQuery({
+    queryKey: ["project-delivery-scope-options", projectId],
+    queryFn: async ({ signal }) => (await api.get<ScopeOptions>(`${path}/options`, { signal })).data,
+  });
+  const [form, setForm] = useState({
+    client_id: "", installation_id: "", branch_id: "", product_id: "", product_module_id: "", environment_id: "",
+  });
+  const add = useMutation({
+    mutationFn: () => api.post(path, {
+      client_id: Number(form.client_id),
+      installation_id: form.installation_id ? Number(form.installation_id) : null,
+      branch_id: form.branch_id ? Number(form.branch_id) : null,
+      product_id: form.product_id ? Number(form.product_id) : null,
+      product_module_id: form.product_module_id ? Number(form.product_module_id) : null,
+      environment_id: form.environment_id ? Number(form.environment_id) : null,
+    }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["project-delivery-scopes", projectId] });
+      onClose();
+    },
+  });
+  const fields: {
+    key: keyof typeof form;
+    label: string;
+    choices?: ScopeOption[];
+    required?: boolean;
+    disabled?: boolean;
+  }[] = [
+    { key: "client_id", label: "Customer", choices: options.data?.clients, required: true },
+    { key: "installation_id", label: "Installation", disabled: !form.client_id,
+      choices: options.data?.installations.filter((row) =>
+        String(row.client_id) === form.client_id
+        && (row.branch_id === null || options.data?.branches.some((branch) => branch.id === row.branch_id && branch.client_id === row.client_id))
+        && options.data?.products.some((product) => product.id === row.product_id)
+        && (row.product_module_id === null || options.data?.modules.some((module) => module.id === row.product_module_id && module.product_id === row.product_id))
+        && options.data?.environments.some((environment) => environment.id === row.environment_id)) },
+    { key: "branch_id", label: "Branch", choices: options.data?.branches.filter((row) => String(row.client_id) === form.client_id),
+      required: options.data?.branch_required, disabled: !form.client_id },
+    { key: "product_id", label: "Product", choices: options.data?.products },
+    { key: "product_module_id", label: "Module", choices: options.data?.modules.filter((row) => String(row.product_id) === form.product_id),
+      disabled: !form.product_id },
+    { key: "environment_id", label: "Environment", choices: options.data?.environments },
+  ];
+  return (
+    <Dialog open fullWidth maxWidth="sm" onClose={() => !add.isPending && onClose()}>
+      <DialogTitle>Add delivery scope</DialogTitle>
+      <DialogContent>
+        {options.isPending && <LinearProgress aria-label="Loading delivery scope options" />}
+        {options.isError && <Alert severity="error" action={<Button onClick={() => void options.refetch()}>Retry</Button>}>
+          {apiErrorMessage(options.error)}
+        </Alert>}
+        {options.data && (
+          <Stack gap={2} mt={1} component="form" id="add-delivery-scope" onSubmit={(event) => {
+            event.preventDefault();
+            if (!add.isPending) add.mutate();
+          }}>
+            {add.isError && <Alert severity="error">{apiErrorMessage(add.error)}</Alert>}
+            {options.data.clients.length === 0 && <Alert severity="info">No eligible customers are available.</Alert>}
+            {fields.map(({ key, label, choices, required, disabled }) => (
+              <TextField key={key} select label={label} value={form[key]} required={required}
+                disabled={disabled || add.isPending || Boolean(
+                  form.installation_id && key !== "client_id" && key !== "installation_id"
+                )}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  const installation = key === "installation_id"
+                    ? options.data.installations.find((row) => String(row.id) === value)
+                    : undefined;
+                  setForm((previous) => ({
+                    ...previous, [key]: value,
+                    ...(key === "client_id" ? { branch_id: "", installation_id: "" } : {}),
+                    ...(key === "product_id" ? { product_module_id: "" } : {}),
+                    ...(installation ? {
+                      branch_id: installation.branch_id === null ? "" : String(installation.branch_id),
+                      product_id: String(installation.product_id),
+                      product_module_id: installation.product_module_id === null ? "" : String(installation.product_module_id),
+                      environment_id: String(installation.environment_id),
+                    } : {}),
+                  }));
+                }}>
+                <MenuItem value="">{required ? "Select" : "None"}</MenuItem>
+                {choices?.map((row) => <MenuItem key={row.id} value={String(row.id)}>{row.name}</MenuItem>)}
+              </TextField>
+            ))}
+          </Stack>
+        )}
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={add.isPending} onClick={onClose}>Cancel</Button>
+        <Button type="submit" form="add-delivery-scope" variant="contained"
+          disabled={options.isError || !form.client_id || Boolean(options.data?.branch_required && !form.branch_id) || add.isPending}>
+          {add.isPending ? "Adding…" : "Add scope"}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function DeliveryContractDialog({ projectId, scope, onClose }: {
+  projectId: number;
+  scope: DeliveryScope;
+  onClose: () => void;
+}) {
+  const path = `/projects/${projectId}/delivery-scopes/${scope.id}`;
+  const [contractId, setContractId] = useState(String(scope.contract_id ?? ""));
+  const [creating, setCreating] = useState(false);
+  const [draft, setDraft] = useState({
+    contract_number: "", name: "", contract_type_id: "", calendar_id: "", start_date: "", end_date: "",
+    sla_policy_id: "", renewal_owner_user_id: "",
+  });
+  const cache = useQueryClient();
+  const options = useQuery({
+    queryKey: ["project-delivery-contract-options", projectId, scope.id],
+    queryFn: async ({ signal }) => (await api.get<DeliveryContractOption[]>(`${path}/contract-options`, { signal })).data,
+  });
+  const types = useQuery({
+    queryKey: ["contract-types", "active"],
+    queryFn: async ({ signal }) => (await api.get<(ScopeOption & { code?: string })[]>("/contract-types", {
+      signal, params: { active_only: true },
+    })).data,
+    enabled: creating,
+  });
+  const calendars = useQuery({
+    queryKey: ["business-calendars"],
+    queryFn: async ({ signal }) => (await api.get<ScopeOption[]>("/business-calendars", { signal })).data,
+    enabled: creating,
+  });
+  const warrantyDraft = creating && types.data?.find((type) => String(type.id) === draft.contract_type_id)?.code === "WARRANTY";
+  const warrantyOptions = useQuery({
+    queryKey: ["delivery-warranty-draft-options", projectId, scope.id],
+    enabled: warrantyDraft,
+    queryFn: async ({ signal }) => (await api.get<{
+      dates: { start_date: string; end_date: string } | null;
+      owners: ScopeOption[];
+    }>(`${path}/warranty-draft-options`, { signal })).data,
+  });
+  const warrantySlas = useQuery({
+    queryKey: ["delivery-warranty-sla-options"],
+    enabled: warrantyDraft,
+    queryFn: async ({ signal }) => (await api.get<(ScopeOption & { is_active: boolean; targets: unknown[] })[]>(
+      "/sla-policies", { signal },
+    )).data.filter((policy) => policy.is_active && policy.targets.length > 0),
+  });
+  const startDate = draft.start_date || (warrantyDraft ? warrantyOptions.data?.dates?.start_date ?? "" : "");
+  const endDate = draft.end_date || (warrantyDraft ? warrantyOptions.data?.dates?.end_date ?? "" : "");
+  const save = useMutation({
+    mutationFn: async () => {
+      const expected_contract_id = scope.contract_id ?? null;
+      if (creating) {
+        const { sla_policy_id, renewal_owner_user_id, ...terms } = draft;
+        await api.post(`${path}/contract-draft`, {
+          ...terms,
+          ...(warrantyDraft && sla_policy_id ? { sla_policy_id: Number(sla_policy_id) } : {}),
+          ...(warrantyDraft && renewal_owner_user_id ? { renewal_owner_user_id: Number(renewal_owner_user_id) } : {}),
+          start_date: startDate,
+          end_date: endDate,
+          contract_type_id: Number(draft.contract_type_id),
+          calendar_id: Number(draft.calendar_id),
+          expected_contract_id,
+        });
+      } else {
+        await api.put(`${path}/contract`, {
+          contract_id: contractId ? Number(contractId) : null,
+          expected_contract_id,
+        });
+      }
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["project-delivery-scopes", projectId] }),
+        cache.invalidateQueries({ queryKey: ["contract-unassigned-delivery-scopes"] }),
+        cache.invalidateQueries({ queryKey: ["project-delivery-contract-options", projectId, scope.id] }),
+        ...(creating ? [cache.invalidateQueries({ queryKey: ["contracts"] })] : []),
+      ]);
+      onClose();
+    },
+  });
+  const currentUnavailable = scope.contract_id != null && !options.data?.some(
+    (contract) => contract.id === scope.contract_id,
+  );
+  return (
+    <Dialog open onClose={save.isPending ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>{creating ? "Create delivery contract draft" : "Assign delivery contract"}</DialogTitle>
+      <DialogContent>
+        <Stack gap={2} pt={1}>
+          <Typography>{scope.client_name}{scope.branch_name ? ` · ${scope.branch_name}` : ""}</Typography>
+          {!creating && options.isPending && <LinearProgress aria-label="Loading contracts" />}
+          {!creating && options.isError && <Alert severity="error" action={
+            <Button color="inherit" onClick={() => void options.refetch()}>Retry</Button>
+          }>{apiErrorMessage(options.error)}</Alert>}
+          {save.isError && <Alert severity="error">{apiErrorMessage(save.error)}</Alert>}
+          {creating ? <>
+            <Typography variant="body2" color="text.secondary">
+              Coverage will use this delivery scope, including its branch, product, module, and environment.
+            </Typography>
+            {(types.isPending || calendars.isPending) && <LinearProgress aria-label="Loading draft options" />}
+            {(types.isError || calendars.isError) && <Alert severity="error" action={
+              <Button color="inherit" onClick={() => { void types.refetch(); void calendars.refetch(); }}>Retry</Button>
+            }>{apiErrorMessage(types.error ?? calendars.error)}</Alert>}
+            <TextField label="Contract number" value={draft.contract_number} disabled={save.isPending}
+              onChange={(event) => setDraft({ ...draft, contract_number: event.target.value })} />
+            <TextField label="Contract name" value={draft.name} disabled={save.isPending}
+              onChange={(event) => setDraft({ ...draft, name: event.target.value })} />
+            <TextField select label="Contract type" value={draft.contract_type_id} disabled={save.isPending || !types.data?.length}
+              onChange={(event) => setDraft({ ...draft, contract_type_id: event.target.value })}>
+              <MenuItem value="" disabled>Select a type</MenuItem>
+              {types.data?.map((item) => <MenuItem key={item.id} value={String(item.id)}>{item.name}</MenuItem>)}
+            </TextField>
+            <TextField select label="Business calendar" value={draft.calendar_id} disabled={save.isPending || !calendars.data?.length}
+              onChange={(event) => setDraft({ ...draft, calendar_id: event.target.value })}>
+              <MenuItem value="" disabled>Select a calendar</MenuItem>
+              {calendars.data?.map((item) => <MenuItem key={item.id} value={String(item.id)}>{item.name}</MenuItem>)}
+            </TextField>
+            <Stack direction={{ xs: "column", sm: "row" }} gap={2}>
+              <TextField fullWidth type="date" label="Start date" value={startDate} disabled={save.isPending}
+                slotProps={{ inputLabel: { shrink: true } }}
+                onChange={(event) => setDraft({ ...draft, start_date: event.target.value })} />
+              <TextField fullWidth type="date" label="End date" value={endDate} disabled={save.isPending}
+                slotProps={{ inputLabel: { shrink: true } }}
+                onChange={(event) => setDraft({ ...draft, end_date: event.target.value })} />
+            </Stack>
+            {warrantyDraft && <>
+              {(warrantyOptions.isPending || warrantySlas.isPending) && <LinearProgress aria-label="Loading Warranty terms" />}
+              {(warrantyOptions.isError || warrantySlas.isError) && <Alert severity="error" action={
+                <Button color="inherit" onClick={() => { void warrantyOptions.refetch(); void warrantySlas.refetch(); }}>Retry</Button>
+              }>{apiErrorMessage(warrantyOptions.error ?? warrantySlas.error)}</Alert>}
+              <TextField select label="Warranty SLA" value={draft.sla_policy_id}
+                disabled={save.isPending || !warrantySlas.data}
+                onChange={(event) => setDraft({ ...draft, sla_policy_id: event.target.value })}>
+                <MenuItem value="">Assign SLA later</MenuItem>
+                {warrantySlas.data?.map((policy) => <MenuItem key={policy.id} value={String(policy.id)}>{policy.name}</MenuItem>)}
+              </TextField>
+              <TextField select label="Renewal owner" value={draft.renewal_owner_user_id}
+                disabled={save.isPending || !warrantyOptions.data}
+                onChange={(event) => setDraft({ ...draft, renewal_owner_user_id: event.target.value })}>
+                <MenuItem value="">Assign owner later</MenuItem>
+                {warrantyOptions.data?.owners.map((owner) => <MenuItem key={owner.id} value={String(owner.id)}>{owner.name}</MenuItem>)}
+              </TextField>
+            </>}
+          </> : <TextField select label="Contract" value={contractId} onChange={(event) => setContractId(event.target.value)}
+            disabled={options.isPending || save.isPending}
+            helperText="A draft records the planned assignment. Coverage starts when the contract is approved and effective.">
+            <MenuItem value="">Assign later</MenuItem>
+            {currentUnavailable && <MenuItem value={String(scope.contract_id)} disabled>
+              Current contract #{scope.contract_id}
+            </MenuItem>}
+            {options.data?.map((contract) => <MenuItem key={contract.id} value={String(contract.id)} sx={{ whiteSpace: "normal" }}>
+              {deliveryContractLabel(contract)}
+            </MenuItem>)}
+          </TextField>}
+          {!creating && contractId && (
+            <Button component={Link} to={`/contracts?contract_id=${contractId}&tab=coverage`}
+              sx={{ alignSelf: "flex-start" }}>
+              Review contract coverage
+            </Button>
+          )}
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button sx={{ mr: "auto" }} disabled={save.isPending} onClick={() => {
+          save.reset();
+          setCreating(!creating);
+        }}>{creating ? "Use existing contract" : "Create new draft"}</Button>
+        <Button onClick={onClose} disabled={save.isPending}>Cancel</Button>
+        <Button variant="contained" onClick={() => save.mutate()} disabled={
+          save.isPending || (creating ? (
+            draft.contract_number.trim().length < 2 || draft.name.trim().length < 2 ||
+            !draft.contract_type_id || !draft.calendar_id || !startDate || endDate <= startDate
+          ) : contractId === String(scope.contract_id ?? ""))
+        }>{creating ? "Create and link draft" : "Save"}</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function CoverageRequestDialog({ projectId, scope, onClose }: {
+  projectId: number;
+  scope: DeliveryScope;
+  onClose: () => void;
+}) {
+  const path = `/projects/${projectId}/delivery-scopes/${scope.id}`;
+  const [contractId, setContractId] = useState("");
+  const [effectiveFrom, setEffectiveFrom] = useState("");
+  const [reason, setReason] = useState("");
+  const cache = useQueryClient();
+  const options = useQuery({
+    queryKey: ["project-delivery-contract-options", projectId, scope.id],
+    queryFn: async ({ signal }) => (await api.get<DeliveryContractOption[]>(`${path}/contract-options`, { signal })).data,
+  });
+  const requests = useQuery({
+    queryKey: ["project-delivery-coverage-requests", projectId, scope.id],
+    queryFn: async ({ signal }) => (await api.get<{
+      id: number; status: string; contract_number: string; requested_effective_from: string;
+      applied_effective_from: string | null; reason: string; review_note: string | null;
+    }[]>(`${path}/coverage-requests`, { signal })).data,
+  });
+  const submit = useMutation({
+    mutationFn: () => api.post(`${path}/coverage-requests`, {
+      contract_id: Number(contractId), effective_from: effectiveFrom, reason: reason.trim(),
+    }),
+    onSuccess: async () => {
+      setContractId("");
+      setEffectiveFrom("");
+      setReason("");
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["project-delivery-coverage-requests", projectId, scope.id] }),
+        cache.invalidateQueries({ queryKey: ["contract-delivery-coverage-requests"] }),
+      ]);
+    },
+  });
+  const active = (options.data ?? []).filter((item) => item.status === "ACTIVE");
+  const selected = active.find((item) => String(item.id) === contractId);
+  return (
+    <Dialog open onClose={submit.isPending ? undefined : onClose} fullWidth maxWidth="sm">
+      <DialogTitle>Delivery coverage requests</DialogTitle>
+      <DialogContent>
+        <Stack gap={2} pt={1}>
+          <Typography variant="body2">
+            Request a coverage change for {scope.client_name ?? "the selected client"}
+            {scope.branch_name ? ` · ${scope.branch_name}` : ""}
+            {scope.product_name ? ` · ${scope.product_name}` : ""}.
+          </Typography>
+          {(options.isPending || requests.isPending) && <LinearProgress aria-label="Loading coverage requests" />}
+          {(options.isError || requests.isError || submit.isError) && (
+            <Alert severity="error">{apiErrorMessage(options.error ?? requests.error ?? submit.error)}</Alert>
+          )}
+          {requests.data?.map((request) => (
+            <Paper key={request.id} variant="outlined" sx={{ p: 1.5 }}>
+              <Typography fontWeight={700}>{request.contract_number} · {request.status}</Typography>
+              <Typography variant="body2">Effective from {request.applied_effective_from ?? request.requested_effective_from}</Typography>
+              <Typography variant="body2">{request.reason}</Typography>
+              {request.review_note && <Typography variant="body2" color="text.secondary">{request.review_note}</Typography>}
+            </Paper>
+          ))}
+          {submit.isSuccess && <Alert severity="success">Request sent to Contracts for review.</Alert>}
+          <TextField select label="Contract to amend" value={contractId} disabled={submit.isPending || !active.length}
+            onChange={(event) => { setContractId(event.target.value); setEffectiveFrom(""); }}>
+            <MenuItem value="" disabled>Select an active contract</MenuItem>
+            {active.map((item) => <MenuItem key={item.id} value={String(item.id)} sx={{ whiteSpace: "normal" }}>
+              {deliveryContractLabel(item)}
+            </MenuItem>)}
+          </TextField>
+          <TextField type="date" label="Requested effective date" value={effectiveFrom} disabled={submit.isPending || !selected}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: selected?.start_date, max: selected?.end_date } }}
+            onChange={(event) => setEffectiveFrom(event.target.value)} />
+          <TextField label="Reason for coverage change" multiline minRows={2} value={reason} disabled={submit.isPending}
+            slotProps={{ htmlInput: { maxLength: 1000 } }} onChange={(event) => setReason(event.target.value)} />
+        </Stack>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onClose} disabled={submit.isPending}>Close</Button>
+        <Button variant="contained" onClick={() => submit.mutate()} disabled={submit.isPending || !selected
+          || !effectiveFrom || effectiveFrom < selected.start_date || effectiveFrom > selected.end_date
+          || reason.trim().length < 5}>Submit for review</Button>
+      </DialogActions>
+    </Dialog>
+  );
+}
+
+function ProjectDeliveryScopes({ projectId, canAdd }: { projectId: number; canAdd: boolean }) {
+  const { hasPermission } = useAuth();
+  const [adding, setAdding] = useState(false);
+  const [assigning, setAssigning] = useState<DeliveryScope | null>(null);
+  const [requestingCoverage, setRequestingCoverage] = useState<DeliveryScope | null>(null);
+  const canViewContract = hasPermission("contract.view");
+  const canAssignContract = canAdd && canViewContract && hasPermission("contract.manage");
+  const pageSize = 25;
+  const scopes = useInfiniteQuery({
+    queryKey: ["project-delivery-scopes", projectId],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam, signal }) => (await api.get<DeliveryScope[]>(
+      `/projects/${projectId}/delivery-scopes`,
+      { params: { after_id: pageParam, limit: pageSize }, signal },
+    )).data,
+    getNextPageParam: (page) => page.length === pageSize ? page.at(-1)?.id : undefined,
+  });
+  const rows = scopes.data?.pages.flat() ?? [];
+  return (
+    <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, borderRadius: 3 }}>
+      <Stack gap={1.5}>
+        <Stack direction="row" gap={1} justifyContent="space-between" alignItems="center" flexWrap="wrap">
+          <Typography component="h2" variant="h6" fontWeight={750}>Delivery scopes</Typography>
+          {canAdd && <Button size="small" onClick={() => setAdding(true)}>Add scope</Button>}
+        </Stack>
+        {adding && canAdd && <AddDeliveryScopeDialog projectId={projectId} onClose={() => setAdding(false)} />}
+        {assigning && canAssignContract && <DeliveryContractDialog
+          projectId={projectId} scope={assigning} onClose={() => setAssigning(null)}
+        />}
+        {requestingCoverage && canAdd && canViewContract && <CoverageRequestDialog
+          projectId={projectId} scope={requestingCoverage} onClose={() => setRequestingCoverage(null)}
+        />}
+        {scopes.isPending && <LinearProgress aria-label="Loading delivery scopes" />}
+        {scopes.isError && (
+          <Alert severity="error" action={
+            <Button color="inherit" size="small" onClick={() => void (
+              scopes.isFetchNextPageError ? scopes.fetchNextPage() : scopes.refetch()
+            )}>Retry</Button>
+          }>{apiErrorMessage(scopes.error)}</Alert>
+        )}
+        {scopes.isSuccess && rows.length === 0 && (
+          <Typography color="text.secondary">There are no delivery scopes available to you for this project.</Typography>
+        )}
+        {rows.length > 0 && (
+          <Stack component="ul" gap={1} sx={{ m: 0, pl: 3 }}>
+            {rows.map((scope) => {
+              const details = [
+                ["Branch", scope.branch_id, scope.branch_name],
+                ["Product", scope.product_id, scope.product_name],
+                ["Module", scope.product_module_id, scope.product_module_name],
+                ["Environment", scope.environment_id, scope.environment_name],
+                ["Installation", scope.installation_id, scope.installation_name],
+              ].filter(([, id]) => id !== null).map(([label, id, name]) => `${label}: ${name ?? "#" + id}`);
+              return (
+                <Box component="li" key={scope.id}>
+                  <Typography variant="body2" fontWeight={700}>
+                    {scope.kind === "INTERNAL" ? "Internal delivery" : scope.client_name ?? `Customer #${scope.client_id}`}
+                  </Typography>
+                  {details.length > 0 && (
+                    <Typography variant="body2" color="text.secondary">{details.join(" · ")}</Typography>
+                  )}
+                  {scope.kind === "CUSTOMER" && canViewContract && (
+                    <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+                      <Typography variant="body2">
+                        {scope.contract_id == null ? "Contract pending" : <>
+                          <Link to={`/contracts?contract_id=${scope.contract_id}`}>
+                            {scope.contract_number ?? `Contract #${scope.contract_id}`}
+                          </Link>
+                          {scope.contract_status ? ` · ${scope.contract_status}` : ""}
+                          {scope.contract_start_date && scope.contract_end_date
+                            ? ` · ${scope.contract_start_date} – ${scope.contract_end_date}` : ""}
+                        </>}
+                      </Typography>
+                      {canAssignContract && <Button size="small" onClick={() => setAssigning(scope)}>
+                        {scope.contract_id == null ? "Assign contract" : "Change contract"}
+                      </Button>}
+                      {canAdd && <Button size="small" onClick={() => setRequestingCoverage(scope)}>
+                        Coverage requests
+                      </Button>}
+                    </Stack>
+                  )}
+                </Box>
+              );
+            })}
+          </Stack>
+        )}
+        {scopes.hasNextPage && !scopes.isFetchNextPageError && (
+          <Button size="small" sx={{ alignSelf: "flex-start" }} disabled={scopes.isFetching}
+            onClick={() => void scopes.fetchNextPage()}>
+            {scopes.isFetchingNextPage ? "Loading more scopes…" : "Load more scopes"}
+          </Button>
+        )}
+      </Stack>
+    </Paper>
+  );
+}
+
 export function ProjectWorkspaceOverview() {
   const project = useOutletContext<Project>();
-  const { hasPermission } = useAuth();
+  const { hasPermission, user } = useAuth();
+  const canAddScope = project.kind !== "INTERNAL" && user?.user_type === "EMPLOYEE" && hasPermission("client.view")
+    && (hasPermission("project.manage")
+      || (hasPermission("project.manage.assigned") && project.project_manager_user_id === user.id));
   const plan = useQuery({
     queryKey: ["project-plan", String(project.id)],
     queryFn: async () => (await api.get<{
@@ -301,6 +785,7 @@ export function ProjectWorkspaceOverview() {
         <Typography component="h2" variant="h6" fontWeight={750} gutterBottom>Project brief</Typography>
         <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{project.description}</Typography>
       </Paper>}
+      <ProjectDeliveryScopes key={project.id} projectId={project.id} canAdd={canAddScope} />
     </Stack>
   );
 }
@@ -359,7 +844,10 @@ export function ProjectWorkspaceIntake() {
   return (
     <Stack spacing={2}>
       <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1}>
-        <Typography component="h2" variant="h6">Implementation intake decisions</Typography>
+        <Box>
+          <Typography component="h2" variant="h6" fontWeight={750}>Implementation intake decisions</Typography>
+          <Typography variant="body2" color="text.secondary">Review acceptance, returned requests, and revised delivery windows.</Typography>
+        </Box>
         {hasPermission(implementationWorkspacePermission) && hasPermission("project.assignment.respond") && (
           <Button component={Link} to={`/implementation-intake?project=${id}`}>Open Implementation inbox</Button>
         )}
@@ -368,11 +856,11 @@ export function ProjectWorkspaceIntake() {
       {plan.isError && <Alert severity="error">{apiErrorMessage(plan.error)}</Alert>}
       {plan.isSuccess && !requests.length && <Alert severity="info">No intake requests for this project.</Alert>}
       {requests.map((request) => (
-        <Paper key={request.id} variant="outlined" sx={{ p: 2 }}>
+        <Paper key={request.id} variant="outlined" sx={{ p: 2, borderRadius: 2.5 }}>
           <Stack spacing={1}>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
               <Typography component="h3" variant="subtitle1">Request #{request.id}</Typography>
-              <Chip size="small" label={request.status.replaceAll("_", " ")} />
+              <Chip size="small" label={request.status.replaceAll("_", " ")} color={request.status === "PENDING" ? "info" : "default"} />
             </Stack>
             <Typography variant="body2">Submitted {new Date(request.created_at).toLocaleString()}</Typography>
             {(request.requested_start_date || request.requested_end_date) && (
@@ -416,6 +904,11 @@ export function ProjectWorkspaceIntake() {
 
 export function ProjectWorkspaceHandover() {
   const project = useOutletContext<Project>();
+  const { hasPermission, user } = useAuth();
+  const canManageScope = project.kind !== "INTERNAL" && user?.user_type === "EMPLOYEE"
+    && hasPermission("client.view")
+    && (hasPermission("project.manage")
+      || (hasPermission("project.manage.assigned") && project.project_manager_user_id === user.id));
   const client = useQueryClient();
   const [department, setDepartment] = useState("");
   const key = ["project-handover-routing", project.id];
@@ -465,6 +958,9 @@ export function ProjectWorkspaceHandover() {
           )}
         </Stack>
       </Paper>
+      {project.kind !== "INTERNAL" && hasPermission("contract.view") && (
+        <ProjectDeliveryScopes projectId={project.id} canAdd={canManageScope} />
+      )}
       <ProjectSupportHandoverPanel projectId={project.id} projectStatus={project.status} projectVersion={project.row_version} />
     </Stack>
   );

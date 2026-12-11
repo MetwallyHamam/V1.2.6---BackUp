@@ -1,12 +1,12 @@
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.clock import server_now
+from app.core.clock import server_now, server_today
 from app.core.exceptions import AuthorizationError, NotFoundError
 from app.modules.clients.models import Account, Organization, SupportTeam, SupportTeamMember
 from app.modules.customer_structure.policies import resolve_client
@@ -22,12 +22,16 @@ from app.modules.projects.analytics_schemas import (
     KpiDrilldownRead,
     KpiDrilldownRow,
     KpiProjectionRead,
+    ProjectEffortBucket,
+    ProjectEffortRead,
+    ProjectEffortRow,
     SupportReadinessQueueItem,
     SupportReadinessQueueRead,
 )
 from app.modules.projects.models import (
     CompanyProject,
     CrossDepartmentRequest,
+    ProjectAssignmentRequest,
     ProjectDepartment,
     ProjectHandoverItem,
     ProjectHandoverResidualItem,
@@ -125,6 +129,8 @@ def _authorized_projects(
             raise AuthorizationError(details={"requested_user_id": filters.user_id})
 
     statement = select(CompanyProject).where(CompanyProject.is_active == true())
+    if domain == "SUPPORT_READINESS":
+        statement = statement.where(CompanyProject.client_id.is_not(None))
     if filters.account_id is not None:
         statement = statement.where(CompanyProject.account_id == filters.account_id)
     if filters.organization_id is not None:
@@ -157,6 +163,8 @@ def _authorized_projects(
         allowed_project_ids = {project_id for project_id, _ in project_department_pairs}
         if domain == "SUPPORT_READINESS":
             for project in projects:
+                if project.client_id is None:
+                    continue
                 _, assignments = resolve_client(db, project.client_id)
                 if any(item.department_id in requested_departments for item in assignments):
                     allowed_project_ids.add(project.id)
@@ -228,6 +236,8 @@ def support_readiness_queue(
     items: list[SupportReadinessQueueItem] = []
     for handover in handovers:
         project = project_map[handover.project_id]
+        if project.client_id is None:
+            continue
         required_items = list(
             db.scalars(
                 select(ProjectHandoverItem)
@@ -631,6 +641,77 @@ def projection(
         generated_at=server_now(),
         scope=scope,
         metrics=[_calculate(db, item, projects, filters).projection for item in definitions],
+    )
+
+
+def project_effort(db: Session, actor: User, filters: ProjectionFilters) -> ProjectEffortRead:
+    projects, scope = _authorized_projects(db, actor, "PROJECT", filters)
+    start_at, end_at = _date_bounds(filters)
+    rows = {
+        project.id: ProjectEffortRow(
+            id=project.id,
+            project_number=project.project_number,
+            name=project.name,
+            status=project.status,
+            health=project.health,
+            progress_percent=project.progress_percent,
+            planned_end_date=project.planned_end_date,
+            project_manager_user_id=project.project_manager_user_id,
+            owning_department_id=project.owning_department_id,
+            opened_in_period=filters.period_start <= project.created_at.date() <= filters.period_end,
+            completed_in_period=(
+                project.status == "COMPLETED" and project.actual_end_date is not None
+                and filters.period_start <= project.actual_end_date <= filters.period_end
+            ),
+        )
+        for project in projects
+    }
+    weeks: dict[date, ProjectEffortBucket] = {}
+    week_start = filters.period_start - timedelta(days=filters.period_start.weekday())
+    while week_start <= filters.period_end:
+        weeks[week_start] = ProjectEffortBucket(week_start=week_start)
+        week_start += timedelta(days=7)
+
+    if rows:
+        logs = select(
+            ProjectTask.project_id, ProjectWorkLog.started_at, ProjectWorkLog.duration_minutes, User.department_id,
+        ).select_from(ProjectWorkLog).join(
+            ProjectTask, ProjectTask.id == ProjectWorkLog.task_id,
+        ).join(User, User.id == ProjectWorkLog.user_id).where(
+            ProjectTask.project_id.in_(rows),
+            ProjectWorkLog.started_at.between(start_at, end_at),
+            ProjectWorkLog.ended_at.is_not(None),
+            ProjectWorkLog.duration_minutes > 0,
+        )
+        for project_id, started_at, minutes, department_id in db.execute(logs.execution_options(yield_per=1000)):
+            project_row = rows[project_id]
+            day = started_at.astimezone(UTC).date() if started_at.tzinfo else started_at.date()
+            bucket = weeks[day - timedelta(days=day.weekday())]
+            project_row.minutes += minutes
+            if department_id is None:
+                project_row.unknown_department_minutes += minutes
+                bucket.unknown_department_minutes += minutes
+            elif department_id == project_row.owning_department_id:
+                project_row.owning_department_minutes += minutes
+                bucket.owning_department_minutes += minutes
+            else:
+                project_row.other_department_minutes += minutes
+                bucket.other_department_minutes += minutes
+
+        requests = select(ProjectAssignmentRequest.project_id, func.count()).where(
+            ProjectAssignmentRequest.project_id.in_(rows),
+            ProjectAssignmentRequest.created_at.between(start_at, end_at),
+        ).group_by(ProjectAssignmentRequest.project_id)
+        for project_id, count in db.execute(requests):
+            rows[project_id].intake_requests_sent = count
+
+    return ProjectEffortRead(
+        period_start=filters.period_start,
+        period_end=filters.period_end,
+        snapshot_date=server_today(),
+        scope=scope,
+        projects=list(rows.values()),
+        weeks=list(weeks.values()),
     )
 
 

@@ -169,7 +169,8 @@ BEGIN
     FROM matching_contracts mc
     JOIN contracts c ON c.id = mc.id
     OUTER APPLY (
-        SELECT STRING_AGG(named.name, N', ') WITHIN GROUP (ORDER BY named.name) AS client_names
+        SELECT STRING_AGG(CONVERT(nvarchar(max), named.name), N', ')
+            WITHIN GROUP (ORDER BY named.name) AS client_names
         FROM (
             SELECT cl.name FROM clients cl WHERE cl.id = c.client_id
             UNION
@@ -178,7 +179,8 @@ BEGIN
         ) named
     ) clients
     OUTER APPLY (
-        SELECT STRING_AGG(named.name, N', ') WITHIN GROUP (ORDER BY named.name) AS product_names
+        SELECT STRING_AGG(CONVERT(nvarchar(max), named.name), N', ')
+            WITHIN GROUP (ORDER BY named.name) AS product_names
         FROM (
             SELECT DISTINCT p.name
             FROM contract_coverages cc JOIN products p ON p.id = cc.product_id

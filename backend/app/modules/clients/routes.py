@@ -1,16 +1,19 @@
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.dependencies import require_any_permission, require_permission
-from app.core.clock import server_now
+from app.core.clock import server_now, server_today
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.base import Base
@@ -31,6 +34,7 @@ from app.modules.clients.models import (
     ClientInstallation,
     ClientLocation,
     ClientStatus,
+    ClientWorkActivity,
     Contact,
     ContactClientLink,
     Country,
@@ -111,9 +115,11 @@ from app.modules.clients.schemas import (
     VendorCreate,
     VendorRead,
     VendorUpdate,
+    WorkCategory,
 )
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
+from app.modules.clients.working_hours import WorkingHourCategory, client_working_hours, working_hours_for_period
 
 router = APIRouter(prefix="/clients", tags=["clients"])
 catalog_router = APIRouter(tags=["CRM catalogs"])
@@ -391,7 +397,7 @@ def list_clients(
     if search:
         term = f"%{search.strip()}%"
         statement = statement.where(or_(Client.code.like(term), Client.name.like(term)))
-    statement = statement.order_by(Client.name).offset(offset).limit(limit)
+    statement = statement.order_by(Client.name, Client.id).offset(offset).limit(limit)
     return list(db.scalars(statement))
 
 
@@ -514,7 +520,7 @@ def ticket_client_options(
     statement = (
         select(Client, ticket_count.label("ticket_count"))
         .outerjoin(counts, counts.c.client_id == Client.id)
-        .order_by(desc(ticket_count), Client.name)
+        .order_by(desc(ticket_count), Client.name, Client.id)
         .offset(offset)
     )
     if search:
@@ -620,6 +626,60 @@ def get_client(
     return client
 
 
+class ClientWorkActivityWrite(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    work_date: date
+    category: WorkCategory
+    minutes: int = Field(ge=1, le=1440)
+    description: str = Field(min_length=1, max_length=500)
+
+
+def require_client_hours_access(db: Session, actor: User, client_id: int) -> None:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    access = effective_permissions(db, actor)
+    if (access.client_scope_ids and client_id not in access.client_scope_ids) or not db.get(Client, client_id):
+        raise NotFoundError("Client does not exist.")
+    if access.branch_scope_ids:
+        raise AuthorizationError("Client-wide hours require access to the entire client.")
+
+
+@router.get("/{client_id}/working-hours")
+def get_client_working_hours(
+    client_id: int,
+    year: int | None = Query(default=None, ge=1900, le=9998),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    category: WorkingHourCategory | None = None,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("client.profile.view")),
+) -> dict[str, object]:
+    require_client_hours_access(db, actor, client_id)
+    return working_hours_for_period(
+        db, client_id, year or server_today().year, date_from, date_to, detail_category=category,
+    )
+
+
+@router.post("/{client_id}/working-hours", status_code=201)
+def record_client_working_hours(
+    client_id: int,
+    data: ClientWorkActivityWrite,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("client.manage")),
+) -> dict[str, object]:
+    require_client_hours_access(db, actor, client_id)
+    if not date(1900, 1, 1) <= data.work_date <= server_today():
+        raise ConflictError("INVALID_WORK_DATE", "Enter a date on which the work was performed.")
+    db.add(ClientWorkActivity(
+        client_id=client_id, year=data.work_date.year, source_key=f"manual:{uuid4()}",
+        created_by_user_id=actor.id, **data.model_dump(),
+    ))
+    audit(db, actor.id, "Client", client_id, "client.work_activity.recorded", data.model_dump())
+    db.commit()
+    return client_working_hours(db, client_id, data.work_date.year)
+
+
 def _hierarchy_node(db: Session, item: Client) -> ClientHierarchyNode:
     path = get_client_path(db, item.id)
     direct_children = get_descendants(db, item.id, depth=1)
@@ -721,8 +781,11 @@ def update_client(
             raise ConflictError(
                 "INVALID_SHARED_DEPARTMENT", "Every shared department must be active."
             )
+        existing_links = {link.department_id: link for link in client.department_links}
         client.department_links = [
-            ClientDepartmentLink(department_id=department_id)
+            existing_links[department_id]
+            if department_id in existing_links
+            else ClientDepartmentLink(department_id=department_id)
             for department_id in sorted(requested_shared)
         ]
     if "country_id" in changes:
@@ -1203,6 +1266,8 @@ def list_contacts(
 def search_existing_contacts(
     query: str = Query(min_length=2, max_length=100),
     client_id: int = Query(gt=0),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _: User = Depends(require_permission("contact.link_existing")),
 ) -> list[Contact]:
@@ -1225,8 +1290,9 @@ def search_existing_contacts(
                 Contact.code.ilike(term),
             ),
         )
-        .order_by(Contact.full_name)
-        .limit(20)
+        .order_by(Contact.full_name, Contact.id)
+        .offset(offset)
+        .limit(limit)
     )
     return list(db.scalars(statement))
 

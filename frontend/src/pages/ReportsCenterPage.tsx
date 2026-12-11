@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   Assessment,
@@ -90,12 +91,7 @@ function LookupFilter({
   const parentValue = lookup?.dependsOn ? filters[lookup.dependsOn] : undefined;
   const options = useQuery({
     queryKey: ["report-filter-options", lookup?.source, search, parentValue],
-    queryFn: async () =>
-      (
-        await api.get<LookupOption[]>(`/reports-center/filter-options/${lookup?.source}`, {
-          params: { q: search || undefined, parent_value: parentValue || undefined },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<LookupOption>(`/reports-center/filter-options/${lookup?.source}`, signal, { q: search || undefined, parent_value: typeof parentValue === "number" || typeof parentValue === "string" ? parentValue || undefined : undefined }),
     enabled: Boolean(lookup?.source),
     staleTime: 60_000,
   });

@@ -33,3 +33,14 @@ def test_sql_server_parameter_normalization_covers_generated_defaults_and_batche
     assert normalized[0]["created_at"].tzinfo is None
     assert normalized[1]["created_at"].tzinfo is None
     assert normalized[0]["name"] == "one"
+
+
+def test_sql_server_datetimeoffset_binds_preserve_the_instant() -> None:
+    value = datetime(2026, 12, 9, 15, 32, tzinfo=UTC)
+    expected = value.astimezone(server_timezone(value)).isoformat(sep=" ")
+    assert normalize_mssql_parameters(
+        {"created_at": value, "legacy": value}, frozenset({"created_at"}),
+    ) == {"created_at": expected, "legacy": normalize_database_datetime(value, "mssql")}
+    assert normalize_mssql_parameters([(value, value)], offset_positions=frozenset({1})) == [
+        (normalize_database_datetime(value, "mssql"), expected)
+    ]

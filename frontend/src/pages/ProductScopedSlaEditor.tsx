@@ -19,7 +19,7 @@ import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 
-type Catalog = { id: number; name: string; name_ar?: string };
+type Catalog = { id: number; name: string; name_ar?: string; is_active?: boolean };
 type Target = {
   id: number;
   product_id?: number;
@@ -41,6 +41,7 @@ type Coverage = {
   product_module_id?: number;
   service_id?: number;
   is_covered: boolean;
+  retired_at?: string | null;
 };
 const priorities = ["P1", "P2", "P3", "P4"];
 const localInput = (value?: string) => (value ? value.slice(0, 16) : "");
@@ -49,12 +50,14 @@ export function ProductScopedSlaEditor({
   contractId,
   targets,
   products,
+  productModules,
   services,
   canManage,
 }: {
   contractId: number;
   targets: Target[];
   products: Catalog[];
+  productModules: Catalog[];
   services: Catalog[];
   canManage: boolean;
 }) {
@@ -113,7 +116,7 @@ export function ProductScopedSlaEditor({
   const coverageLabel = (row: Coverage) =>
     [
       row.product_id ? label(products, row.product_id) : null,
-      row.product_module_id ? `Module #${row.product_module_id}` : null,
+      row.product_module_id ? label(productModules, row.product_module_id) : null,
       row.service_id ? label(services, row.service_id) : null,
     ]
       .filter(Boolean)
@@ -122,7 +125,12 @@ export function ProductScopedSlaEditor({
     t(
       `productScopedSla.tiers.${target.product_id && target.product_module_id && target.service_id ? "1" : target.product_id && target.service_id ? "2" : target.product_id ? "3" : target.service_id ? "4" : "5"}`,
     );
-  const activeCoverage = (coverage.data ?? []).filter((row) => row.is_covered);
+  const activeCoverage = (coverage.data ?? []).filter((row) =>
+    row.is_covered && !row.retired_at &&
+    products.find(item => item.id === row.product_id)?.is_active !== false &&
+    productModules.find(item => item.id === row.product_module_id)?.is_active !== false
+  );
+  const selectedCoverage = activeCoverage.filter((row) => coverageIds.includes(row.id));
   function edit(target: Target) {
     setEditing(target);
     setProductId(target.product_id ? String(target.product_id) : "");
@@ -163,7 +171,7 @@ export function ProductScopedSlaEditor({
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     bulkSave.mutate({
-      coverage_ids: coverageIds,
+      coverage_ids: selectedCoverage.map((row) => row.id),
       priorities: selectedPriorities,
       first_response_minutes: Number(data.get("first_response_minutes")),
       resolution_minutes: Number(data.get("resolution_minutes")),
@@ -267,7 +275,7 @@ export function ProductScopedSlaEditor({
             multiple
             disableCloseOnSelect
             options={activeCoverage}
-            value={activeCoverage.filter((row) => coverageIds.includes(row.id))}
+            value={selectedCoverage}
             getOptionLabel={coverageLabel}
             isOptionEqualToValue={(option, value) => option.id === value.id}
             onChange={(_, rows) => setCoverageIds(rows.map((row) => row.id))}
@@ -281,7 +289,7 @@ export function ProductScopedSlaEditor({
               <TextField
                 {...params}
                 label="Assigned contract coverage"
-                helperText={`${coverageIds.length} coverage scope(s) selected`}
+                helperText={`${selectedCoverage.length} coverage scope(s) selected`}
               />
             )}
           />
@@ -358,14 +366,14 @@ export function ProductScopedSlaEditor({
             gap={1}
           >
             <Typography color="text.secondary">
-              Up to {coverageIds.length * selectedPriorities.length} targets
+              Up to {selectedCoverage.length * selectedPriorities.length} targets
               will be created or updated.
             </Typography>
             <Button
               type="submit"
               variant="contained"
               disabled={
-                !coverageIds.length ||
+                !selectedCoverage.length ||
                 !selectedPriorities.length ||
                 bulkSave.isPending
               }

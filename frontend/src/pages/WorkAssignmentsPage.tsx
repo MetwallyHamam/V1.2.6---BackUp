@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   AttachFile,
@@ -231,12 +232,7 @@ export function WorkAssignmentsPage() {
       open &&
       draft.assignment_type === "TICKET_FOLLOW_UP" &&
       ticketSearch.trim().length >= 2,
-    queryFn: async () =>
-      (
-        await api.get<Ticket[]>("/tickets", {
-          params: { search: ticketSearch.trim(), limit: 50 },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<Ticket>("/tickets", signal, { search: ticketSearch.trim() }),
   });
   const invalidate = () =>
     cache.invalidateQueries({ queryKey: ["work-assignments"] });

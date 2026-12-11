@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   Delete,
@@ -88,6 +89,7 @@ type Catalog = {
   name: string;
   name_ar?: string;
   product_id?: number;
+  is_active?: boolean;
 };
 type Contact = {
   id: number;
@@ -216,23 +218,42 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
       setSharedDefault(selected.is_shared_default);
     }
   }, [selected]);
-  const contractFilters = searchParams.toString();
+  const pageSize = 25;
+  const rawPage = Number(searchParams.get("page"));
+  const page = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 1_000_000 ? rawPage : 1;
+  const statusFilter = searchParams.get("status") || undefined;
+  const expirationFilter = searchParams.get("expires_within") || undefined;
+  const missingRenewalFilter = searchParams.get("renewal_missing") === "true" || undefined;
+  const requestedContractId = Number(searchParams.get("contract_id"));
+  const changePage = (nextPage: number) => {
+    setSearchParams(current => {
+      const next = new URLSearchParams(current);
+      if (nextPage > 1) next.set("page", String(nextPage));
+      else next.delete("page");
+      return next;
+    });
+  };
   const contracts = useQuery({
-    queryKey: ["contracts", contractFilters],
+    queryKey: ["contracts", statusFilter, expirationFilter, missingRenewalFilter, page],
     queryFn: async () =>
       (
         await api.get<Contract[]>("/contracts", {
           params: {
-            status: searchParams.get("status") || undefined,
-            expires_within: searchParams.get("expires_within") || undefined,
-            renewal_missing:
-              searchParams.get("renewal_missing") === "true" || undefined,
+            status: statusFilter,
+            expires_within: expirationFilter,
+            renewal_missing: missingRenewalFilter,
+            limit: pageSize + 1,
+            offset: (page - 1) * pageSize,
           },
         })
       ).data,
   });
+  const requestedContract = useQuery({
+    queryKey: ["contracts", "detail", requestedContractId],
+    queryFn: async () => (await api.get<Contract>(`/contracts/${requestedContractId}`)).data,
+    enabled: Number.isSafeInteger(requestedContractId) && requestedContractId > 0 && !selected,
+  });
   useEffect(() => {
-    const requestedContractId = Number(searchParams.get("contract_id"));
     if (!requestedContractId) {
       closingContractId.current = null;
       return;
@@ -240,13 +261,10 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
     if (
       closingContractId.current === requestedContractId ||
       selected ||
-      !contracts.data
+      !requestedContract.data
     )
       return;
-    const contract = contracts.data.find(
-      (item) => item.id === requestedContractId,
-    );
-    if (!contract) return;
+    const contract = requestedContract.data;
     const requestedTab = searchParams.get("tab");
     const allowedTabs: WorkspaceTab[] = [
       "overview",
@@ -264,7 +282,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
         ? (requestedTab as WorkspaceTab)
         : "overview",
     );
-  }, [contracts.data, searchParams, selected]);
+  }, [requestedContract.data, requestedContractId, searchParams, selected]);
   const renewals = useQuery({
     queryKey: ["contract-renewals"],
     queryFn: async () =>
@@ -276,12 +294,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
   });
   const clients = useQuery({
     queryKey: ["clients", "contract-link-catalog"],
-    queryFn: async () =>
-      (
-        await api.get<Catalog[]>("/clients", {
-          params: { active_only: false, limit: 200 },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<Catalog>("/clients", signal, { active_only: false }),
     enabled: open || Boolean(selected),
   });
   const linkedClients = useQuery({
@@ -934,6 +947,9 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
             </Stack>
           </Paper>
         )}
+      {requestedContract.isError && !selected && (
+        <Alert severity="error">{t("contractsPage.contractLoadFailed")}</Alert>
+      )}
       {contracts.isError && (
         <Alert severity="error">{t("contractsPage.loadFailed")}</Alert>
       )}
@@ -960,7 +976,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
               </TableRow>
             </TableHead>
             <TableBody>
-              {contracts.data.map((item) => (
+              {contracts.data.slice(0, pageSize).map((item) => (
                 <TableRow hover key={item.id}>
                   <TableCell>
                     <Typography fontWeight={800}>
@@ -1048,6 +1064,17 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
             </TableBody>
           </Table>
         </TableContainer>
+      )}
+      {(page > 1 || (contracts.data?.length ?? 0) > pageSize) && (
+        <Stack direction="row" spacing={2} alignItems="center" justifyContent="flex-end" mt={2}>
+          <Button disabled={page === 1 || contracts.isFetching} onClick={() => changePage(page - 1)}>
+            {t("contractsPage.previousPage")}
+          </Button>
+          <Typography variant="body2">{t("contractsPage.pageNumber", { page })}</Typography>
+          <Button disabled={(contracts.data?.length ?? 0) <= pageSize || contracts.isFetching} onClick={() => changePage(page + 1)}>
+            {t("contractsPage.nextPage")}
+          </Button>
+        </Stack>
       )}
 
       <Dialog
@@ -1335,6 +1362,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
               contractId={selected.id}
               targets={sla.data.targets}
               products={products.data ?? []}
+              productModules={coverageModules.data ?? []}
               services={services.data ?? []}
               canManage={hasPermission("contract.manage")}
             />
@@ -1365,8 +1393,21 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
           {workspaceTab === "renewals" && selected && (
             <ContractRenewalsPanel
               contractId={selected.id}
-              coverage={coverage.data ?? []}
+              coverage={(coverage.data ?? []).map((row) => ({
+                ...row,
+                label: [
+                  row.branch_id && (branches.data?.find(({ id }) => id === row.branch_id)?.name ?? `Branch #${row.branch_id}`),
+                  row.product_id && (products.data?.find(({ id }) => id === row.product_id)?.name ?? `Product #${row.product_id}`),
+                  row.product_module_id && (coverageModules.data?.find(({ id }) => id === row.product_module_id)?.name ?? `Module #${row.product_module_id}`),
+                  row.environment_id && (environments.data?.find(({ id }) => id === row.environment_id)?.name ?? `Environment #${row.environment_id}`),
+                  row.service_id && (services.data?.find(({ id }) => id === row.service_id)?.name ?? `Service #${row.service_id}`),
+                  row.ticket_type_id && (ticketTypes.data?.find(({ id }) => id === row.ticket_type_id)?.name ?? `Ticket type #${row.ticket_type_id}`),
+                ].filter(Boolean).join(" · ") || `Client-wide coverage #${row.id}`,
+              }))}
               canManage={hasPermission("contract.manage")}
+              warrantyEnd={coverage.isSuccess && contractTypes.data?.some((type) =>
+                type.id === selected.contract_type_id && type.code === "WARRANTY"
+              ) ? selected.end_date : undefined}
             />
           )}
           {workspaceTab === "finance" &&
@@ -1845,7 +1886,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       <MenuItem value="">
                         {t("contractsPage.anyProduct")}
                       </MenuItem>
-                      {products.data?.map((item) => (
+                      {products.data?.filter(item => item.is_active !== false || item.id === editingSlaTarget?.product_id).map((item) => (
                         <MenuItem key={item.id} value={item.id}>
                           {item.name}
                         </MenuItem>
@@ -1862,7 +1903,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       <MenuItem value="">
                         {t("contractsPage.anyModule")}
                       </MenuItem>
-                      {modules.data?.map((item) => (
+                      {modules.data?.filter(item => item.is_active !== false).map((item) => (
                         <MenuItem key={item.id} value={item.id}>
                           {item.name}
                         </MenuItem>

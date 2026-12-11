@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack, InfoOutlined } from "@mui/icons-material";
 import {
   Alert,
@@ -32,7 +33,9 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import { GuidedChangeWorkflow } from "../components/GuidedChangeWorkflow";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantAppPath, supportAssistantReturnPath } from "../auth/supportAssistantApp";
 import { TicketClientAccessDialog } from "./TicketClientAccessDialog";
 import { TicketSendActionsButton } from "../components/TicketSendActions";
 import { TicketFlagsPanel } from "../components/TicketFlagsPanel";
@@ -45,6 +48,7 @@ import { UatTicketEvidencePanel } from "./UatTicketEvidencePanel";
 import { TicketImplementationHistoryPanel } from "../components/TicketImplementationHistoryPanel";
 
 type Ticket = {
+  is_shared_assignment?: boolean;
   id: number;
   ticket_number: string;
   ticket_type_id: number;
@@ -55,6 +59,7 @@ type Ticket = {
   branch_id?: number;
   requester_contact_id?: number;
   service_id?: number;
+  estimated_effort_minutes?: number | null;
   resolution_service_ids: number[];
   category_id?: number;
   subcategory_id?: number;
@@ -76,6 +81,7 @@ type Ticket = {
   help_request_result?: string;
   returned_at?: string;
   escalation_parent_ticket_id?: number;
+  source_channel?: string;
   escalation_assignee_user_id?: number;
   escalation_level?: string;
   escalation_reason?: string;
@@ -120,6 +126,7 @@ type Catalog = {
   name: string;
   name_ar?: string | null;
   is_default_resolution_service?: boolean;
+  estimated_effort_minutes?: number | null;
 };
 type ContractOption = {
   id: number;
@@ -329,12 +336,19 @@ type Worklog = {
   started_at: string;
   ended_at: string;
   duration_minutes: number;
+  work_category?: string | null;
   notes: string;
   status: string;
   approved_by_user_id?: number;
   rejection_reason?: string;
   version: number;
 };
+
+function localWorklogDateTime(value?: string) {
+  if (!value) return "";
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 function whatsappUrl(phoneNumber?: string) {
   if (!phoneNumber) return null;
@@ -362,7 +376,10 @@ export function TicketDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = (location.state as { returnTo?: string } | null)?.returnTo;
+  const assistant = isSupportAssistantAppPath(location.pathname);
+  const ticketsPath = assistant ? `${supportAssistantAppPath}/tickets` : "/tickets";
+  const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
+  const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const [actionParams, setActionParams] = useSearchParams();
   const [statusHistoryOnly, setStatusHistoryOnly] = useState(false);
   const queryClient = useQueryClient();
@@ -397,6 +414,7 @@ export function TicketDetailPage() {
   const [escalationSearch, setEscalationSearch] = useState("");
   const [helpDialog, setHelpDialog] = useState(false);
   const [helpDepartmentId, setHelpDepartmentId] = useState("");
+  const [helpTeamId, setHelpTeamId] = useState("");
   const [helpError, setHelpError] = useState("");
   const [returnDialog, setReturnDialog] = useState(false);
   const [callerDialog, setCallerDialog] = useState(false);
@@ -409,6 +427,7 @@ export function TicketDetailPage() {
   const [taskDialog, setTaskDialog] = useState(false);
   const [checklistDialog, setChecklistDialog] = useState(false);
   const [worklogDialog, setWorklogDialog] = useState(false);
+  const [editingWorklog, setEditingWorklog] = useState<Worklog | null>(null);
   const [ticketEventDialog, setTicketEventDialog] = useState(false);
   const [ticketEventTime, setTicketEventTime] = useState("");
   const [ticketEventText, setTicketEventText] = useState("");
@@ -448,6 +467,7 @@ export function TicketDetailPage() {
   const [editCategoryId, setEditCategoryId] = useState("");
   const [editClientId, setEditClientId] = useState("");
   const [editProductId, setEditProductId] = useState("");
+  const [editServiceId, setEditServiceId] = useState("");
   const [slaEditPreview, setSlaEditPreview] = useState<SlaEditPreview | null>(
     null,
   );
@@ -491,6 +511,31 @@ export function TicketDetailPage() {
     queryFn: async () =>
       (await api.get<Status[]>(`/tickets/${id}/allowed-transitions`)).data,
     enabled: Boolean(ticket.data),
+  });
+  const escalationRecipients = useQuery({
+    queryKey: ["ticket-escalation-recipients", id, escalationSearch],
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>(`/tickets/${id}/escalation-recipients`, signal, {
+      q: escalationSearch.trim() || undefined,
+    }),
+    enabled: Boolean(ticket.data) && escalationDialog && hasPermission("ticket.escalate"),
+  });
+  const helpDepartments = useQuery({
+    queryKey: ["ticket-help-departments", id],
+    queryFn: async () => (await api.get<{ departments: Pick<Department, "id" | "name" | "name_ar">[] }>(
+      `/tickets/${id}/help-routing-options`,
+    )).data.departments,
+    enabled: Boolean(ticket.data) && helpDialog && hasPermission("ticket.help.request"),
+  });
+  const helpRouting = useQuery({
+    queryKey: ["ticket-help-routing", id, helpDepartmentId, helpTeamId],
+    queryFn: async () => (await api.get<{
+      teams: Pick<SupportTeam, "id" | "name">[];
+      engineers: Pick<Assignee, "id" | "full_name" | "job_title">[];
+    }>(`/tickets/${id}/help-routing-options`, {
+      params: { department_id: helpDepartmentId, team_id: helpTeamId || undefined },
+    })).data,
+    enabled: Boolean(ticket.data && helpDepartmentId) && helpDialog && hasPermission("ticket.help.request"),
+    placeholderData: (previous) => previous ? { teams: previous.teams, engineers: [] } : undefined,
   });
   const callerContacts = useQuery({
     queryKey: ["ticket-caller", ticket.data?.client_id],
@@ -705,38 +750,24 @@ export function TicketDetailPage() {
   });
   const assignees = useQuery({
     queryKey: ["ticket-assignees", "display", ticket.data?.assigned_user_id],
-    queryFn: async () =>
-      (
-        await api.get<Assignee[]>("/ticket-assignees", {
-          params: { include_user_id: ticket.data?.assigned_user_id },
-        })
-      ).data,
-    enabled: Boolean(ticket.data),
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal, { include_user_id: ticket.data?.assigned_user_id }),
+    enabled: Boolean(ticket.data) && hasPermission("ticket.assign.team"),
   });
   const assignmentAssignees = useQuery({
     queryKey: ["ticket-assignees", "assignment", assignmentSearch],
-    queryFn: async () =>
-      (
-        await api.get<Assignee[]>("/ticket-assignees", {
-          params: { q: assignmentSearch.trim() || undefined, limit: 100 },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal, { q: assignmentSearch.trim() || undefined }),
     enabled: assignmentDialog && hasPermission("ticket.assign.team"),
   });
   const supportTeams = useQuery({
     queryKey: ["support-teams"],
     queryFn: async () => (await api.get<SupportTeam[]>("/support-teams")).data,
-    enabled:
-      hasPermission("ticket.assign.team") ||
-      hasPermission("ticket.help.request"),
+    enabled: hasPermission("ticket.assign.team"),
   });
   const departments = useQuery({
     queryKey: ["departments", "ticket-help"],
     queryFn: async () => (await api.get<Department[]>("/departments")).data,
     enabled:
-      helpDialog ||
-      escalationDialog ||
-      Boolean(ticket.data?.routed_department_id),
+      Boolean(ticket.data?.routed_department_id || departmentRequests.data?.length),
   });
   const attachments = useQuery({
     queryKey: ["ticket-attachments", id],
@@ -750,12 +781,7 @@ export function TicketDetailPage() {
   });
   const relationCandidates = useQuery({
     queryKey: ["ticket-relation-search", relationSearch],
-    queryFn: async () =>
-      (
-        await api.get<TicketOption[]>("/tickets", {
-          params: { search: relationSearch, limit: 20 },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<TicketOption>("/tickets", signal, { search: relationSearch.trim() }),
     enabled: relationDialog && relationSearch.trim().length >= 2,
   });
   const knowledgeLinks = useQuery({
@@ -779,16 +805,7 @@ export function TicketDetailPage() {
   });
   const articleCandidates = useQuery({
     queryKey: ["ticket-knowledge-search", knowledgeSearch],
-    queryFn: async () =>
-      (
-        await api.get<ArticleOption[]>("/knowledge", {
-          params: {
-            search: knowledgeSearch.trim() || undefined,
-            published_only: true,
-            limit: 50,
-          },
-        })
-      ).data,
+    queryFn: ({ signal }) => getAllOptionPages<ArticleOption>("/knowledge", signal, { search: knowledgeSearch.trim() || undefined, published_only: true }),
     enabled:
       hasPermission("knowledge.view") &&
       (knowledgeDialog ||
@@ -1047,7 +1064,7 @@ export function TicketDetailPage() {
         queryClient.invalidateQueries({ queryKey: ["ticket-relations", id] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
       ]);
-      navigate(`/tickets/${response.data.id}`);
+      navigate(`${ticketsPath}/${response.data.id}`);
     },
     onError: () =>
       setHelpError(
@@ -1168,7 +1185,9 @@ export function TicketDetailPage() {
   });
   const createWorklog = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
-      api.post(`/tickets/${id}/worklogs`, payload),
+      editingWorklog
+        ? api.patch(`/tickets/${id}/worklogs/${editingWorklog.id}`, { ...payload, version: editingWorklog.version })
+        : api.post(`/tickets/${id}/worklogs`, payload),
     onSuccess: async () => {
       setWorklogDialog(false);
       await queryClient.invalidateQueries({
@@ -1195,8 +1214,10 @@ export function TicketDetailPage() {
         version: item.version,
         reason: approved ? null : "Returned for correction",
       }),
-    onSuccess: async () =>
-      queryClient.invalidateQueries({ queryKey: ["ticket-worklogs", id] }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["ticket-worklogs", id] });
+      await queryClient.invalidateQueries({ queryKey: ["client-working-hours"] });
+    },
   });
   const createRelation = useMutation({
     mutationFn: async (payloads: Array<Record<string, unknown>>) =>
@@ -1610,8 +1631,9 @@ export function TicketDetailPage() {
     (item) => item.id === ticket.data.assigned_user_id,
   );
   const isSharedSupportAssignment =
-    !ticket.data.assigned_user_id ||
-    assignedEngineer?.username.toLowerCase() === "support";
+    ticket.data.is_shared_assignment ??
+    (!ticket.data.assigned_user_id ||
+      assignedEngineer?.username.toLowerCase() === "support");
   const canTakeTicket =
     ticket.data.assigned_user_id === user?.id || isSharedSupportAssignment;
   const escalationEngineer = assignees.data?.find(
@@ -1637,6 +1659,11 @@ export function TicketDetailPage() {
   return (
     <>
       <TicketImplementationHistoryPanel ticketId={Number(id)} />
+      {!assistant && ticket.data.escalation_parent_ticket_id && ticket.data.source_channel === "CR_DEVELOPMENT" && (
+        <Box sx={{ mb: 2 }}>
+          <GuidedChangeWorkflow ticketId={ticket.data.escalation_parent_ticket_id} fromDevelopment />
+        </Box>
+      )}
       <Stack direction={{ xs: "column", lg: "row" }} spacing={3}>
         <Paper
           sx={{
@@ -1670,7 +1697,7 @@ export function TicketDetailPage() {
             {ticket.data.is_uat_defect && (
               <Chip color="secondary" label="UAT Defect" />
             )}
-            {ticket.data.uat_cycle_id && (
+            {!assistant && ticket.data.uat_cycle_id && (
               <Button
                 variant="outlined"
                 color="secondary"
@@ -1704,6 +1731,7 @@ export function TicketDetailPage() {
                       ? String(ticket.data.product_id)
                       : "",
                   );
+                  setEditServiceId(String(ticket.data.service_id ?? ""));
                   setEditDialog(true);
                 }}
               >
@@ -1731,7 +1759,7 @@ export function TicketDetailPage() {
             <Typography color="text.secondary">
               {t("tickets.client")}:
             </Typography>
-            {hasPermission("client.view") ? (
+            {!assistant && hasPermission("client.view") ? (
               <Button
                 size="small"
                 onClick={() =>
@@ -1753,7 +1781,7 @@ export function TicketDetailPage() {
           <Typography sx={{ whiteSpace: "pre-wrap", my: 3 }}>
             {ticket.data.description}
           </Typography>
-          {isChangeRequest && hasPermission("change_request.view") && (
+          {isChangeRequest && ticket.data.source_channel !== "CR_DEVELOPMENT" && hasPermission("change_request.view") && (
             <ChangeRequestPanel ticketId={ticket.data.id} />
           )}
           {hasPermission("problem.view") && (
@@ -1854,7 +1882,11 @@ export function TicketDetailPage() {
               {t("ticketDetail.worklogs")}
             </Typography>
             {user?.user_type === "EMPLOYEE" && (
-              <Button onClick={() => setWorklogDialog(true)}>
+              <Button onClick={() => {
+                createWorklog.reset();
+                setEditingWorklog(null);
+                setWorklogDialog(true);
+              }}>
                 {t("ticketDetail.logWork")}
               </Button>
             )}
@@ -1890,12 +1922,19 @@ export function TicketDetailPage() {
                   })}
                 />
                 {item.user_id === user?.id && item.status === "DRAFT" && (
-                  <Button
+                  <>
+                    <Button size="small" onClick={() => {
+                      createWorklog.reset();
+                      setEditingWorklog(item);
+                      setWorklogDialog(true);
+                    }}>Edit draft</Button>
+                    <Button
                     size="small"
                     onClick={() => submitWorklog.mutate(item.id)}
                   >
                     {t("ticketDetail.submit")}
-                  </Button>
+                    </Button>
+                  </>
                 )}
                 {(hasPermission("ticket.resolve.any") ||
                   hasPermission("configuration.manage")) &&
@@ -2482,7 +2521,7 @@ export function TicketDetailPage() {
                       alignItems={{ sm: "center" }}
                     >
                       <Button
-                        onClick={() => navigate(`/tickets/${request.id}`)}
+                        onClick={() => navigate(`${ticketsPath}/${request.id}`)}
                       >
                         {request.ticket_number}
                       </Button>
@@ -2646,6 +2685,11 @@ export function TicketDetailPage() {
             <Typography sx={{ mt: 1 }}>
               {t("portalTicketDetail.service")}: <b>{serviceName}</b>
             </Typography>
+            {ticket.data.estimated_effort_minutes != null && (
+              <Typography>
+                Estimated effort <b>{ticket.data.estimated_effort_minutes} min</b>
+              </Typography>
+            )}
             <Typography>
               {t("portalTicketDetail.product")}:{" "}
               <b>
@@ -2966,7 +3010,7 @@ export function TicketDetailPage() {
                 <Button
                   size="small"
                   onClick={() =>
-                    navigate(`/tickets/${relation.related_ticket_id}`)
+                    navigate(`${ticketsPath}/${relation.related_ticket_id}`)
                   }
                 >
                   {relation.related_ticket_number}
@@ -3344,7 +3388,7 @@ export function TicketDetailPage() {
                       )}
                     {!!articleCandidates.data?.length && (
                       <Stack spacing={0.5} sx={{ mt: 1 }}>
-                        {articleCandidates.data.slice(0, 8).map((article) => (
+                        {articleCandidates.data.map((article) => (
                           <Stack
                             key={article.id}
                             direction={{ xs: "column", sm: "row" }}
@@ -3713,17 +3757,18 @@ export function TicketDetailPage() {
               task_id: values.task_id ? Number(values.task_id) : null,
               started_at: new Date(String(values.started_at)).toISOString(),
               ended_at: new Date(String(values.ended_at)).toISOString(),
+              work_category: values.work_category || null,
               notes: String(values.notes).trim(),
             });
           }}
         >
-          <DialogTitle>{t("ticketDetail.recordWork")}</DialogTitle>
+          <DialogTitle>{editingWorklog ? "Edit worklog draft" : t("ticketDetail.recordWork")}</DialogTitle>
           <DialogContent>
             <TextField
               select
               name="task_id"
               label={t("ticketDetail.linkedTask")}
-              defaultValue=""
+              defaultValue={editingWorklog?.task_id ?? ""}
               fullWidth
               margin="normal"
             >
@@ -3734,10 +3779,20 @@ export function TicketDetailPage() {
                 </MenuItem>
               ))}
             </TextField>
+            <TextField select name="work_category" label="Working hours category" defaultValue={editingWorklog?.work_category ?? ""} fullWidth margin="normal">
+              <MenuItem value="">Use ticket category</MenuItem>
+              <MenuItem value="SUPPORT">Support</MenuItem>
+              <MenuItem value="MEETINGS">Meetings</MenuItem>
+              <MenuItem value="CUSTOMIZATION">Customization</MenuItem>
+              <MenuItem value="IMPLEMENTATION">Implementation</MenuItem>
+              <MenuItem value="DEVELOPMENT">Development</MenuItem>
+              <MenuItem value="INVESTIGATION">Investigation</MenuItem>
+            </TextField>
             <TextField
               required
               type="datetime-local"
               name="started_at"
+              defaultValue={localWorklogDateTime(editingWorklog?.started_at)}
               label={t("ticketDetail.started")}
               fullWidth
               margin="normal"
@@ -3747,6 +3802,7 @@ export function TicketDetailPage() {
               required
               type="datetime-local"
               name="ended_at"
+              defaultValue={localWorklogDateTime(editingWorklog?.ended_at)}
               label={t("ticketDetail.ended")}
               fullWidth
               margin="normal"
@@ -3755,6 +3811,7 @@ export function TicketDetailPage() {
             <TextField
               required
               name="notes"
+              defaultValue={editingWorklog?.notes ?? ""}
               label={t("ticketDetail.workPerformed")}
               multiline
               rows={3}
@@ -3763,7 +3820,7 @@ export function TicketDetailPage() {
               inputProps={{ minLength: 2 }}
             />
             {createWorklog.isError && (
-              <Alert severity="error">{t("ticketDetail.worklogFailed")}</Alert>
+              <Alert severity="error">{apiErrorMessage(createWorklog.error, t("ticketDetail.worklogFailed"))}</Alert>
             )}
           </DialogContent>
           <DialogActions>
@@ -3837,6 +3894,11 @@ export function TicketDetailPage() {
                 {escalationError}
               </Alert>
             )}
+            {escalationRecipients.isError && (
+              <Alert severity="error">
+                {apiErrorMessage(escalationRecipients.error, "Could not load escalation recipients.")}
+              </Alert>
+            )}
             <Alert severity="info" sx={{ mt: 1 }}>
               {t("ticketDetail.escalationNotice")}
             </Alert>
@@ -3858,20 +3920,7 @@ export function TicketDetailPage() {
               helperText={t("ticketDetail.escalateToHelp")}
             >
               <MenuItem value="">{t("ticketDetail.clearEscalation")}</MenuItem>
-              {assignees.data
-                ?.filter(
-                  (employee) =>
-                    (user?.department_id
-                      ? employee.department ===
-                        departments.data?.find(
-                          (department) => department.id === user.department_id,
-                        )?.name
-                      : !employee.department) &&
-                    `${employee.full_name} ${employee.username} ${employee.department ?? ""} ${employee.job_title ?? ""}`
-                      .toLowerCase()
-                      .includes(escalationSearch.toLowerCase()),
-                )
-                .map((employee) => (
+              {escalationRecipients.data?.map((employee) => (
                   <MenuItem key={employee.id} value={employee.id}>
                     {employee.full_name} —{" "}
                     {employee.job_title ??
@@ -3917,7 +3966,7 @@ export function TicketDetailPage() {
               type="submit"
               color="warning"
               variant="contained"
-              disabled={escalate.isPending}
+              disabled={escalate.isPending || escalationRecipients.isPending || escalationRecipients.isError}
             >
               {escalate.isPending
                 ? t("ticketDetail.saving")
@@ -3954,6 +4003,11 @@ export function TicketDetailPage() {
           <DialogTitle>{t("ticketDetail.requestDepartment")}</DialogTitle>
           <DialogContent>
             {helpError && <Alert severity="error">{helpError}</Alert>}
+            {(helpDepartments.isError || helpRouting.isError) && (
+              <Alert severity="error">
+                {apiErrorMessage(helpDepartments.error ?? helpRouting.error, "Could not load help routing options.")}
+              </Alert>
+            )}
             <Alert severity="info" sx={{ mt: 1 }}>
               {t("ticketDetail.departmentHelpNotice")}
             </Alert>
@@ -3963,13 +4017,14 @@ export function TicketDetailPage() {
               name="department_id"
               label={t("ticketDetail.department")}
               value={helpDepartmentId}
-              onChange={(event) => setHelpDepartmentId(event.target.value)}
+              onChange={(event) => {
+                setHelpDepartmentId(event.target.value);
+                setHelpTeamId("");
+              }}
               fullWidth
               margin="normal"
             >
-              {departments.data
-                ?.filter((row) => row.is_active)
-                .map((row) => (
+              {helpDepartments.data?.map((row) => (
                   <MenuItem key={row.id} value={row.id}>
                     {localized(row)}
                   </MenuItem>
@@ -3979,18 +4034,14 @@ export function TicketDetailPage() {
               select
               name="team_id"
               label={t("ticketDetail.optionalTeam")}
-              defaultValue=""
+              value={helpTeamId}
+              disabled={!helpDepartmentId || helpRouting.isFetching || helpRouting.isError}
+              onChange={(event) => setHelpTeamId(event.target.value)}
               fullWidth
               margin="normal"
             >
               <MenuItem value="">{t("ticketDetail.entireDepartment")}</MenuItem>
-              {supportTeams.data
-                ?.filter(
-                  (row) =>
-                    row.is_active &&
-                    row.department_id === Number(helpDepartmentId),
-                )
-                .map((row) => (
+              {helpRouting.data?.teams.map((row) => (
                   <MenuItem key={row.id} value={row.id}>
                     {row.name}
                   </MenuItem>
@@ -3998,24 +4049,18 @@ export function TicketDetailPage() {
             </TextField>
             <TextField
               select
+              key={`${helpDepartmentId}:${helpTeamId}`}
               name="assignee_id"
               label={t("ticketDetail.optionalEngineer")}
               defaultValue=""
+              disabled={!helpDepartmentId || helpRouting.isFetching || helpRouting.isError}
               fullWidth
               margin="normal"
             >
               <MenuItem value="">{t("ticketDetail.departmentQueue")}</MenuItem>
-              {assignees.data
-                ?.filter(
-                  (row) =>
-                    row.department ===
-                    departments.data?.find(
-                      (item) => item.id === Number(helpDepartmentId),
-                    )?.name,
-                )
-                .map((row) => (
+              {helpRouting.data?.engineers.map((row) => (
                   <MenuItem key={row.id} value={row.id}>
-                    {row.full_name} — {row.job_title ?? row.username}
+                    {row.full_name}{row.job_title ? ` — ${row.job_title}` : ""}
                   </MenuItem>
                 ))}
             </TextField>
@@ -4037,7 +4082,7 @@ export function TicketDetailPage() {
             <Button
               type="submit"
               variant="contained"
-              disabled={requestHelp.isPending}
+              disabled={requestHelp.isPending || !helpDepartmentId || helpRouting.isFetching || helpRouting.isError}
             >
               {t("ticketDetail.createRequest")}
             </Button>
@@ -4893,6 +4938,9 @@ export function TicketDetailPage() {
                     service_id: values.service_id
                       ? Number(values.service_id)
                       : null,
+                    estimated_effort_minutes: values.estimated_effort_minutes
+                      ? Number(values.estimated_effort_minutes)
+                      : null,
                     category_id: values.category_id
                       ? Number(values.category_id)
                       : null,
@@ -5188,9 +5236,8 @@ export function TicketDetailPage() {
                 select
                 name="service_id"
                 label={t("portalCreate.service")}
-                defaultValue={
-                  ticket.data.service_id ? String(ticket.data.service_id) : ""
-                }
+                value={editServiceId}
+                onChange={(event) => setEditServiceId(event.target.value)}
                 disabled={!hasPermission("ticket.edit.classification")}
                 fullWidth
               >
@@ -5202,6 +5249,22 @@ export function TicketDetailPage() {
                 ))}
               </TextField>
             </Stack>
+            <TextField
+              key={editServiceId}
+              name="estimated_effort_minutes"
+              label="Estimated effort (minutes)"
+              type="number"
+              defaultValue={
+                editServiceId === String(ticket.data.service_id ?? "")
+                  ? ticket.data.estimated_effort_minutes ?? ""
+                  : services.data?.find((service) => String(service.id) === editServiceId)
+                      ?.estimated_effort_minutes ?? ""
+              }
+              disabled={!hasPermission("ticket.edit.classification")}
+              inputProps={{ min: 1, max: 525600, step: 1 }}
+              fullWidth
+              margin="normal"
+            />
             <Alert severity="info" sx={{ mt: 1 }}>
               {t("ticketDetail.revalidationNotice")}
             </Alert>

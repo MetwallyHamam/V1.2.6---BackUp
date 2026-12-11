@@ -17,7 +17,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 
-type Option = { id: number; name: string };
+type Option = { id: number; name: string; is_active?: boolean };
 type Target = {
   id: number;
   product_id: number | null;
@@ -534,7 +534,7 @@ export function SlaTemplatesPage() {
                   disabled={Boolean(editingTarget)}
                 >
                   <MenuItem value="">All products</MenuItem>
-                  {products.data?.map((item) => (
+                  {products.data?.filter(item => item.is_active !== false).map((item) => (
                     <MenuItem key={item.id} value={item.id}>
                       {item.name}
                     </MenuItem>

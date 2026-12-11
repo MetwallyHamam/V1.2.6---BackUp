@@ -29,6 +29,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantReturnPath } from "../auth/supportAssistantApp";
 
 type Client = {
   id: number;
@@ -85,18 +86,26 @@ type ApprovedTemplate = { id: number; name: string; subject: string; client_id?:
 
 const priorities = ["P1", "P2", "P3", "P4"];
 
-export function PreTicketsPage() {
+export type IntakeView = "queue" | "mine" | "create";
+
+export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {}) {
   const { t } = useTranslation();
   const { hasPermission } = useAuth();
+  const showCreate = (!intakeView || intakeView === "create") && hasPermission("ticket.pre_ticket.create");
+  const showMine = (!intakeView || intakeView === "mine") && hasPermission("ticket.pre_ticket.view.own");
+  const showQueue = (!intakeView || intakeView === "queue") && hasPermission("ticket.pre_ticket.queue.view");
+  const showReports = !intakeView && hasPermission("ticket.pre_ticket.report");
   const navigate = useNavigate();
   const location = useLocation();
-  const returnTo = (location.state as { returnTo?: string } | null)?.returnTo;
+  const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
+  const standalone = isSupportAssistantAppPath(location.pathname);
+  const returnTo = standalone ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const goBack = () => returnTo ? navigate(returnTo) : navigate(-1);
   const client = useQuery({
     queryKey: ["pre-ticket-clients"],
     queryFn: async () =>
       (await api.get<Client[]>("/clients/ticket-options")).data,
-    enabled: hasPermission("ticket.pre_ticket.create"),
+    enabled: showCreate,
   });
   const [clientId, setClientId] = useState<number | null>(null);
   const [contact, setContact] = useState<Contact | null>(null);
@@ -133,7 +142,7 @@ export function PreTicketsPage() {
   const cache = useQueryClient();
   const contacts = useQuery({
     queryKey: ["pre-ticket-contacts", clientId],
-    enabled: hasPermission("ticket.pre_ticket.create") && Boolean(clientId),
+    enabled: showCreate && Boolean(clientId),
     queryFn: async () =>
       (
         await api.get<Contact[]>("/contacts", {
@@ -141,16 +150,16 @@ export function PreTicketsPage() {
         })
       ).data,
   });
-  const formSettings = useQuery({ queryKey: ["pre-ticket-form-fields"], queryFn: async () => (await api.get<FormSetting[]>("/system/pre-ticket-form-fields")).data, enabled: hasPermission("ticket.pre_ticket.create") });
+  const formSettings = useQuery({ queryKey: ["pre-ticket-form-fields"], queryFn: async () => (await api.get<FormSetting[]>("/system/pre-ticket-form-fields")).data, enabled: showCreate });
   const required = (key: string) => formSettings.data?.find(item => item.field_key === `pre_ticket.${key}`)?.is_required ?? true;
-  const contractCatalog = useQuery({ queryKey: ["pre-ticket-contract-catalog", clientId], enabled: hasPermission("ticket.pre_ticket.create") && Boolean(clientId), queryFn: async () => (await api.get<ContractCatalog>("/ticket-contract-catalog", { params: { client_id: clientId, pre_ticket: true } })).data });
+  const contractCatalog = useQuery({ queryKey: ["pre-ticket-contract-catalog", clientId], enabled: showCreate && Boolean(clientId), queryFn: async () => (await api.get<ContractCatalog>("/ticket-contract-catalog", { params: { client_id: clientId, pre_ticket: true } })).data });
   const products = useMemo(() => contractCatalog.data?.products ?? [], [contractCatalog.data?.products]);
   const modules = useMemo(() => contractCatalog.data?.modules.filter(item => item.product_id === product?.id) ?? [], [contractCatalog.data?.modules, product?.id]);
   const services = useMemo(() => (contractCatalog.data?.services ?? []).filter(item => !module || !item.module_ids?.length || item.module_ids.includes(module.id)), [contractCatalog.data?.services, module]);
   const similarMode = deferredTitle.trim().endsWith("*");
   const suggestionTitle = deferredTitle.trim().replace(/\*$/, "").trim();
-  const templates = useQuery({ queryKey: ["pre-ticket-keyword-templates", suggestionTitle, clientId], enabled: hasPermission("ticket.pre_ticket.create") && similarMode && suggestionTitle.length >= 3, queryFn: async () => (await api.get<TicketTemplate[]>("/tickets/similar", { params: { subject: suggestionTitle, client_id: clientId || undefined, limit: 5 } })).data });
-  const approvedTemplates = useQuery({ queryKey: ["pre-ticket-approved-templates", suggestionTitle, clientId], enabled: hasPermission("ticket.pre_ticket.create") && !similarMode && suggestionTitle.length >= 3, queryFn: async () => (await api.get<ApprovedTemplate[]>("/tickets/templates", { params: { query: suggestionTitle, client_id: clientId || undefined, limit: 5 } })).data });
+  const templates = useQuery({ queryKey: ["pre-ticket-keyword-templates", suggestionTitle, clientId], enabled: showCreate && similarMode && suggestionTitle.length >= 3, queryFn: async () => (await api.get<TicketTemplate[]>("/tickets/similar", { params: { subject: suggestionTitle, client_id: clientId || undefined, limit: 5 } })).data });
+  const approvedTemplates = useQuery({ queryKey: ["pre-ticket-approved-templates", suggestionTitle, clientId], enabled: showCreate && !similarMode && suggestionTitle.length >= 3, queryFn: async () => (await api.get<ApprovedTemplate[]>("/tickets/templates", { params: { query: suggestionTitle, client_id: clientId || undefined, limit: 5 } })).data });
   useEffect(() => {
     if (!templateIds || !contractCatalog.data) return;
     const nextProduct = products.find(item => item.id === templateIds.product) ?? null;
@@ -169,7 +178,7 @@ export function PreTicketsPage() {
   const mine = useQuery({
     queryKey: ["my-pre-tickets"],
     queryFn: async () => (await api.get<PreTicket[]>("/pre-tickets/mine")).data,
-    enabled: hasPermission("ticket.pre_ticket.view.own"),
+    enabled: showMine,
   });
   const queue = useQuery({
     queryKey: ["pre-ticket-queue", queueSearch, queueStatus, queuePage],
@@ -187,15 +196,15 @@ export function PreTicketsPage() {
         total: Number(response.headers["x-total-count"] ?? 0),
       };
     },
-    enabled: hasPermission("ticket.pre_ticket.queue.view"),
+    enabled: showQueue,
   });
   const metrics = useQuery({
     queryKey: ["pre-ticket-metrics"],
     queryFn: async () =>
       (await api.get<Metrics>("/pre-tickets/metrics/summary")).data,
-    enabled: hasPermission("ticket.pre_ticket.report"),
+    enabled: showReports,
   });
-  const queueViews = useQuery({ queryKey: ["pre-ticket-queue-views"], queryFn: async () => (await api.get<QueueView[]>("/pre-tickets/queue/views")).data, enabled: hasPermission("ticket.pre_ticket.queue.view") });
+  const queueViews = useQuery({ queryKey: ["pre-ticket-queue-views"], queryFn: async () => (await api.get<QueueView[]>("/pre-tickets/queue/views")).data, enabled: showQueue });
   const metricBreakdowns: Array<[string, MetricBucket[] | undefined]> = [
     [t("preTickets.byStatus"), metrics.data?.aging_by_status],
     [t("preTickets.byPriority"), metrics.data?.by_priority],
@@ -374,14 +383,16 @@ export function PreTicketsPage() {
   };
   return (
     <Stack spacing={3}>
-      <Box>
+      {(!intakeView || location.pathname.endsWith("/pre-ticket-queue")) && <Box>
         <Button startIcon={<ArrowBack />} onClick={goBack} sx={{ mb: 1 }}>
-          {t("common.back")}
+          {t("preTickets.back")}
         </Button>
-        <Typography variant="h4">{t("preTickets.title")}</Typography>
-        <Typography color="text.secondary">{t("preTickets.help")}</Typography>
-      </Box>
-      {hasPermission("ticket.pre_ticket.create") && (
+        {!intakeView && <>
+          <Typography variant="h4">{t("preTickets.title")}</Typography>
+          <Typography color="text.secondary">{t("preTickets.help")}</Typography>
+        </>}
+      </Box>}
+      {showCreate && (
         <Paper component="form" onSubmit={onSubmit} sx={{ p: 3 }}>
           <Stack spacing={2}>
             <Typography variant="h6">{t("preTickets.new")}</Typography>
@@ -500,7 +511,7 @@ export function PreTicketsPage() {
           </Stack>
         </Paper>
       )}
-      {hasPermission("ticket.pre_ticket.report") && (
+      {showReports && (
         <Paper sx={{ p: 2 }}>
           <Typography variant="h6">{t("preTickets.metrics")}</Typography>
           {metrics.isLoading ? (
@@ -525,7 +536,7 @@ export function PreTicketsPage() {
           )}
         </Paper>
       )}
-      <Paper sx={{ p: 2 }}>
+      {(!intakeView || showMine) && <Paper sx={{ p: 2 }}>
         <Typography variant="h6" sx={{ mb: 2 }}>
           {t("preTickets.myTickets")}
         </Typography>
@@ -595,8 +606,8 @@ export function PreTicketsPage() {
             </TableBody>
           </Table>
         )}
-      </Paper>
-      {hasPermission("ticket.pre_ticket.queue.view") && (
+      </Paper>}
+      {showQueue && (
         <Paper sx={{ p: 2 }}>
           <Stack
             direction="row"
@@ -605,7 +616,7 @@ export function PreTicketsPage() {
             sx={{ mb: 2 }}
           >
             <Typography variant="h6">{t("preTickets.queue")}</Typography>
-            {hasPermission("ticket.pre_ticket.report") && (
+            {showReports && (
               <Button onClick={exportQueue} disabled={!queueRows.length}>
                 {t("preTickets.exportCsv")}
               </Button>

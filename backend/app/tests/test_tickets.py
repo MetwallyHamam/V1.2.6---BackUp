@@ -1,14 +1,17 @@
 import json
+from base64 import b64decode
 from datetime import date, datetime, time, timedelta
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import load_workbook
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.core.clock import server_now, server_timezone
+from app.core.clock import as_server_time, server_now, server_timezone
 from app.core.config import Settings, get_settings
 from app.modules.clients.models import (
     ClientStatus,
@@ -34,6 +37,9 @@ from app.modules.iam.models import (
 from app.modules.iam.security import hash_password
 from app.modules.knowledge_base.models import Article, KnowledgeCategory, TicketArticleLink
 from app.modules.notifications.models import EventOutbox, Notification
+from app.modules.sla.service import resolution_sla_results
+from app.modules.ticket_flags.help import DEVELOPMENT_FLAG_CODE
+from app.modules.tickets.inquiry import INQUIRY_CLOCK_STATE, INQUIRY_FLAG_CODE, INQUIRY_INTERVAL
 from app.modules.tickets.models import (
     RootCause,
     SupportAssistantPreference,
@@ -41,6 +47,7 @@ from app.modules.tickets.models import (
     TicketAssignmentHistory,
     TicketAttachment,
     TicketDeletionRequest,
+    TicketFlag,
     TicketRelation,
     TicketSatisfaction,
     TicketStatus,
@@ -168,8 +175,12 @@ def test_ticket_list_can_exclude_change_requests_until_type_is_selected(
     assert change_id in {item["id"] for item in explicit_change_search.json()}
 
 
+@pytest.mark.parametrize(
+    ("flag_pauses_sla", "clock_state"),
+    [(False, None), (True, None), (True, "BREACHED"), (True, "PAUSED"), (True, "RUNNING")],
+)
 def test_ticket_list_includes_caller_contact_details(
-    client: TestClient, admin_headers: dict[str, str], database: Session
+    client: TestClient, admin_headers: dict[str, str], database: Session, flag_pauses_sla: bool, clock_state: str | None,
 ) -> None:
     client_id = create_test_client(client, admin_headers, database)
     caller = client.post(
@@ -200,10 +211,21 @@ def test_ticket_list_includes_caller_contact_details(
         },
     )
     assert created.status_code == 201, created.text
+    clock = database.scalars(select(TicketSlaClock).where(
+        TicketSlaClock.ticket_id == created.json()["id"], TicketSlaClock.clock_type == "RESOLUTION",
+    )).one()
+    running_clock = clock_state == "RUNNING"
+    if clock_state is None:
+        database.delete(clock)
+    else:
+        clock.state = clock_state
+        clock.started_at = server_now()
+        clock.due_at = server_now() + timedelta(hours=1)
+    database.commit()
     flag = client.post(
         "/api/v1/ticket-flags",
         headers=admin_headers,
-        json={"name": "Awaiting vendor", "color": "#7C3AED", "pauses_sla": False},
+        json={"name": "Awaiting vendor", "color": "#7C3AED", "pauses_sla": flag_pauses_sla},
     )
     assert flag.status_code == 201, flag.text
     applied = client.post(
@@ -212,6 +234,14 @@ def test_ticket_list_includes_caller_contact_details(
         json={"flag_id": flag.json()["id"], "reason": "Vendor response required"},
     )
     assert applied.status_code == 201, applied.text
+    assert applied.json()["pauses_sla"] is running_clock
+    interval_id = database.scalar(select(TicketSlaInterval.id).where(
+        TicketSlaInterval.ticket_id == created.json()["id"], TicketSlaInterval.interval_type == "FLAG_PAUSE",
+    ))
+    assert (interval_id is not None) is running_clock
+    if running_clock:
+        database.refresh(clock)
+        assert clock.state == "PAUSED"
     listed = client.get(
         "/api/v1/tickets",
         headers=admin_headers,
@@ -230,9 +260,18 @@ def test_ticket_list_includes_caller_contact_details(
             "code": flag.json()["code"],
             "name": "Awaiting vendor",
             "color": "#7C3AED",
-            "pauses_sla": False,
+            "pauses_sla": running_clock,
         }
     ]
+    if flag_pauses_sla:
+        removed = client.post(
+            f"/api/v1/ticket-flags/assignment/{applied.json()['id']}/remove",
+            headers=admin_headers, json={"reason": "Tracking no longer needed"},
+        )
+        assert removed.status_code == 200, removed.text
+        if clock_state is not None:
+            database.refresh(clock)
+            assert clock.state == clock_state
     other = client.post(
         "/api/v1/tickets",
         headers=admin_headers,
@@ -638,6 +677,55 @@ def test_ticket_details_include_persisted_client_name(
     assert details.json()["client_name"] == "Ticket Client"
 
 
+def test_ticket_effort_defaults_to_service_and_keeps_saved_estimate(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    catalog_entry = client.post(
+        "/api/v1/services", headers=admin_headers,
+        json={"name": "Report Customization", "estimated_effort_minutes": 120},
+    )
+    assert catalog_entry.status_code == 201, catalog_entry.text
+    service_id = catalog_entry.json()["id"]
+    catalog = client.get(
+        "/api/v1/ticket-contract-catalog", headers=admin_headers,
+        params={"client_id": client_id, "pre_ticket": True},
+    )
+    assert catalog.status_code == 200, catalog.text
+    assert next(entry for entry in catalog.json()["services"] if entry["id"] == service_id)["estimated_effort_minutes"] == 120
+    payload = {
+        "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT")),
+        "client_id": client_id,
+        "service_id": service_id,
+        "impact": "LOW",
+        "urgency": "LOW",
+        "subject": "Service effort estimate",
+        "description": "Verify effort defaults and overrides.",
+    }
+    created = client.post("/api/v1/tickets", headers=admin_headers, json=payload)
+    assert created.status_code == 201, created.text
+    assert created.json()["estimated_effort_minutes"] == 120
+
+    updated_service = client.patch(
+        f"/api/v1/services/{service_id}", headers=admin_headers, json={"estimated_effort_minutes": 180}
+    )
+    assert updated_service.status_code == 200, updated_service.text
+    details = client.get(f"/api/v1/tickets/{created.json()['id']}", headers=admin_headers)
+    assert details.json()["estimated_effort_minutes"] == 120
+    override = client.post(
+        "/api/v1/tickets", headers=admin_headers, json={**payload, "estimated_effort_minutes": 90}
+    )
+    assert override.status_code == 201, override.text
+    assert override.json()["estimated_effort_minutes"] == 90
+    edited = client.patch(
+        f"/api/v1/tickets/{created.json()['id']}", headers=admin_headers,
+        json={"version": details.json()["version"], "estimated_effort_minutes": 105,
+              "reason": "Refined scope estimate"},
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["estimated_effort_minutes"] == 105
+
+
 def test_bulk_delete_removes_ticket_with_dependent_history(
     client: TestClient, admin_headers: dict[str, str], database: Session
 ) -> None:
@@ -781,6 +869,39 @@ def test_internal_escalation_assignment_and_clear(
             "assigned_user_id": admin.id,
         },
     ).json()
+    home_department = Department(code="ESC-SUPPORT", name="Escalation Support", is_active=True)
+    other_department = Department(code="ESC-OTHER", name="Escalation Other", is_active=True)
+    database.add_all([home_department, other_department])
+    database.flush()
+    admin.department_id = home_department.id
+    outsider = User(
+        username="escalation-outsider",
+        email="escalation-outsider@example.com",
+        username_normalized="escalation-outsider",
+        email_normalized="escalation-outsider@example.com",
+        full_name="Escalation Outsider",
+        user_type="EMPLOYEE",
+        department_id=other_department.id,
+        is_active=True,
+        password_hash=admin.password_hash,
+    )
+    team_assignment = database.scalar(select(Permission).where(Permission.code == "ticket.assign.team"))
+    assert team_assignment is not None
+    database.add_all([outsider, UserPermissionOverride(
+        user_id=admin.id,
+        permission_id=team_assignment.id,
+        effect=Effect.DENY,
+        reason="Verify escalation without delegated assignment",
+    )])
+    database.commit()
+    assert client.get("/api/v1/ticket-assignees", headers=admin_headers).status_code == 403
+    recipients = client.get(
+        f"/api/v1/tickets/{ticket['id']}/escalation-recipients",
+        headers=admin_headers,
+    )
+    assert recipients.status_code == 200, recipients.text
+    recipient_ids = {row["id"] for row in recipients.json()}
+    assert admin.id in recipient_ids and outsider.id not in recipient_ids
     escalated = client.post(
         f"/api/v1/tickets/{ticket['id']}/escalation",
         headers=admin_headers,
@@ -818,8 +939,67 @@ def test_internal_escalation_assignment_and_clear(
     assert {"ticket.escalated", "ticket.escalation.cleared"} <= actions
 
 
+@pytest.mark.parametrize("resolution_state", ["RUNNING", "BREACHED"])
+def test_inquiry_flag_suspends_sla_and_restores_tracking(
+    client: TestClient, admin_headers: dict[str, str], database: Session, resolution_state: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    created = client.post("/api/v1/tickets", headers=admin_headers, json={
+        "ticket_type_id": ticket_type_id, "client_id": client_id, "impact": "LOW", "urgency": "LOW",
+        "subject": "Product inquiry", "description": "The customer has a product question.",
+    })
+    assert created.status_code == 201, created.text
+    ticket_id = created.json()["id"]
+    ticket = database.get(Ticket, ticket_id)
+    clocks = {clock.clock_type: clock for clock in database.scalars(select(TicketSlaClock).where(
+        TicketSlaClock.ticket_id == ticket_id,
+    ))}
+    now = datetime(2026, 12, 10, 10, tzinfo=server_timezone())
+    monkeypatch.setattr("app.modules.ticket_flags.routes.server_now", lambda: now)
+    for clock in clocks.values():
+        clock.started_at = now - timedelta(hours=1)
+        clock.due_at = now + timedelta(hours=1)
+        clock.state = "RUNNING"
+    clocks["RESOLUTION"].state = resolution_state
+    if resolution_state == "BREACHED":
+        clocks["RESOLUTION"].breached_at = now
+    database.commit()
+    assert ticket_id in resolution_sla_results(database, [ticket], as_of=now)
+    flag_id = database.scalar(select(TicketFlag.id).where(TicketFlag.code == INQUIRY_FLAG_CODE))
+    applied = client.post(f"/api/v1/ticket-flags/ticket/{ticket_id}", headers=admin_headers, json={
+        "flag_id": flag_id, "reason": "The request is an inquiry",
+    })
+    assert applied.status_code == 201, applied.text
+    for kind, clock in clocks.items():
+        database.refresh(clock)
+        expected = resolution_state if kind == "RESOLUTION" and resolution_state == "BREACHED" else INQUIRY_CLOCK_STATE
+        assert clock.state == expected
+    assert ticket_id not in resolution_sla_results(database, [ticket])
+    assert client.get(f"/api/v1/tickets/{ticket_id}/sla", headers=admin_headers).json() == []
+    resumed_at = now + timedelta(minutes=30)
+    monkeypatch.setattr("app.modules.ticket_flags.routes.server_now", lambda: resumed_at)
+    removed = client.post(
+        f"/api/v1/ticket-flags/assignment/{applied.json()['id']}/remove",
+        headers=admin_headers, json={"reason": "Support is now required"},
+    )
+    assert removed.status_code == 200, removed.text
+    assert ticket_id in resolution_sla_results(database, [ticket], as_of=resumed_at)
+    for kind, clock in clocks.items():
+        database.refresh(clock)
+        assert clock.state == (resolution_state if kind == "RESOLUTION" else "RUNNING")
+        expected_shift = 0 if clock.state == "BREACHED" else 30
+        assert as_server_time(clock.due_at) == now + timedelta(hours=1, minutes=expected_shift)
+    interval = database.scalar(select(TicketSlaInterval).where(
+        TicketSlaInterval.ticket_id == ticket_id, TicketSlaInterval.interval_type == INQUIRY_INTERVAL,
+    ))
+    assert interval.ended_at is not None
+
+
+@pytest.mark.parametrize("overlapping_inquiry", [False, True])
 def test_department_help_request_is_linked_audited_and_returnable(
-    client: TestClient, admin_headers: dict[str, str], database: Session
+    client: TestClient, admin_headers: dict[str, str], database: Session, overlapping_inquiry: bool,
 ) -> None:
     client_id = create_test_client(client, admin_headers, database)
     ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
@@ -851,7 +1031,45 @@ def test_department_help_request_is_linked_audited_and_returnable(
             "assigned_user_id": admin.id,
         },
     ).json()
+    parent_clock = database.scalar(select(TicketSlaClock).where(
+        TicketSlaClock.ticket_id == parent["id"], TicketSlaClock.clock_type == "RESOLUTION",
+    ))
+    parent_clock.state = "RUNNING"
+    database.commit()
 
+    denied_permissions = list(database.scalars(select(Permission).where(
+        Permission.code.in_(["client.view", "ticket.assign.team"]),
+    )))
+    assert len(denied_permissions) == 2
+    database.add_all([
+        UserPermissionOverride(
+            user_id=admin.id,
+            permission_id=permission.id,
+            effect=Effect.DENY,
+            reason="Verify departmental help independently from directory permissions",
+        )
+        for permission in denied_permissions
+    ])
+    database.commit()
+    assert client.get("/api/v1/ticket-assignees", headers=admin_headers).status_code == 403
+    assert client.get("/api/v1/support-teams", headers=admin_headers).status_code == 403
+    routing_path = f"/api/v1/tickets/{parent['id']}/help-routing-options"
+    department_options = client.get(routing_path, headers=admin_headers)
+    assert department_options.status_code == 200, department_options.text
+    assert department.id in {row["id"] for row in department_options.json()["departments"]}
+    team_options = client.get(
+        routing_path,
+        headers=admin_headers,
+        params={"department_id": department.id, "team_id": team.id},
+    )
+    assert team_options.status_code == 200, team_options.text
+    assert [row["id"] for row in team_options.json()["engineers"]] == [admin.id]
+    mismatched_team = client.get(
+        routing_path,
+        headers=admin_headers,
+        params={"department_id": department.id, "team_id": team.id + 1000},
+    )
+    assert mismatched_team.status_code == 409, mismatched_team.text
     requested = client.post(
         f"/api/v1/tickets/{parent['id']}/help-request",
         headers=admin_headers,
@@ -870,6 +1088,32 @@ def test_department_help_request_is_linked_audited_and_returnable(
     assert child["routed_department_id"] == department.id
     assert child["routed_team_id"] == team.id
     assert child["routing_status"] == "NEW"
+    database.refresh(parent_clock)
+    assert parent_clock.state == "PAUSED"
+    for ticket_id in (parent["id"], child["id"]):
+        flags = client.get(f"/api/v1/ticket-flags/ticket/{ticket_id}", headers=admin_headers)
+        assert flags.status_code == 200, flags.text
+        assert [row["code"] for row in flags.json()] == [DEVELOPMENT_FLAG_CODE]
+
+    second_payload = {
+        "department_id": department.id,
+        "team_id": team.id,
+        "escalation_assignee_user_id": admin.id,
+        "escalation_level": "OTHER_DEPARTMENT",
+        "reason": "Confirm the second invoice",
+        "version": database.get(Ticket, parent["id"], populate_existing=True).version,
+    }
+    second = client.post(
+        f"/api/v1/tickets/{parent['id']}/help-request", headers=admin_headers, json=second_payload,
+    )
+    assert second.status_code == 201, second.text
+    second_child = second.json()
+    if overlapping_inquiry:
+        inquiry_flag = database.scalar(select(TicketFlag.id).where(TicketFlag.code == INQUIRY_FLAG_CODE))
+        inquiry = client.post(f"/api/v1/ticket-flags/ticket/{parent['id']}", headers=admin_headers, json={
+            "flag_id": inquiry_flag, "reason": "Customer only requested further information",
+        })
+        assert inquiry.status_code == 201, inquiry.text
 
     returned = client.post(
         f"/api/v1/tickets/{child['id']}/return-result",
@@ -885,20 +1129,40 @@ def test_department_help_request_is_linked_audited_and_returnable(
         returned.json()["help_request_result"]
         == "Payment allocation confirmed against the invoice."
     )
+    database.refresh(parent_clock)
+    assert parent_clock.state == "PAUSED"
+    second_return = client.post(
+        f"/api/v1/tickets/{second_child['id']}/return-result",
+        headers=admin_headers,
+        json={"result": "Second invoice confirmed.", "version": second_child["version"]},
+    )
+    assert second_return.status_code == 200, second_return.text
+    database.refresh(parent_clock)
+    if overlapping_inquiry:
+        assert parent_clock.state == INQUIRY_CLOCK_STATE
+        inquiry_removed = client.post(
+            f"/api/v1/ticket-flags/assignment/{inquiry.json()['id']}/remove",
+            headers=admin_headers, json={"reason": "Restore SLA tracking"},
+        )
+        assert inquiry_removed.status_code == 200, inquiry_removed.text
+        database.refresh(parent_clock)
+    assert parent_clock.state == "RUNNING"
+    parent_flags = client.get(f"/api/v1/ticket-flags/ticket/{parent['id']}", headers=admin_headers)
+    assert parent_flags.json() == []
     parent_requests = client.get(
         f"/api/v1/tickets/{parent['id']}/department-requests", headers=admin_headers
     )
     assert parent_requests.status_code == 200, parent_requests.text
-    assert [(row["id"], row["routing_status"]) for row in parent_requests.json()] == [
-        (child["id"], "RETURNED")
-    ]
+    assert {(row["id"], row["routing_status"]) for row in parent_requests.json()} == {
+        (child["id"], "RETURNED"), (second_child["id"], "RETURNED"),
+    }
     returned_queue = client.get(
         "/api/v1/tickets",
         headers=admin_headers,
         params={"department_requests_only": True, "routing_status": "RETURNED"},
     )
     assert returned_queue.status_code == 200, returned_queue.text
-    assert [row["id"] for row in returned_queue.json()] == [child["id"]]
+    assert {row["id"] for row in returned_queue.json()} == {child["id"], second_child["id"]}
     assert (
         database.scalar(
             select(Notification.id).where(
@@ -1809,6 +2073,48 @@ def test_ticket_queue_advanced_filters(
     csv_text = exported.content.decode("utf-8-sig")
     assert "Ticket Number,Created By,Department,Parent Department" in csv_text
     assert "Queue Child,Queue Parent" in csv_text
+    excel = client.get(
+        "/api/v1/reports/tickets.xlsx/progress",
+        headers=admin_headers,
+        params={"client_id": client_id, "columns": "ticket_number,subject"},
+    )
+    assert excel.status_code == 200, excel.text
+    events = [json.loads(line) for line in excel.text.splitlines()]
+    assert events[0]["total"] >= 1
+    assert events[-1] == {"done": True}
+    workbook = load_workbook(BytesIO(b"".join(b64decode(event["data"]) for event in events if "data" in event)))
+    rows = list(workbook.active.values)
+    assert rows[0] == ("Ticket Number", "Subject")
+    assert len(rows) == events[0]["total"] + 1
+    assert (created.json()["ticket_number"], "Advanced queue filtering") in rows
+
+    ticket.escalation_level = "OTHER_DEPARTMENT"
+    database.add(Ticket(
+        ticket_number="EXPORT-HELP-1", subject="Department help request", description="Export destination",
+        escalation_parent_ticket_id=ticket.id, routed_department_id=parent["id"],
+        client_id=client_id, ticket_type_id=ticket_type_id, status_id=ticket.status_id,
+        created_by_user_id=admin.id, impact="LOW", urgency="LOW", priority="P4",
+    ))
+    database.commit()
+    sent = client.get(
+        "/api/v1/reports/tickets.csv", headers=admin_headers,
+        params={"client_id": client_id, "escalations_sent_only": True, "columns": "ticket_number"},
+    )
+    assert sent.status_code == 200, sent.text
+    assert sent.content.decode("utf-8-sig").splitlines() == [
+        "Ticket Number,Escalated To", f"{ticket.ticket_number},Queue Parent",
+    ]
+    sent_excel = client.get(
+        "/api/v1/reports/tickets.xlsx/progress", headers=admin_headers,
+        params={"client_id": client_id, "escalations_sent_only": True, "columns": "ticket_number"},
+    )
+    assert sent_excel.status_code == 200, sent_excel.text
+    sent_events = [json.loads(line) for line in sent_excel.text.splitlines()]
+    assert sent_events[-1] == {"done": True}
+    sent_workbook = load_workbook(BytesIO(b"".join(b64decode(event["data"]) for event in sent_events if "data" in event)))
+    assert list(sent_workbook.active.values) == [
+        ("Ticket Number", "Escalated To"), (ticket.ticket_number, "Queue Parent"),
+    ]
 
 
 def test_unassigned_filter_includes_shared_support_queue(

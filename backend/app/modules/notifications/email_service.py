@@ -265,6 +265,7 @@ def process_email_outbox(
             select(EventOutbox)
             .where(
                 EventOutbox.status.in_(["PENDING", "RETRY"]),
+                EventOutbox.event_type != "NEW_TICKET_WEB_PUSH",
                 or_(EventOutbox.next_attempt_at.is_(None), EventOutbox.next_attempt_at <= now),
             )
             .order_by(EventOutbox.created_at)

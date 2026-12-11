@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   Autorenew,
@@ -98,8 +99,7 @@ export function ServiceChecklistSchedulePanel({
   });
   const clients = useQuery({
     queryKey: ["clients", "checklist-schedules"],
-    queryFn: async () =>
-      (await api.get<Option[]>("/clients", { params: { limit: 200 } })).data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/clients", signal),
     enabled: open,
   });
   const users = useQuery({

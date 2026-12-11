@@ -1,6 +1,8 @@
 import { Add, Download, Edit } from "@mui/icons-material";
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Alert,
+  Autocomplete,
   Breadcrumbs,
   Button,
   Chip,
@@ -25,16 +27,19 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { FormEvent, useEffect, useState } from "react";
+import { useClientCustomerStructure } from "../components/useClientCustomerStructure";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { MobileMultiAutocomplete } from "../components/MobileMultiAutocomplete";
+import { ClientWorkingHours } from "../components/ClientWorkingHours";
 import { useAuth } from "../auth/AuthContext";
 import { ClientAccessVault } from "./ClientAccessVault";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput } from "../utils/serverTime";
 
 type Client = {
+  organization_id?: number | null;
   id: number;
   code: string;
   name: string;
@@ -162,14 +167,17 @@ export function EditClientPage() {
     queryFn: async () => (await api.get<Client>(`/clients/${id}`)).data,
     enabled: Boolean(id),
   });
-  const allClients = useQuery({
-    queryKey: ["clients", "hierarchy-parent-options"],
-    queryFn: async () =>
-      (
-        await api.get<Client[]>("/clients", {
-          params: { account_status: "ALL", active_only: false, limit: 200 },
-        })
-      ).data,
+  const customerStructure = useClientCustomerStructure(client.data?.organization_id);
+  const [parentSearch, setParentSearch] = useState("");
+  const [parentSelection, setParentSelection] = useState<{
+    clientId: string | undefined;
+    parent: Client | HierarchyNode | null;
+  }>();
+  const parentClients = useQuery({
+    queryKey: ["clients", "hierarchy-parent-options", parentSearch.trim()],
+    queryFn: ({ signal }) => getAllOptionPages<Client>("/clients", signal, {
+      search: parentSearch.trim() || undefined, account_status: "ALL",
+    }),
   });
   const hierarchy = useQuery({
     queryKey: ["client-hierarchy", id],
@@ -177,6 +185,15 @@ export function EditClientPage() {
       (await api.get<Hierarchy>(`/clients/${id}/hierarchy`)).data,
     enabled: Boolean(id),
   });
+  const existingParent = hierarchy.data?.ancestors.find(
+    (node) => node.id === client.data?.parent_client_id,
+  );
+  const selectedParent = parentSelection && parentSelection.clientId === id
+    ? parentSelection.parent
+    : existingParent ?? null;
+  const selectedParentId = parentSelection && parentSelection.clientId === id
+    ? parentSelection.parent?.id
+    : client.data?.parent_client_id;
   const statuses = useQuery({
     queryKey: ["client-statuses"],
     queryFn: async () => (await api.get<Status[]>("/client-statuses")).data,
@@ -535,7 +552,7 @@ export function EditClientPage() {
           {hasPermission("client.profile.view") && (
             <Button
               variant="contained"
-              onClick={() => navigate(`/clients/${id}/profile`)}
+              onClick={() => navigate(`/clients/${id}/profile?${new URLSearchParams({ date_from: reportFrom, date_to: reportTo })}`)}
             >
               {t("editClient.openProfile")}
             </Button>
@@ -555,6 +572,9 @@ export function EditClientPage() {
           {t("editClient.profileHint")}
         </Typography>
       </Paper>
+      {hasPermission("client.profile.view") && <ClientWorkingHours
+        clientId={Number(id)} dateFrom={reportFrom} dateTo={reportTo} canRecord={hasPermission("client.manage")}
+      />}
       <Paper
         id="client-info"
         component="form"
@@ -585,6 +605,14 @@ export function EditClientPage() {
           margin="normal"
           defaultValue={client.data.name}
         />
+        <Stack direction={{ xs: "column", sm: "row" }} spacing={{ xs: 0, sm: 2 }}>
+          <TextField label={t("clients.organizationAccount", { defaultValue: "Account" })}
+            value={customerStructure.account} fullWidth margin="normal"
+            slotProps={{ input: { readOnly: true } }} />
+          <TextField label={t("clients.organization", { defaultValue: "Organization" })}
+            value={customerStructure.organization} fullWidth margin="normal"
+            slotProps={{ input: { readOnly: true } }} />
+        </Stack>
         <TextField
           label={t("clients.ownerDepartment")}
           select
@@ -626,25 +654,23 @@ export function EditClientPage() {
             />
           )}
         />
-        <TextField
-          name="parent_client_id"
-          label={t("clients.parentOptional")}
-          select
+        <input type="hidden" name="parent_client_id" value={selectedParentId ?? ""} />
+        <Autocomplete<Client | HierarchyNode>
+          key={id}
           fullWidth
-          margin="normal"
-          defaultValue={client.data.parent_client_id ?? ""}
-          helperText={t("editClient.parentHint")}
-        >
-          <MenuItem value="">{t("clients.rootClient")}</MenuItem>
-          {allClients.data
-            ?.filter((item) => item.id !== client.data.id)
-            .map((item) => (
-              <MenuItem key={item.id} value={item.id}>
-                {item.name} ({item.code})
-                {item.is_active ? "" : ` — ${t("clients.inactive")}`}
-              </MenuItem>
-            ))}
-        </TextField>
+          options={(parentClients.data ?? []).filter((item) => item.id !== Number(id))}
+          value={selectedParent}
+          onChange={(_, parent) => setParentSelection({ clientId: id, parent })}
+          onInputChange={(_, value, reason) => setParentSearch(reason === "input" ? value : "")}
+          getOptionLabel={(item) => `${item.name} (${item.code})${item.is_active ? "" : ` — ${t("clients.inactive")}`}`}
+          isOptionEqualToValue={(option, value) => option.id === value.id}
+          filterOptions={(options) => options}
+          loading={parentClients.isFetching}
+          renderInput={(params) => (
+            <TextField {...params} label={t("clients.parentOptional")} margin="normal"
+              helperText={parentClients.isError ? t("clients.loadFailed") : t("editClient.parentHint")} />
+          )}
+        />
         <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
           <TextField
             name="status_id"

@@ -166,6 +166,7 @@ class TestOrderInput(BaseModel):
 
 class ExecuteInput(BaseModel):
     result: Literal["PASS", "FAIL", "BLOCKED"]
+    work_minutes: int | None = Field(default=None, ge=1, le=1440)
     actual_result: str = ""
     comment: str | None = None
     failure_reason: str | None = None
@@ -2260,6 +2261,7 @@ def list_attempts(
             "comment": row.comment,
             "tested_by_user_id": row.tested_by_user_id,
             "tested_at": row.tested_at,
+            "work_minutes": row.work_minutes,
         }
         for row in db.scalars(
             select(UatTestAttempt)
@@ -2350,6 +2352,7 @@ def execute_test(
         execution_source="INTERNAL",
         tested_by_user_id=actor.id,
         tested_at=when,
+        work_minutes=data.work_minutes,
         result=data.result,
         actual_result=data.actual_result
         or (data.blocking_reason.strip() if data.blocking_reason else ""),

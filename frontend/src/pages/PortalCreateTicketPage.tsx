@@ -212,13 +212,6 @@ export function PortalCreateTicketPage() {
   const [priority, setPriority] = useState("");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
-  const [changeKind, setChangeKind] = useState("UPDATE_EXISTING_FEATURE");
-  const [changePurpose, setChangePurpose] = useState("");
-  const [changeDescription, setChangeDescription] = useState("");
-  const [changeBusinessImpact, setChangeBusinessImpact] = useState("");
-  const [changeExpectedResult, setChangeExpectedResult] = useState("");
-  const [changeRequiredPermissions, setChangeRequiredPermissions] =
-    useState("");
   const [reviewing, setReviewing] = useState(false);
   const [callerId, setCallerId] = useState("");
   const [callerDialog, setCallerDialog] = useState(false);
@@ -240,7 +233,7 @@ export function PortalCreateTicketPage() {
     queryKey: ["ticket-types"],
     queryFn: async () =>
       (await api.get<TicketType[]>("/ticket-types")).data.filter((item) =>
-        ["INCIDENT", "SERVICE_REQUEST", "CHANGE_REQUEST"].includes(item.code),
+        ["INCIDENT", "SERVICE_REQUEST"].includes(item.code),
       ),
   });
   const callers = useQuery({
@@ -431,9 +424,6 @@ export function PortalCreateTicketPage() {
     mosaicUrl({ service: value });
   }
   function payload(): Payload {
-    const isChangeRequest =
-      types.data?.find((item) => item.id === Number(ticketTypeId))?.code ===
-      "CHANGE_REQUEST";
     return {
       creation_method: mosaic ? "MOSAIC" : "PORTAL",
       client_id: Number(clientId),
@@ -449,24 +439,6 @@ export function PortalCreateTicketPage() {
       urgency: "MEDIUM",
       subject,
       description,
-      change_request: isChangeRequest
-        ? {
-            request_kind: changeKind,
-            purpose: changePurpose.trim(),
-            detailed_description: changeDescription.trim(),
-            business_impact: changeBusinessImpact.trim(),
-            expected_result: changeExpectedResult.trim(),
-            required_permissions: changeRequiredPermissions.trim() || null,
-            requested_priority:
-              priority === "P1"
-                ? "CRITICAL"
-                : priority === "P2"
-                  ? "HIGH"
-                  : priority === "P3"
-                    ? "MEDIUM"
-                    : "LOW",
-          }
-        : null,
     };
   }
   function submitCaller(event: FormEvent<HTMLFormElement>) {
@@ -685,72 +657,6 @@ export function PortalCreateTicketPage() {
         }}
         inputProps={{ minLength: 10 }}
       />
-      {types.data?.find((item) => item.id === Number(ticketTypeId))?.code ===
-        "CHANGE_REQUEST" && (
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Typography variant="h6" gutterBottom>
-            Change Request details
-          </Typography>
-          <Typography color="text.secondary" sx={{ mb: 2 }}>
-            Describe the requested change and its expected business outcome.
-          </Typography>
-          <Stack gap={2}>
-            <TextField
-              select
-              label="Request kind"
-              value={changeKind}
-              onChange={(event) => setChangeKind(event.target.value)}
-              required
-            >
-              <MenuItem value="NEW_FEATURE">New feature</MenuItem>
-              <MenuItem value="UPDATE_EXISTING_FEATURE">
-                Update existing feature
-              </MenuItem>
-            </TextField>
-            <TextField
-              label="Purpose of the request"
-              value={changePurpose}
-              onChange={(event) => setChangePurpose(event.target.value)}
-              required
-              multiline
-              inputProps={{ minLength: 3 }}
-            />
-            <TextField
-              label="Clear change description"
-              value={changeDescription}
-              onChange={(event) => setChangeDescription(event.target.value)}
-              required
-              multiline
-              minRows={3}
-              inputProps={{ minLength: 5 }}
-            />
-            <TextField
-              label="Business impact"
-              value={changeBusinessImpact}
-              onChange={(event) => setChangeBusinessImpact(event.target.value)}
-              required
-              multiline
-              inputProps={{ minLength: 3 }}
-            />
-            <TextField
-              label="Expected result"
-              value={changeExpectedResult}
-              onChange={(event) => setChangeExpectedResult(event.target.value)}
-              required
-              multiline
-              inputProps={{ minLength: 3 }}
-            />
-            <TextField
-              label="Required permissions or access"
-              value={changeRequiredPermissions}
-              onChange={(event) =>
-                setChangeRequiredPermissions(event.target.value)
-              }
-              multiline
-            />
-          </Stack>
-        </Paper>
-      )}
       <Button
         component="label"
         variant="outlined"

@@ -59,8 +59,10 @@ function clamp(value: number) { return Math.min(1, Math.max(0, value)); }
 
 export function QuickActions({
   externalNavigation = false,
+  intakeOnly = false,
 }: {
   externalNavigation?: boolean;
+  intakeOnly?: boolean;
 } = {}) {
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("md"));
@@ -127,9 +129,10 @@ export function QuickActions({
   });
   const operationTypes = useQuery({
     queryKey: ["quick-operation-types"],
-    enabled:
+    enabled: !intakeOnly && (
       hasPermission("internal_operation.create") ||
-      hasPermission("internal_operation.manage"),
+      hasPermission("internal_operation.manage")
+    ),
     queryFn: async () =>
       (await api.get<OperationType[]>("/internal-operations/types")).data,
   });
@@ -176,7 +179,7 @@ export function QuickActions({
     createVisit.mutate(event.currentTarget);
   };
   const actions = [
-    hasPermission("work_assignment.create")
+    !intakeOnly && hasPermission("work_assignment.create")
       ? {
           key: "work-assignment",
           name: "Add task",
@@ -203,7 +206,7 @@ export function QuickActions({
           run: () => setDialogAction("pre-ticket"),
         }
       : null,
-    hasPermission("visit.field.create.self")
+    !intakeOnly && hasPermission("visit.field.create.self")
       ? {
           key: "field-visit",
           name: "Request field visit",
@@ -212,7 +215,7 @@ export function QuickActions({
           run: () => setVisitOpen(true),
         }
       : null,
-    [
+    !intakeOnly && [
       "support_assistant.queue.view",
       "support_assistant.mine.view",
       "support_assistant.backlog.view",
@@ -230,7 +233,7 @@ export function QuickActions({
             externalNavigation ? setAnchor(null) : navigate("/support-workspace"),
         }
       : null,
-    ...(operationTypes.data ?? [])
+    ...(intakeOnly ? [] : operationTypes.data ?? [])
       .filter((type) => type.is_active !== false)
       .map((type) => ({
         key: `operation:${type.code}`,
@@ -473,6 +476,7 @@ export function QuickActions({
           <CreateTicketPage
             key={ticketFormKey}
             onCreated={(mode) => {
+              if (intakeOnly) void cache.invalidateQueries({ queryKey: ["call-center-assistant", "recent-tickets"] });
               if (mode === "close") setDialogAction(null);
               else setTicketFormKey((value) => value + 1);
             }}
@@ -490,7 +494,7 @@ export function QuickActions({
         maxWidth="xl"
       >
         <DialogContent dividers sx={{ p: { xs: 1, md: 2 } }}>
-          <PreTicketsPage />
+          <PreTicketsPage intakeView={intakeOnly ? "create" : undefined} />
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogAction(null)}>Close</Button>

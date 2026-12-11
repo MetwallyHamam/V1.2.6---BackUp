@@ -4,6 +4,7 @@ from sqlalchemy import (
     JSON,
     BigInteger,
     Boolean,
+    CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
@@ -54,6 +55,10 @@ class ProjectTemplateVersion(Base):
 class CompanyProject(Base):
     __tablename__ = "company_projects"
     __table_args__ = (
+        CheckConstraint(
+            "(kind = 'CUSTOMER' AND account_id IS NOT NULL AND organization_id IS NOT NULL AND client_id IS NOT NULL) OR (kind = 'INTERNAL' AND account_id IS NULL AND organization_id IS NULL AND client_id IS NULL AND primary_branch_id IS NULL)",
+            name="ck_company_projects_kind_scope",
+        ),
         Index("ix_company_projects_portfolio", "status", "health", "owning_department_id"),
         Index(
             "ix_company_projects_hierarchy_active",
@@ -67,9 +72,10 @@ class CompanyProject(Base):
     project_number: Mapped[str] = mapped_column(String(50), unique=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
-    account_id: Mapped[int] = mapped_column(IdType, ForeignKey("accounts.id"))
-    organization_id: Mapped[int] = mapped_column(IdType, ForeignKey("organizations.id"))
-    client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
+    kind: Mapped[str] = mapped_column(String(16), server_default="CUSTOMER")
+    account_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("accounts.id"))
+    organization_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("organizations.id"))
+    client_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("clients.id"))
     primary_branch_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("branches.id"))
     owning_department_id: Mapped[int] = mapped_column(IdType, ForeignKey("departments.id"))
     project_manager_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
@@ -91,6 +97,61 @@ class CompanyProject(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
+
+
+class ProjectDeliveryScope(Base):
+    __tablename__ = "project_delivery_scopes"
+    __table_args__ = (
+        UniqueConstraint("project_id", "scope_key", name="uq_project_delivery_scope_key"),
+        CheckConstraint(
+            "(kind = 'CUSTOMER' AND client_id IS NOT NULL) OR "
+            "(kind = 'INTERNAL' AND client_id IS NULL AND branch_id IS NULL "
+            "AND installation_id IS NULL)",
+            name="ck_project_delivery_scope_kind",
+        ),
+        Index("ix_project_delivery_scope_client", "client_id", "branch_id"),
+        Index("ix_project_delivery_scope_contract", "contract_id"),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    scope_key: Mapped[str] = mapped_column(String(160))
+    kind: Mapped[str] = mapped_column(String(16))
+    project_id: Mapped[int] = mapped_column(IdType, ForeignKey("company_projects.id"))
+    client_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("clients.id"))
+    branch_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("branches.id"))
+    product_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("products.id"))
+    product_module_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("product_modules.id"))
+    environment_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("environments.id"))
+    installation_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("client_installations.id"))
+    contract_id: Mapped[int | None] = mapped_column(
+        IdType, ForeignKey("contracts.id", name="fk_project_delivery_scope_contract")
+    )
+
+
+class DeliveryCoverageRequest(Base):
+    __tablename__ = "delivery_coverage_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('PENDING','APPROVED','REJECTED')", name="ck_delivery_coverage_request_status"),
+        Index("ix_delivery_coverage_request_queue", "status", "id"),
+        Index(
+            "uq_delivery_coverage_request_pending", "scope_id", "contract_id", unique=True,
+            sqlite_where=text("status = 'PENDING'"), mssql_where=text("status = 'PENDING'"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    scope_id: Mapped[int] = mapped_column(IdType, ForeignKey("project_delivery_scopes.id"))
+    contract_id: Mapped[int] = mapped_column(IdType, ForeignKey("contracts.id"), index=True)
+    requested_by_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
+    requested_effective_from: Mapped[date] = mapped_column(Date)
+    reason: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(String(16), default="PENDING")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    reviewed_by_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_note: Mapped[str | None] = mapped_column(String(1000))
+    applied_effective_from: Mapped[date | None] = mapped_column(Date)
+    applied_coverage_id: Mapped[int | None] = mapped_column(IdType)
 
 
 class ProjectBranchScope(Base):

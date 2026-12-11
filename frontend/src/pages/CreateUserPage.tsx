@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Alert, Avatar, Button, Checkbox, FormControlLabel, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
 import axios from 'axios'
@@ -34,8 +35,8 @@ export function CreateUserPage() {
   const [profilePicture,setProfilePicture]=useState<File|null>(null)
   const [profilePreview,setProfilePreview]=useState('')
   const profiles = useQuery({ queryKey: ['profiles'], queryFn: async () => (await api.get<Profile[]>('/profiles')).data })
-  const clients = useQuery({ queryKey: ['clients'], queryFn: async () => (await api.get<Client[]>('/clients')).data })
-  const employees = useQuery({ queryKey: ['users', 'manager-options'], queryFn: async () => (await api.get<Employee[]>('/users?limit=200')).data })
+  const clients = useQuery({ queryKey: ['clients'], queryFn: ({ signal }) => getAllOptionPages<Client>('/clients', signal) })
+  const employees = useQuery({ queryKey: ['users', 'manager-options'], queryFn: ({ signal }) => getAllOptionPages<Employee>('/users', signal) })
   const departments = useQuery({ queryKey: ['departments'], queryFn: async () => (await api.get<Department[]>('/departments')).data })
   const { register, handleSubmit, watch, setValue, formState: { errors, isSubmitting } } = useForm<Form>({ resolver: zodResolver(schema), defaultValues: { user_type: 'EMPLOYEE', client_scope_mode:'CLIENT_ONLY', is_active: true, participates_in_shifts:true, participates_in_operations:true, require_password_change: true } })
   const userType = watch('user_type')

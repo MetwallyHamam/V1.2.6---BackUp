@@ -311,6 +311,9 @@ def decide_client_signoff(cycle_id: int, data: ClientSignoffInput, db: Session =
                         deep_link="/uat", deduplication_key=f"uat-client-signoff:{cycle.id}:{row.decision_number}"))
     db.add(AuditLog(actor_user_id=actor.id, entity_type="UatClientSignoff", entity_id=str(cycle.id),
                     action=f"uat.client_signoff.{data.decision.lower()}"))
+    from app.modules.service_management.routes import synchronize_guided_uat_decision
+
+    synchronize_guided_uat_decision(db, cycle, actor, data.decision, row.comment)
     try:
         db.commit()
     except IntegrityError as exc:
@@ -326,7 +329,7 @@ def _review_test(db: Session, actor: User, test_id: int) -> tuple[UatCycle, UatC
     if not test or not cycle:
         raise NotFoundError("UAT test does not exist.")
     _portal_access(db, actor, cycle)
-    if test.client_tester_user_id is None or (test.client_tester_user_id != actor.id and actor.id not in {cycle.client_approver_user_id, cycle.client_coordinator_user_id}):
+    if test.client_tester_user_id != actor.id and actor.id not in {cycle.client_approver_user_id, cycle.client_coordinator_user_id}:
         raise NotFoundError("UAT test does not exist.")
     return cycle, test
 

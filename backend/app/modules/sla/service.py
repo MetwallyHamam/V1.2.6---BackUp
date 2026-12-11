@@ -22,6 +22,7 @@ from app.modules.contracts.service import (
     working_minutes_between,
 )
 from app.modules.iam.models import User
+from app.modules.tickets.inquiry import INQUIRY_INTERVAL, inquiry_sla_exempt
 from app.modules.tickets.models import Ticket, TicketAssignmentHistory, TicketType
 from app.modules.tickets.service import SLA_EXEMPT_TICKET_TYPE_CODES
 
@@ -49,6 +50,32 @@ class AccountableSlaResult:
 
 def _aware(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=server_timezone())
+
+
+def _accountable_exclusions(
+    intervals: list[TicketSlaInterval],
+    start: datetime,
+    end: datetime,
+    include_escalation: bool,
+    working_minutes,
+) -> int:
+    """Count each excluded minute once when Inquiry overlaps a pending interval."""
+    spans = sorted(
+        (max(start, _aware(item.started_at)), min(end, _aware(item.ended_at or end)))
+        for item in intervals
+        if item.interval_type in {"FLAG_PAUSE", INQUIRY_INTERVAL}
+        or (item.interval_type == "PENDING" and item.responsible_party == "CUSTOMER")
+        or (item.interval_type == "ESCALATION" and not include_escalation)
+    )
+    merged: list[tuple[datetime, datetime]] = []
+    for left, right in spans:
+        if right <= left:
+            continue
+        if merged and left <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], right))
+        else:
+            merged.append((left, right))
+    return sum(working_minutes(left, right) for left, right in merged)
 
 
 def current_sla_target(db: Session, ticket: Ticket, policy_id: int) -> SlaTarget | None:
@@ -129,7 +156,7 @@ def dedicated_resolution_hours(db: Session, ticket: Ticket) -> float | None:
 
 def resolution_sla_result(db: Session, ticket: Ticket, *, as_of: datetime | None = None) -> AccountableSlaResult | None:
     clock = db.scalar(select(TicketSlaClock).where(TicketSlaClock.ticket_id == ticket.id, TicketSlaClock.clock_type == "RESOLUTION"))
-    if not clock:
+    if not clock or db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id))):
         return None
     contract = db.get(Contract, clock.contract_id) if clock.contract_id else None
     if contract and not contract.has_sla:
@@ -147,7 +174,8 @@ def resolution_sla_result(db: Session, ticket: Ticket, *, as_of: datetime | None
     calendar_id = clock.calendar_id or policy.calendar_id
     gross = calculate_working_minutes(db, calendar_id, started_at, completed_at)
     customer_pending = millensys_pending = escalation = 0
-    for item in db.scalars(select(TicketSlaInterval).where(TicketSlaInterval.ticket_id == ticket.id)):
+    intervals = list(db.scalars(select(TicketSlaInterval).where(TicketSlaInterval.ticket_id == ticket.id)))
+    for item in intervals:
         interval_start = max(started_at, _aware(item.started_at))
         interval_end = min(completed_at, _aware(item.ended_at or completed_at))
         minutes = calculate_working_minutes(db, calendar_id, interval_start, interval_end)
@@ -159,7 +187,11 @@ def resolution_sla_result(db: Session, ticket: Ticket, *, as_of: datetime | None
             millensys_pending += minutes
         elif item.interval_type == "ESCALATION":
             escalation += minutes
-    accountable = max(0, gross - customer_pending - (0 if policy.include_escalation_time else escalation))
+    exclusions = _accountable_exclusions(
+        intervals, started_at, completed_at, policy.include_escalation_time,
+        lambda left, right: calculate_working_minutes(db, calendar_id, left, right),
+    )
+    accountable = max(0, gross - exclusions)
     target_minutes = clock.target_minutes
     return AccountableSlaResult(target_minutes, accountable, customer_pending, millensys_pending, escalation, target_minutes - accountable, max(0, accountable - target_minutes), accountable <= target_minutes, started_at, completed_at)
 
@@ -184,6 +216,7 @@ def resolution_sla_results(
             for item in db.scalars(select(TicketSlaClock).where(
                 TicketSlaClock.ticket_id.in_(ticket_id_batch),
                 TicketSlaClock.clock_type == "RESOLUTION",
+                ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
             ))
         })
     results: dict[int, AccountableSlaResult] = {}
@@ -261,7 +294,8 @@ def resolution_sla_results(
             started_at, completed_at, calendar.timezone, schedule, calendar_holidays
         )
         customer_pending = millensys_pending = escalation = 0
-        for interval in intervals.get(ticket.id, []):
+        ticket_intervals = intervals.get(ticket.id, [])
+        for interval in ticket_intervals:
             interval_start = max(started_at, _aware(interval.started_at))
             interval_end = min(completed_at, _aware(interval.ended_at or completed_at))
             minutes = working_minutes_between(
@@ -275,7 +309,11 @@ def resolution_sla_results(
                 millensys_pending += minutes
             elif interval.interval_type == "ESCALATION":
                 escalation += minutes
-        accountable = max(0, gross - customer_pending - (0 if policy.include_escalation_time else escalation))
+        exclusions = _accountable_exclusions(
+            ticket_intervals, started_at, completed_at, policy.include_escalation_time,
+            lambda left, right: working_minutes_between(left, right, calendar.timezone, schedule, calendar_holidays),
+        )
+        accountable = max(0, gross - exclusions)
         target_minutes = ticket_clock.target_minutes
         results[ticket.id] = AccountableSlaResult(
             target_minutes, accountable, customer_pending, millensys_pending,
@@ -287,7 +325,8 @@ def resolution_sla_results(
 
 
 def attach_ticket_sla_evidence(
-    db: Session, tickets: list[Ticket], *, as_of: datetime | None = None
+    db: Session, tickets: list[Ticket], *, as_of: datetime | None = None,
+    calculate_elapsed: bool = True,
 ) -> list[Ticket]:
     """Attach response-model-only SLA evidence to ticket ORM instances."""
     if not tickets:
@@ -300,11 +339,17 @@ def attach_ticket_sla_evidence(
     clocks_by_ticket: dict[int, dict[str, TicketSlaClock]] = {}
     for ticket_id_batch in _id_batches(ticket_ids):
         for clock in db.scalars(
-            select(TicketSlaClock).where(TicketSlaClock.ticket_id.in_(ticket_id_batch))
+            select(TicketSlaClock).where(
+                TicketSlaClock.ticket_id.in_(ticket_id_batch), ~inquiry_sla_exempt(TicketSlaClock.ticket_id),
+            )
         ):
             clocks_by_ticket.setdefault(clock.ticket_id, {})[clock.clock_type] = clock
-    resolution_results = resolution_sla_results(
-        db, [ticket for ticket in tickets if ticket.entitlement_status == "COVERED"], as_of=now
+    resolution_results = (
+        resolution_sla_results(
+            db, [ticket for ticket in tickets if ticket.entitlement_status == "COVERED"], as_of=now
+        )
+        if calculate_elapsed
+        else {}
     )
     for ticket in tickets:
         if ticket.entitlement_status != "COVERED" or ticket.ticket_type_id in exempt_type_ids:
@@ -321,7 +366,7 @@ def attach_ticket_sla_evidence(
         resolution = clocks.get("RESOLUTION")
         ticket.__dict__["sla_first_response_target_minutes"] = response.target_minutes if response else None
         ticket.__dict__["sla_first_response_actual_minutes"] = response.actual_response_minutes if response else None
-        if response and response.completed_at and response.actual_response_minutes is None:
+        if calculate_elapsed and response and response.completed_at and response.actual_response_minutes is None:
             policy = db.get(SlaPolicy, response.policy_id)
             if policy:
                 ticket.__dict__["sla_first_response_actual_minutes"] = calculate_working_minutes(

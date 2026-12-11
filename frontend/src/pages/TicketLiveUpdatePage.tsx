@@ -8,6 +8,7 @@ import { api } from '../api/client'
 
 type SatisfactionState = 'AVAILABLE' | 'SUBMITTED' | 'UNAVAILABLE' | 'EXPIRED'
 type LiveUpdate = {
+  change_request_workflow?: boolean;
   ticket_number: string; client_name?: string; subject: string; description: string
   status?: string; status_code?: string; priority: string; created_at: string; updated_at: string
   closed_poll_seconds: number; resolved_at?: string; closed_at?: string; resolution_seconds: number
@@ -62,11 +63,11 @@ export function TicketLiveUpdatePage() {
   if (update.isLoading || !update.data) return <Box minHeight="100vh" display="grid" sx={{ placeItems: 'center' }}><CircularProgress aria-label={t('liveTicket.loading')} /></Box>
   const data = update.data; const steps = [...data.status_flow]
   if (data.status && steps.at(-1)?.code !== data.status_code) steps.push({ code: data.status_code ?? 'CURRENT', name: data.status, reached_at: data.updated_at })
-  const complete = Boolean(data.resolved_at || data.closed_at)
+  const complete = data.change_request_workflow ? data.status_code === 'CLOSED' : Boolean(data.resolved_at || data.closed_at)
   return <Box sx={{ minHeight: '100vh', bgcolor: '#f3f6fb', py: { xs: 1, sm: 2, md: 6 }, px: { xs: 1, sm: 2 }, overflowX: 'hidden' }}><Stack maxWidth={980} mx="auto" spacing={2.5} minWidth={0}>
     <Paper elevation={0} sx={{ overflow: 'hidden', borderRadius: { xs: 2, sm: 4 }, border: '1px solid', borderColor: 'divider' }}>
       <Box sx={{ p: { xs: 2, md: 4 }, color: 'white', background: 'linear-gradient(135deg, #173b67 0%, #1976d2 100%)' }}><Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" gap={2} minWidth={0}>
-        <Box minWidth={0}><Typography variant="overline" sx={{ opacity: .8 }}>{t('liveTicket.title')}</Typography><Typography variant={narrow ? 'h4' : 'h3'} fontWeight={800} dir="ltr" sx={{ unicodeBidi:'isolate', overflowWrap: 'anywhere' }}>{data.ticket_number}</Typography><Typography variant={narrow ? 'subtitle1' : 'h6'} sx={{ opacity: .9, mt: .5, overflowWrap: 'anywhere' }}>{data.subject}</Typography></Box>
+        <Box minWidth={0}><Typography variant="overline" sx={{ opacity: .8 }}>{data.change_request_workflow ? 'Change Request live update' : t('liveTicket.title')}</Typography><Typography variant={narrow ? 'h4' : 'h3'} fontWeight={800} dir="ltr" sx={{ unicodeBidi:'isolate', overflowWrap: 'anywhere' }}>{data.ticket_number}</Typography><Typography variant={narrow ? 'subtitle1' : 'h6'} sx={{ opacity: .9, mt: .5, overflowWrap: 'anywhere' }}>{data.subject}</Typography></Box>
         <Stack direction="row" gap={1} alignItems="flex-start" flexWrap="wrap"><Chip label={data.status_code ? t(`ticketStatus.${data.status_code}`, { defaultValue: data.status ?? t('liveTicket.unknownStatus') }) : data.status ?? t('liveTicket.unknownStatus')} sx={{ bgcolor: 'white', color: 'primary.main', fontWeight: 700 }} /><Chip label={t(`priority.${data.priority}`, { defaultValue: data.priority })} variant="outlined" sx={{ color: 'white', borderColor: 'rgba(255,255,255,.65)' }} /></Stack>
       </Stack></Box>
       <Box sx={{ p: { xs: 2, md: 4 } }}>
@@ -77,11 +78,11 @@ export function TicketLiveUpdatePage() {
         </Stack>
         {data.escalation && <Alert icon={<PriorityHigh />} severity={data.escalation.state === 'ACTIVE' ? 'warning' : 'info'} sx={{ mt: 2 }}><Typography fontWeight={750}>{data.escalation.state === 'ACTIVE' ? 'Escalated' : 'Previously escalated'}</Typography>{data.escalation.description} {new Date(data.escalation.occurred_at).toLocaleString()}</Alert>}
         <Typography variant="h6" fontWeight={750} sx={{ mt: 4, mb: 2 }}>{t('liveTicket.statusFlow')}</Typography>
-        <Stepper orientation={liveUpdateTimelineOrientation(narrow)} activeStep={Math.max(steps.length - 1, 0)} alternativeLabel={!narrow} sx={{ maxWidth: '100%', '& .MuiStepConnector-line': { borderWidth: narrow ? '0 0 0 3px' : '3px 0 0', borderRadius: 2 }, '& .MuiStepLabel-labelContainer': { minWidth: 0 }, '& .MuiStepLabel-label': { overflowWrap: 'anywhere' } }}>
+        <Stepper orientation={liveUpdateTimelineOrientation(narrow || steps.length > 7)} activeStep={Math.max(steps.length - 1, 0)} alternativeLabel={!narrow && steps.length <= 7} sx={{ maxWidth: '100%', '& .MuiStepConnector-line': { borderWidth: narrow || steps.length > 7 ? '0 0 0 3px' : '3px 0 0', borderRadius: 2 }, '& .MuiStepLabel-labelContainer': { minWidth: 0 }, '& .MuiStepLabel-label': { overflowWrap: 'anywhere' } }}>
           {steps.map((step, index) => <Step key={`${step.code}-${step.reached_at}-${index}`} completed><StepLabel optional={<Stack><Typography variant="caption">{new Date(step.reached_at).toLocaleString()}</Typography>{step.description && <Typography variant="caption" color="text.secondary">{step.description}</Typography>}</Stack>}>{step.name}</StepLabel></Step>)}
         </Stepper>
-        <Divider sx={{ my: 4 }} /><Stack direction="row" gap={1} alignItems="center"><Description color="primary" /><Typography variant="h6" fontWeight={750}>{t('liveTicket.ticketDetails')}</Typography></Stack>
-        <Typography variant="subtitle1" fontWeight={700} sx={{ mt: 2, overflowWrap: 'anywhere' }}>{data.subject}</Typography><Typography color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: .5, overflowWrap: 'anywhere' }}>{data.description}</Typography><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 2 }}>{t('liveTicket.created', { date: new Date(data.created_at).toLocaleString(i18n.language) })}</Typography>
+        {!data.change_request_workflow && <><Divider sx={{ my: 4 }} /><Stack direction="row" gap={1} alignItems="center"><Description color="primary" /><Typography variant="h6" fontWeight={750}>{t('liveTicket.ticketDetails')}</Typography></Stack>
+        <Typography variant="subtitle1" fontWeight={700} sx={{ mt: 2, overflowWrap: 'anywhere' }}>{data.subject}</Typography><Typography color="text.secondary" sx={{ whiteSpace: 'pre-wrap', mt: .5, overflowWrap: 'anywhere' }}>{data.description}</Typography><Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 2 }}>{t('liveTicket.created', { date: new Date(data.created_at).toLocaleString(i18n.language) })}</Typography></>}
       </Box>
     </Paper>
     <Paper elevation={0} sx={{ p: { xs: 2, md: 4 }, borderRadius: { xs: 2, sm: 4 }, border: '1px solid', borderColor: 'divider' }}><Typography variant="h6" fontWeight={750}>{t('liveTicket.publicUpdates')}</Typography>

@@ -3,10 +3,12 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.core.clock import server_now, server_timezone, server_today
+from app.core.exceptions import ConflictError
+from app.modules.clients.models import Branch, Client
 from app.modules.configuration.policy_service import resolve_feature_policy
 from app.modules.contracts.models import (
     BusinessCalendarDay,
@@ -41,6 +43,27 @@ class CoverageDecision:
     @property
     def is_covered(self) -> bool:
         return self.row is None or (self.covered_override if self.covered_override is not None else self.row.is_covered)
+
+
+def effective_coverage_terms(
+    db: Session, row: ContractCoverage, day: date
+) -> tuple[bool, set[int]] | None:
+    if row.retired_at is not None and row.retired_at.date() <= day:
+        return None
+    revisions = db.scalars(select(ContractCoverageRevision).where(
+        ContractCoverageRevision.coverage_id == row.id,
+    ).order_by(ContractCoverageRevision.revision.desc())).all()
+    if revisions:
+        applicable = next((revision for revision in revisions if revision.effective_from <= day
+            and (revision.effective_until is None or day <= revision.effective_until)), None)
+        if applicable is None:
+            return None
+        return applicable.is_covered, set(json.loads(applicable.client_ids_json))
+    if (row.effective_from is not None and day < row.effective_from) or (
+        row.effective_until is not None and day > row.effective_until
+    ):
+        return None
+    return row.is_covered, set(row.client_ids)
 
 
 def contract_usage(db: Session, contract: Contract) -> dict[str, int | None]:
@@ -202,8 +225,11 @@ def _coverage_decision_for_contract(
     values: dict[str, int | None],
     client_id: int,
     evaluated_on: date,
+    *,
+    exact_delivery_scope: bool = False,
+    narrower_delivery_scope: bool = False,
 ) -> CoverageDecision | None:
-    if contract.coverage_validation_level == "CONTRACT":
+    if contract.coverage_validation_level == "CONTRACT" and not exact_delivery_scope:
         return CoverageDecision(contract, None, 0)
     rows = list(
         db.scalars(
@@ -245,14 +271,145 @@ def _coverage_decision_for_contract(
             and (not row.client_ids or client_id in row.client_ids)
         )
     ]
+    if narrower_delivery_scope:
+        branch_ids = {row.branch_id for row in applicable if row.branch_id is not None}
+        client_branches = set(db.scalars(select(Branch.id).where(
+            Branch.id.in_(branch_ids), Branch.client_id == client_id,
+        ))) if values["branch_id"] is None and branch_ids else branch_ids
+        for row in applicable:
+            if (row.service_id is not None or row.ticket_type_id is not None
+                or (row.branch_id is not None and row.branch_id not in client_branches)):
+                continue
+            if any(value is not None and getattr(row, field) not in (None, value)
+                   for field, value in values.items()):
+                continue
+            narrowed = {field: value if value is not None else getattr(row, field)
+                        for field, value in values.items()}
+            if narrowed == values:
+                continue
+            decision = _contract_decision(
+                [candidate for candidate in applicable if all(
+                    getattr(candidate, field) in (None, value) for field, value in narrowed.items()
+                )],
+                contract, narrowed, revisions_by_coverage,
+            )
+            if decision is not None and decision.is_covered:
+                return decision
+        return None
+    if exact_delivery_scope:
+        applicable = [
+            row for row in applicable
+            if all(getattr(row, field) in (None, values[field]) for field in CONTEXT_FIELDS)
+        ]
+    elif contract.coverage_validation_level == "FULL" and values["branch_id"] is None:
+        applicable = [row for row in applicable if row.branch_id is None]
     if rows and not applicable:
         return None
     return _contract_decision(
         applicable,
         contract,
-        _validation_values(contract, values),
+        values if exact_delivery_scope else _validation_values(contract, values),
         revisions_by_coverage,
     )
+
+
+def covers_delivery_scope(
+    db: Session,
+    contract: Contract,
+    *,
+    client_id: int,
+    branch_id: int | None,
+    product_id: int | None,
+    product_module_id: int | None,
+    environment_id: int | None,
+    on_date: date,
+    narrower: bool = False,
+) -> bool:
+    decision = _coverage_decision_for_contract(
+        db,
+        contract,
+        {
+            "branch_id": branch_id,
+            "product_id": product_id,
+            "product_module_id": product_module_id,
+            "environment_id": environment_id,
+            "service_id": None,
+            "ticket_type_id": None,
+        },
+        client_id,
+        on_date,
+        exact_delivery_scope=True,
+        narrower_delivery_scope=narrower,
+    )
+    return decision is not None and decision.is_covered
+
+
+def delivery_scope_contracts(db: Session, client_id: int, from_date: date) -> list[Contract]:
+    return list(db.scalars(select(Contract).where(
+        Contract.is_active == true(),
+        Contract.status.in_(("ACTIVE", "DRAFT")),
+        Contract.end_date >= from_date,
+        or_(
+            Contract.applies_to_all_clients == true(),
+            Contract.client_id == client_id,
+            Contract.client_links.any(ContractClientLink.client_id == client_id),
+        ),
+    ).order_by(Contract.contract_number)))
+
+
+def validate_warranty_service_activation(db: Session, contract: Contract) -> None:
+    contract_type = db.get(ContractType, contract.contract_type_id) if contract.contract_type_id else None
+    if contract_type is None or contract_type.code not in {"WARRANTY", "SERVICE"}:
+        return
+    first_day = max(server_today(), contract.start_date)
+    if contract.end_date < first_day:
+        return
+    client_ids = contract.customer_ids
+    if contract.applies_to_all_clients:
+        client_ids = set(db.scalars(select(Client.id).where(Client.is_active == true())))
+    for client_id in sorted(client_ids):
+        competitors = [
+            item for item in delivery_scope_contracts(db, client_id, first_day)
+            if item.id != contract.id and item.status == "ACTIVE" and item.start_date <= contract.end_date
+        ]
+        if not competitors:
+            continue
+        rules = list(db.scalars(select(ContractCoverage).where(
+            ContractCoverage.contract_id.in_([contract.id, *(item.id for item in competitors)]),
+        )))
+        contexts = {tuple(getattr(rule, field) for field in CONTEXT_FIELDS) for rule in rules}
+        contexts.add((None,) * len(CONTEXT_FIELDS))
+        # Distinct rules can have equal specificity and still match the same ticket.
+        proposed = {tuple(getattr(rule, field) for field in CONTEXT_FIELDS)
+                    for rule in rules if rule.contract_id == contract.id}
+        candidate_contexts = tuple(contexts)
+        contexts.update(
+            tuple(left if left is not None else right for left, right in zip(source, candidate, strict=True))
+            for source in proposed for candidate in candidate_contexts
+            if all(left is None or right is None or left == right
+                   for left, right in zip(source, candidate, strict=True))
+        )
+        revisions = list(db.scalars(select(ContractCoverageRevision).where(
+            ContractCoverageRevision.coverage_id.in_([rule.id for rule in rules]),
+        )))
+        boundaries = {first_day, *(item.start_date for item in competitors)}
+        for term in [*competitors, *rules, *revisions]:
+            start = term.start_date if isinstance(term, Contract) else term.effective_from
+            end = term.end_date if isinstance(term, Contract) else term.effective_until
+            if start is not None:
+                boundaries.add(start)
+            if end is not None and end < contract.end_date:
+                boundaries.add(end + timedelta(days=1))
+            if isinstance(term, ContractCoverage) and term.retired_at is not None:
+                boundaries.add(term.retired_at.date())
+        for checked_on in sorted(day for day in boundaries if first_day <= day <= contract.end_date):
+            for values in contexts:
+                result, _, reason = evaluate_entitlement(
+                    db, client_id=client_id, on_date=checked_on, activating_contract=contract,
+                    **dict(zip(CONTEXT_FIELDS, values, strict=True)),
+                )
+                if result == "ACTIVATION_CONFLICT":
+                    raise ConflictError("CONTRACT_ACTIVATION_OVERLAP", f"{checked_on.isoformat()} · {reason}")
 
 
 def evaluate_entitlement(
@@ -267,6 +424,7 @@ def evaluate_entitlement(
     ticket_type_id: int | None = None,
     on_date: date | None = None,
     preferred_contract_id: int | None = None,
+    activating_contract: Contract | None = None,
 ) -> tuple[str, Contract | None, str]:
     """Resolve the most specific active contract coverage for a ticket context."""
     checked_on = on_date or server_today()
@@ -288,6 +446,13 @@ def evaluate_entitlement(
             )
         )
     )
+    if (
+        activating_contract is not None
+        and activating_contract.start_date <= checked_on <= activating_contract.end_date
+        and (activating_contract.applies_to_all_clients or client_id in activating_contract.customer_ids)
+        and all(contract.id != activating_contract.id for contract in contracts)
+    ):
+        contracts.append(activating_contract)
     values: dict[str, int | None] = {
         "branch_id": branch_id,
         "product_id": product_id,
@@ -423,10 +588,13 @@ def evaluate_entitlement(
             db, "contract_types", client_id=client_id
         ).mode
         governed, ambiguous = _governed_selection(db, tier)
-        if feature_mode == "ENFORCED" and governed is None:
+        activation_conflict = activating_contract is not None and any(
+            item.contract.id == activating_contract.id for item in ambiguous
+        ) and governed is None
+        if (feature_mode == "ENFORCED" and governed is None) or activation_conflict:
             numbers = ", ".join(sorted(item.contract.contract_number for item in ambiguous))
             return (
-                "AMBIGUOUS",
+                "ACTIVATION_CONFLICT" if activation_conflict else "AMBIGUOUS",
                 None,
                 f"Multiple equally applicable contracts require an explicit selection: {numbers}.",
             )

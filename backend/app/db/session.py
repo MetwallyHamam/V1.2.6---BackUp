@@ -54,16 +54,26 @@ def normalize_database_datetime(value: datetime, dialect_name: str) -> datetime:
     return normalized
 
 
-def normalize_mssql_parameters(parameters: object) -> object:
-    """Remove offsets from every datetime bound through the MSSQL driver."""
+def normalize_mssql_parameters(
+    parameters: object,
+    offset_names: frozenset[str] = frozenset(),
+    offset_positions: frozenset[int] = frozenset(),
+) -> object:
+    """Preserve offsets for typed DATETIMEOFFSET binds and normalize legacy binds."""
+    def normalize(value: object, keep_offset: bool = False) -> object:
+        if isinstance(value, datetime) and keep_offset:
+            # pymssql otherwise binds this value as a DATETIME without an offset.
+            return as_server_time(value).isoformat(sep=" ")
+        return normalize_mssql_parameters(value, offset_names, offset_positions)
+
     if isinstance(parameters, datetime):
         return normalize_database_datetime(parameters, "mssql")
     if isinstance(parameters, dict):
-        return {key: normalize_mssql_parameters(value) for key, value in parameters.items()}
+        return {key: normalize(value, key in offset_names) for key, value in parameters.items()}
     if isinstance(parameters, tuple):
-        return tuple(normalize_mssql_parameters(value) for value in parameters)
+        return tuple(normalize(value, index in offset_positions) for index, value in enumerate(parameters))
     if isinstance(parameters, list):
-        return [normalize_mssql_parameters(value) for value in parameters]
+        return [normalize_mssql_parameters(value, offset_names, offset_positions) for value in parameters]
     return parameters
 
 
@@ -76,10 +86,19 @@ def normalize_mssql_bound_parameters(
     _context: object,
     _executemany: bool,
 ) -> tuple[str, object]:
-    """Normalize generated defaults and bulk parameters after ORM processing."""
+    """Normalize generated defaults and bulk parameters according to their SQL type."""
     dialect = getattr(getattr(connection, "dialect", None), "name", None)
     if dialect == "mssql":
-        parameters = normalize_mssql_parameters(parameters)
+        compiled = getattr(_context, "compiled", None)
+        offset_names = frozenset(
+            name for bind, name in getattr(compiled, "bind_names", {}).items()
+            if isinstance(bind.type, DateTime) and bind.type.timezone
+        )
+        offset_positions = frozenset(
+            index for index, name in enumerate(getattr(compiled, "positiontup", None) or ())
+            if name in offset_names
+        )
+        parameters = normalize_mssql_parameters(parameters, offset_names, offset_positions)
     return statement, parameters
 
 
@@ -95,9 +114,12 @@ def normalize_datetime_offsets(
             if not isinstance(column.type, DateTime):
                 continue
             attribute = state.mapper.get_property_by_column(column).key
+            if item not in session.new and not state.attrs[attribute].history.has_changes():
+                continue
             value = getattr(item, attribute, None)
             if isinstance(value, datetime):
-                setattr(item, attribute, normalize_database_datetime(value, dialect_name))
+                normalized = as_server_time(value) if column.type.timezone else normalize_database_datetime(value, dialect_name)
+                setattr(item, attribute, normalized)
 
 
 def refresh_server_clock(db: Session) -> None:

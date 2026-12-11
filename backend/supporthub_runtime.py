@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
+import logging
 import os
 import sys
 from pathlib import Path
@@ -100,7 +102,7 @@ def main() -> int:
 
     import uvicorn
 
-    uvicorn.run(
+    config = uvicorn.Config(
         "app.main:app",
         host=args.host,
         port=args.port,
@@ -111,7 +113,16 @@ def main() -> int:
         proxy_headers=True,
         forwarded_allow_ips="127.0.0.1",
     )
-    return 0
+    server = uvicorn.Server(config)
+    if sys.platform == "win32":
+        # The Windows Proactor loop can close the listening socket on a failed
+        # accept while HttpPlatform continues routing to the live process.
+        logging.getLogger("uvicorn.error").info("Using Windows selector event loop.")
+        with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
+            runner.run(server.serve())
+    else:
+        server.run()
+    return 0 if server.started else 3
 
 
 if __name__ == "__main__":

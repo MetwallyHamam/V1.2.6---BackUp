@@ -68,6 +68,41 @@ class AnalyticsProjectionRead(BaseModel):
     metrics: list[KpiProjectionRead]
 
 
+class ProjectEffortRow(BaseModel):
+    id: int
+    project_number: str
+    name: str
+    status: str
+    health: str
+    progress_percent: float
+    planned_end_date: date | None
+    project_manager_user_id: int
+    owning_department_id: int
+    minutes: int = 0
+    owning_department_minutes: int = 0
+    other_department_minutes: int = 0
+    unknown_department_minutes: int = 0
+    intake_requests_sent: int = 0
+    opened_in_period: bool
+    completed_in_period: bool
+
+
+class ProjectEffortBucket(BaseModel):
+    week_start: date
+    owning_department_minutes: int = 0
+    other_department_minutes: int = 0
+    unknown_department_minutes: int = 0
+
+
+class ProjectEffortRead(BaseModel):
+    period_start: date
+    period_end: date
+    snapshot_date: date
+    scope: AnalyticsScopeRead
+    projects: list[ProjectEffortRow]
+    weeks: list[ProjectEffortBucket]
+
+
 class KpiDrilldownRow(BaseModel):
     record_type: str
     record_id: int

@@ -1,44 +1,50 @@
-import { Add, ArrowForward, AssignmentOutlined, CalendarTodayOutlined, FolderOpenOutlined, WarningAmber } from "@mui/icons-material";
-import { Alert, Avatar, Box, Button, Chip, LinearProgress, Paper, Stack, Typography } from "@mui/material";
-import { alpha } from "@mui/material/styles";
+import { Add, ArrowForward, AssignmentOutlined, CalendarTodayOutlined, FolderOpenOutlined, Search, ViewKanbanOutlined, ViewListOutlined, WarningAmber } from "@mui/icons-material";
+import { Alert, Avatar, Box, Button, Chip, InputAdornment, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { projectMyWorkPath, projectWorkspacePath } from "../auth/projectWorkspaceAccess";
-import { ProjectCreationWizard } from "../components/ProjectCreationWizard";
+import { ProjectCreationWizard, useProjectWizardDraft } from "../components/ProjectCreationWizard";
+import { ProjectTeamBoard } from "../components/ProjectTeamBoard";
+import { ProjectPageHeader } from "../components/ProjectPageHeader";
+import { ProjectViewEmpty, ProjectViewLoading } from "../components/ProjectViewState";
+import { buildTeamQueue, isActive, isHandover, isIntake, teamQueueViews, type WorkspaceProject as Project } from "./projectTeamQueue";
 
-type Summary = { total: number; at_risk: number; pending_assignment_requests: number };
 type DeliveryException = { id: number; project_id: number; kind: "task" | "milestone"; title: string; due_date: string | null; owner_user_id: number };
-type Project = {
-  id: number; project_number: string; name: string; status: string; health: string;
-  progress_percent: number; planned_end_date: string | null; project_manager_user_id: number;
-};
 const attention = (project: Project) =>
   ["AT_RISK", "CRITICAL"].includes(project.health) ||
   ["INTAKE_RETURNED", "INTAKE_PROPOSED", "INTAKE_REJECTED", "ON_HOLD"].includes(project.status);
-const isIntake = (project: Project) =>
-  ["AWAITING_IMPLEMENTATION_ACCEPTANCE", "INTAKE_RETURNED", "INTAKE_PROPOSED", "INTAKE_REJECTED"].includes(project.status);
-const isHandover = (project: Project) =>
-  ["DELIVERY_REVIEW", "HANDOVER_PREPARATION", "SUPPORT_REVIEW", "STABILIZATION"].includes(project.status);
-const isActive = (project: Project) => !["COMPLETED", "CANCELLED", "ARCHIVED"].includes(project.status);
 const actionTypes = ["All actions", "Draft", "Intake", "Schedule", "Blocked task", "Overdue milestone", "Handover"];
+const teamPageSize = 8;
 
 export function ProjectManagementPage({ personal = false }: { personal?: boolean }) {
   const { user, hasPermission } = useAuth();
   const queryClient = useQueryClient();
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [view, setView] = useState("mine");
+  const [wizardMode, setWizardMode] = useState<"new" | "resume" | null>(null);
+  const [view, setView] = useState(personal ? "mine" : "priorities");
+  const [teamLimit, setTeamLimit] = useState(teamPageSize);
+  const [teamSearch, setTeamSearch] = useState("");
+  const selectQueue = (next: string) => {
+    setView(next);
+    setTeamLimit(teamPageSize);
+  };
+  const showWizardDraft = personal && view === "draft" && hasPermission("project.create");
+  const wizardDraft = useProjectWizardDraft(user?.id, showWizardDraft);
+  const savedCheckpoint = showWizardDraft ? wizardDraft.data?.checkpoint : undefined;
   const [params, setParams] = useSearchParams();
+  const teamBoard = !personal && params.get("layout") !== "list";
+  const groupBy = params.get("group") === "manager" ? "manager" : "stage";
+  const changeTeamOption = (key: "layout" | "group", value: string) => {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set(key, value);
+      return next;
+    });
+  };
   const filterKey = `project-actions-filter-${user?.id ?? "anonymous"}`;
-  const requestedAction = params.get("action") ?? window.localStorage.getItem(filterKey);
+  const requestedAction = personal ? params.get("action") ?? window.localStorage.getItem(filterKey) : null;
   const actionType = requestedAction && actionTypes.includes(requestedAction) ? requestedAction : actionTypes[0];
-  const summary = useQuery({
-    queryKey: ["project-summary"],
-    queryFn: async () => (await api.get<Summary>("/projects/portfolio-summary")).data,
-    enabled: !personal,
-  });
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: async () => (await api.get<Project[]>("/projects")).data,
@@ -58,11 +64,12 @@ export function ProjectManagementPage({ personal = false }: { personal?: boolean
   const options = useQuery({
     queryKey: ["project-options"],
     queryFn: async () => (await api.get<{ managers: { id: number; name: string }[] }>("/projects/options")).data,
-    enabled: personal,
   });
+  const names = new Map(options.data?.managers.map(({ id, name }) => [id, name]));
   const pendingDecisions = (project: Project) => decisions.data?.[project.id] ?? 0;
   const assigned = (projects.data ?? []).filter((project) => project.project_manager_user_id === user?.id);
-  const today = new Date().toLocaleDateString("sv-SE");
+  const now = new Date();
+  const today = now.toLocaleDateString("sv-SE");
   const overdue = (project: Project) => isActive(project) && project.status !== "DRAFT"
     && Boolean(project.planned_end_date && project.planned_end_date < today);
   const needsAttention = (project: Project) => isActive(project) && (attention(project) || overdue(project));
@@ -92,52 +99,213 @@ export function ProjectManagementPage({ personal = false }: { personal?: boolean
     { key: "risk", label: "Delivery risk", matches: (project: Project) => isActive(project) && (overdue(project) || ["AT_RISK", "CRITICAL"].includes(project.health)) },
     { key: "handover", label: "Support handover", matches: isHandover },
   ];
+  const teamQueues = buildTeamQueue(personal ? [] : (projects.data ?? []), user?.id, now);
+  const teamView = teamQueueViews.find((item) => item.key === view) ?? teamQueueViews[0];
+  const searchTerm = teamSearch.trim().toLowerCase();
+  const teamItems = teamQueues[teamView.key].filter(({ project }) =>
+    `${project.project_number} ${project.name} ${names.get(project.project_manager_user_id) ?? ""}`.toLowerCase().includes(searchTerm));
+  const teamPreview = teamItems.slice(0, teamLimit);
+  const teamReasons = new Map(teamItems.map(({ project, reason }) => [project.id, reason]));
   const visible = personal
     ? assigned.filter(personalFilters.find((filter) => filter.key === view)?.matches ?? (() => true))
       .sort((left, right) => Number(needsAttention(right)) - Number(needsAttention(left))
         || (left.planned_end_date ?? "9999").localeCompare(right.planned_end_date ?? "9999"))
-    : (projects.data ?? []).filter((project) =>
-      view === "attention" ? attention(project) : view === "mine" ? project.project_manager_user_id === user?.id : true,
-    ).slice(0, 8);
-  const metrics = personal ? [
+    : (teamBoard ? teamItems : teamPreview).map(({ project }) => project);
+  const metrics = [
     { title: "Assigned projects", value: projects.data && assigned.length, icon: <FolderOpenOutlined />, color: "primary.main", filter: "mine" },
     { title: "Needs attention", value: projects.data && assigned.filter(needsAttention).length, icon: <WarningAmber />, color: "warning.main", filter: "attention" },
     { title: "Implementation intake", value: projects.data && assigned.filter(isIntake).length, icon: <AssignmentOutlined />, color: "info.main", filter: "intake" },
-  ] : [
-    { title: "Projects in scope", value: summary.data?.total, icon: <FolderOpenOutlined />, color: "primary.main" },
-    { title: "At risk", value: summary.data?.at_risk, icon: <WarningAmber />, color: "warning.main" },
-    { title: "Pending intake", value: summary.data?.pending_assignment_requests, icon: <AssignmentOutlined />, color: "info.main" },
   ];
 
+  const renderProject = (project: Project) => {
+    const path = `/projects/${project.id}`;
+    const reason = teamReasons.get(project.id);
+    const waitingForImplementation = project.status === "AWAITING_IMPLEMENTATION_ACCEPTANCE";
+    const action = view === "decisions" ? { label: "Open schedule decisions", path: `${path}/revisions` }
+      : view === "due" ? { label: "Review schedule", path: `${path}/schedule` }
+      : view === "risk" ? { label: "Review delivery risk", path: `${path}/register` }
+      : isIntake(project) ? { label: "Review intake", path: `${path}/intake` }
+      : isHandover(project) && hasPermission("handover.view") ? { label: "Open handover", path: `${path}/handover` }
+      : overdue(project) ? { label: "Review schedule", path: `${path}/schedule` }
+      : !personal && (project.health === "AT_RISK" || project.health === "CRITICAL") && isActive(project) && project.status !== "DRAFT"
+        ? { label: "Review delivery risk", path: `${path}/register` }
+      : { label: "Open project", path };
+    return (
+      <Paper key={project.id} variant="outlined" sx={{ p: 2, borderRadius: 3, minWidth: 0,
+        borderInlineStartWidth: 4, borderInlineStartColor: needsAttention(project) ? "warning.main" : "primary.main" }}>
+        <Stack gap={1.5} height="100%" sx={!personal && !teamBoard ? {
+          display: "grid", alignItems: "center",
+          gridTemplateColumns: { sm: "repeat(2, minmax(0, 1fr))", xl: "minmax(150px, 1.35fr) minmax(130px, 1fr) minmax(150px, 1fr) minmax(95px, 0.6fr) minmax(192px, 1.2fr)" },
+        } : undefined}>
+          <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="flex-start">
+            <Box sx={{ minWidth: 0 }}>
+              <Typography variant="caption" color="text.secondary">{project.project_number}</Typography>
+              <Typography component={teamBoard ? "h5" : "h4"} fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{project.name}</Typography>
+            </Box>
+            {overdue(project) && <Chip size="small" color="warning" label="Overdue" />}
+          </Stack>
+          {!personal && <Stack gap={0.25}>
+            {(reason || waitingForImplementation) && <Typography variant="body2" fontWeight={650}>
+              {reason || "Waiting for Implementation acceptance"}
+            </Typography>}
+            <Typography variant="body2" color="text.secondary">
+              Manager: {names.get(project.project_manager_user_id) ?? (options.isPending ? "Loading…" : "Name unavailable")}
+            </Typography>
+          </Stack>}
+          <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Chip size="small" variant="outlined" label={project.status.replaceAll("_", " ")} />
+            {pendingDecisions(project) > 0 && <Chip size="small" variant="outlined" color="info" label={`${pendingDecisions(project)} pending schedule decisions`} />}
+            {project.planned_end_date && <Stack direction="row" gap={0.5} alignItems="center" color="text.secondary">
+              <CalendarTodayOutlined sx={{ fontSize: 14 }} />
+              <Typography variant="caption">Due {project.planned_end_date}</Typography>
+            </Stack>}
+            {!personal && !project.planned_end_date && <Typography variant="caption" color="text.secondary">No planned finish</Typography>}
+          </Stack>
+          <Box sx={{ flexGrow: 1 }}>
+            <Typography variant="caption" color="text.secondary">{project.progress_percent}% complete</Typography>
+            <LinearProgress aria-label={`Progress for ${project.name}`} variant="determinate"
+              value={project.progress_percent} sx={{ mt: 0.5, height: 6, borderRadius: 5 }} />
+          </Box>
+          <Stack direction="row" gap={0.5} flexWrap="wrap">
+            {personal ? (
+              <Button size="small" component={Link} to={action.path} endIcon={<ArrowForward />}>{action.label}</Button>
+            ) : (
+              <>
+                {action.path !== path && <Button size="small" variant="outlined" component={Link} to={action.path}>{action.label}</Button>}
+                <Button size="small" component={Link} to={path} endIcon={<ArrowForward />}>Open project</Button>
+                {action.path !== `${path}/schedule` && <Button size="small" component={Link} to={`${path}/schedule`}>Schedule</Button>}
+              </>
+            )}
+          </Stack>
+        </Stack>
+      </Paper>
+    );
+  };
+
   return (
-    <Stack gap={3} sx={{ width: "100%", minWidth: 0 }}>
-      <Stack direction={{ xs: "column", md: "row" }} justifyContent="space-between" alignItems={{ md: "center" }} gap={2}
-        sx={personal ? (theme) => ({
-          p: { xs: 2.5, md: 4 }, borderRadius: 4, border: 1, borderColor: "divider",
-          background: `linear-gradient(118deg, ${alpha(theme.palette.primary.main, 0.16)}, ${theme.palette.background.paper} 72%)`,
-        }) : undefined}>
-        <Box>
-          <Typography variant="h4" component="h1" fontWeight={800}>{personal ? "My Project Work" : "Project Workspace"}</Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.5 }}>{personal
-            ? "Follow up on your assigned projects, intake decisions, and Support handovers."
-            : "Track delivery, intake decisions, and projects that need your attention."}</Typography>
-        </Box>
-        <Stack direction="row" gap={1} flexWrap="wrap">
-          {hasPermission("analytics.project.view") && (
-            <Button component={Link} to="/project-analytics" variant="outlined">Project dashboard</Button>
-          )}
-          {(hasPermission("project.manage.assigned") || hasPermission("project.manage")) && <Button component={Link} to={personal ? projectWorkspacePath : projectMyWorkPath}>
-            {personal ? "Project Workspace" : "My Project Work"}
-          </Button>}
-        {hasPermission("project.create") && (
-          <Button variant="contained" startIcon={<Add />} onClick={() => setWizardOpen(true)} sx={{ flexShrink: 0 }}>
+    <Stack gap={2} sx={{ width: "100%", minWidth: 0 }}>
+      <ProjectPageHeader title={personal ? "My Project Work" : "Project Workspace"}
+        description={personal ? "Assigned projects, decisions, and handovers." : "Team priorities and delivery across your project scope."}
+        actions={hasPermission("project.create") && (
+          <Button variant="contained" startIcon={<Add />} onClick={() => setWizardMode("new")} sx={{ flexShrink: 0 }}>
             New project
           </Button>
-        )}
+        )} />
+      {projects.isError && <Alert severity="error" action={<Button onClick={() => projects.refetch()}>Retry</Button>}>{apiErrorMessage(projects.error)}</Alert>}
+      {personal && <Box data-project-metrics sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 2 }}>
+        {metrics.map((metric) => {
+          const { title, value, icon, color } = metric;
+          const filter = "filter" in metric ? metric.filter : undefined;
+          return (
+          <Paper key={title} variant="outlined" sx={{ borderRadius: 3, overflow: "hidden", borderColor: filter === view ? color : "divider" }}>
+          <Box component={filter ? "button" : "div"} {...(filter ? { type: "button", "aria-pressed": filter === view, onClick: () => setView(filter) } : {})}
+            sx={{ display: "block", width: "100%", textAlign: "start", p: 2.25, border: 0, bgcolor: "transparent",
+              color: "text.primary", font: "inherit", cursor: filter ? "pointer" : "default",
+              "&:hover": filter ? { bgcolor: "action.hover" } : undefined, "&:focus-visible": { outline: "2px solid", outlineOffset: -3 } }}>
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+              <Typography color="text.secondary" variant="body2">{title}</Typography>
+              <Avatar variant="rounded" sx={{ color, bgcolor: "action.selected", width: 36, height: 36 }}>{icon}</Avatar>
+            </Stack>
+            <Typography variant="h4" fontWeight={800} sx={{ mt: 1 }}>{value ?? "—"}</Typography>
+          </Box>
+          </Paper>
+        );})}
+      </Box>}
+      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden", minWidth: 0 }}>
+        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1} sx={{ p: 2 }}>
+          <Typography variant="h6" component="h2" fontWeight={750}>{personal ? "My project queue" : "Team project queue"}</Typography>
+          <Button component={Link} to="/projects" endIcon={<ArrowForward />}>Open portfolio</Button>
         </Stack>
-      </Stack>
-      {(summary.isError || projects.isError) && <Alert severity="error">{apiErrorMessage(summary.error ?? projects.error)}</Alert>}
-      {personal && <Stack gap={1.25} component="section" aria-label="Project Action Center">
+          <Tabs value={view} onChange={(_, next: string) => selectQueue(next)} variant="scrollable"
+            scrollButtons="auto" allowScrollButtonsMobile aria-label="Project queue views"
+            sx={{ px: { xs: 0, sm: 1 }, borderBottom: 1, borderColor: "divider",
+              "& .MuiTab-root": { minHeight: 48, textTransform: "none", fontWeight: 650 } }}>
+            {(personal ? personalFilters : teamQueueViews.map(({ key, label }) => ({
+              key, label: projects.data ? `${label} (${teamQueues[key].length})` : label,
+            }))).map(({ key, label }) => (
+              <Tab key={key} value={key} label={label} id={`project-queue-tab-${key}`} aria-controls="project-queue-panel" />
+            ))}
+          </Tabs>
+        <Box role="tabpanel" id="project-queue-panel" aria-labelledby={`project-queue-tab-${view}`}>
+        {!personal && <Box sx={{ px: { xs: 2, md: 2.5 }, py: 2 }}>
+          <Typography component="h3" variant="h6" fontWeight={750}>{teamView.question}</Typography>
+          <Typography variant="body2" color="text.secondary">{teamView.description}</Typography>
+          <Stack direction={{ xs: "column", md: "row" }} alignItems={{ md: "center" }} gap={1.5} mt={2}>
+            <ToggleButtonGroup size="small" exclusive value={teamBoard ? "board" : "list"} aria-label="Project layout"
+              onChange={(_, next: "board" | "list" | null) => {
+                if (next) changeTeamOption("layout", next);
+              }}
+              sx={{ flexShrink: 0, alignSelf: { xs: "flex-start", md: "auto" }, "& .MuiToggleButton-root": { px: 1.5, gap: 0.75, textTransform: "none" } }}>
+              <ToggleButton value="board"><ViewKanbanOutlined fontSize="small" />Board</ToggleButton>
+              <ToggleButton value="list"><ViewListOutlined fontSize="small" />List</ToggleButton>
+            </ToggleButtonGroup>
+            {teamBoard && <TextField select size="small" label="Group board by" value={groupBy}
+              onChange={(event) => changeTeamOption("group", event.target.value)} sx={{ minWidth: 155 }}>
+              <MenuItem value="stage">Workflow stage</MenuItem>
+              <MenuItem value="manager">Project manager</MenuItem>
+            </TextField>}
+            <TextField size="small" label="Search projects" placeholder="Name, number, or manager" value={teamSearch}
+              onChange={(event) => {
+                setTeamSearch(event.target.value);
+                setTeamLimit(teamPageSize);
+              }}
+              slotProps={{ input: { startAdornment: <InputAdornment position="start"><Search fontSize="small" /></InputAdornment> } }}
+              sx={{ ml: { md: "auto" }, width: { xs: "100%", md: 285 } }} />
+          </Stack>
+        </Box>}
+        {projects.isPending && <ProjectViewLoading label="Loading project queue" />}
+        {personal && view === "decisions" && decisions.isPending && <LinearProgress aria-label="Loading schedule decisions" />}
+        {personal && decisions.isError && (
+          <Alert severity="warning" action={<Button onClick={() => decisions.refetch()}>Retry</Button>}>
+            Schedule decision counts are unavailable.
+          </Alert>
+        )}
+        {showWizardDraft && wizardDraft.isPending && <LinearProgress aria-label="Loading wizard draft" />}
+        {showWizardDraft && wizardDraft.isError && (
+          <Alert severity="warning" action={<Button onClick={() => wizardDraft.refetch()}>Retry</Button>}>
+            The saved wizard draft could not be loaded.
+          </Alert>
+        )}
+        {savedCheckpoint && (
+          <Paper variant="outlined" sx={{ m: { xs: 1.5, md: 2 }, p: 2, borderRadius: 2.5 }}>
+          <Stack direction={{ xs: "column", sm: "row" }} gap={1.5} alignItems={{ sm: "center" }}>
+            <Avatar variant="rounded" sx={{ bgcolor: "action.selected", color: "primary.main" }}><AssignmentOutlined /></Avatar>
+            <Box sx={{ flex: 1, minWidth: 0 }}>
+              <Typography fontWeight={750} sx={{ overflowWrap: "anywhere" }}>
+                {savedCheckpoint.form?.name?.trim() || "Untitled project"}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">Unfinished project setup</Typography>
+            </Box>
+            <Button variant="contained" endIcon={<ArrowForward />} onClick={() => setWizardMode("resume")}>Resume draft</Button>
+          </Stack>
+          </Paper>
+        )}
+        {projects.isSuccess && !visible.length && !savedCheckpoint
+          && (!showWizardDraft || wizardDraft.isSuccess) && (view !== "decisions" || decisions.isSuccess) && (
+          <ProjectViewEmpty title={personal ? (view === "attention" ? "No projects need attention right now." : "There are no projects in this view.")
+            : searchTerm ? "No projects match your search in this view." : teamView.empty}
+            action={searchTerm ? <Button size="small" onClick={() => setTeamSearch("")}>Clear project search</Button> : undefined} />
+        )}
+        {teamBoard && visible.length > 0 && (
+          <ProjectTeamBoard key={view} projects={visible} managers={names} groupBy={groupBy}
+            showEmptyStages={view === "all"} renderProject={renderProject} />
+        )}
+        {!teamBoard && visible.length > 0 && (
+          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: personal ? "repeat(2, minmax(0, 1fr))" : "minmax(0, 1fr)" },
+            gap: 1.5, p: 2, bgcolor: "action.hover" }}>
+            {visible.map(renderProject)}
+          </Box>
+        )}
+        {!personal && !teamBoard && teamItems.length > teamLimit && (
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ px: 2.5, py: 1.5 }}>
+            <Typography variant="body2" color="text.secondary">Showing {teamPreview.length} of {teamItems.length} projects</Typography>
+            <Button onClick={() => setTeamLimit((limit) => limit + teamPageSize)}>Show more</Button>
+          </Stack>
+        )}
+        </Box>
+      </Paper>
+      {personal && <Stack gap={1.25} component="section" aria-label="Project Action Center"
+        sx={{ p: { xs: 2, md: 3 }, border: 1, borderColor: "divider", borderRadius: 3, bgcolor: "background.paper" }}>
         <Typography variant="h6" component="h2" fontWeight={800}>Project Action Center</Typography>
         <Stack direction="row" gap={0.75} flexWrap="wrap">
           {actionTypes.map((kind) =>
@@ -173,118 +341,8 @@ export function ProjectManagementPage({ personal = false }: { personal?: boolean
             <Button component={Link} to={action.path} endIcon={<ArrowForward />} size="small">Open</Button>
           </Stack>)}
       </Stack>}
-      <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 2 }}>
-        {metrics.map((metric) => {
-          const { title, value, icon, color } = metric;
-          const filter = "filter" in metric ? metric.filter : undefined;
-          return (
-          <Paper key={title} variant="outlined" sx={{ borderRadius: 3, overflow: "hidden", borderColor: filter === view ? color : "divider" }}>
-          <Box component={filter ? "button" : "div"} {...(filter ? { type: "button", "aria-pressed": filter === view, onClick: () => setView(filter) } : {})}
-            sx={{ display: "block", width: "100%", textAlign: "start", p: 2.25, border: 0, bgcolor: "transparent",
-              color: "text.primary", font: "inherit", cursor: filter ? "pointer" : "default",
-              "&:hover": filter ? { bgcolor: "action.hover" } : undefined, "&:focus-visible": { outline: "2px solid", outlineOffset: -3 } }}>
-            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
-              <Typography color="text.secondary" variant="body2">{title}</Typography>
-              <Avatar variant="rounded" sx={{ color, bgcolor: "action.selected", width: 36, height: 36 }}>{icon}</Avatar>
-            </Stack>
-            <Typography variant="h4" fontWeight={800} sx={{ mt: 1 }}>{value ?? "—"}</Typography>
-          </Box>
-          </Paper>
-        );})}
-      </Box>
-      <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}>
-        <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1} sx={{ p: 2 }}>
-          <Typography variant="h6" component="h2" fontWeight={750}>{personal ? "My project queue" : "Project queue"}</Typography>
-          <Button component={Link} to="/projects" endIcon={<ArrowForward />}>Open portfolio</Button>
-        </Stack>
-        <Stack direction="row" gap={1} flexWrap="wrap" sx={{ px: 2, pb: 2 }}>
-          {(personal ? personalFilters.map(({ key, label }) => [key, label])
-            : [["attention", "Needs attention"], ["mine", "My projects"], ["all", "All visible"]]).map(([key, label]) => (
-            <Button key={key} size="small" aria-pressed={view === key} variant={view === key ? "contained" : "outlined"}
-              onClick={() => setView(key)}>{label}</Button>
-          ))}
-        </Stack>
-        {projects.isPending && <LinearProgress />}
-        {personal && view === "decisions" && decisions.isPending && <LinearProgress aria-label="Loading schedule decisions" />}
-        {personal && decisions.isError && (
-          <Alert severity="warning" action={<Button onClick={() => decisions.refetch()}>Retry</Button>}>
-            Schedule decision counts are unavailable.
-          </Alert>
-        )}
-        {projects.isSuccess && !visible.length && (view !== "decisions" || decisions.isSuccess) && (
-          <Typography color="text.secondary" sx={{ borderTop: 1, borderColor: "divider", p: 3 }}>
-            {view === "attention" ? "No projects need attention right now." : "There are no projects in this view."}
-          </Typography>
-        )}
-        {personal && visible.length > 0 && (
-          <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" }, gap: 1.5, p: 2, bgcolor: "action.hover" }}>
-            {visible.map((project) => {
-              const path = `/projects/${project.id}`;
-              const action = view === "decisions" ? { label: "Open schedule decisions", path: `${path}/revisions` }
-                : view === "risk" ? { label: "Review delivery risk", path: `${path}/register` }
-                : isIntake(project) ? { label: "Review intake", path: `${path}/intake` }
-                : isHandover(project) && hasPermission("handover.view") ? { label: "Open handover", path: `${path}/handover` }
-                : overdue(project) ? { label: "Review schedule", path: `${path}/schedule` }
-                : { label: "Open project", path };
-              return (
-                <Paper key={project.id} variant="outlined" sx={{ p: 2, borderRadius: 3, minWidth: 0,
-                  borderInlineStartWidth: 4, borderInlineStartColor: needsAttention(project) ? "warning.main" : "primary.main" }}>
-                  <Stack spacing={1.5} height="100%">
-                    <Stack direction="row" spacing={1} justifyContent="space-between" alignItems="flex-start">
-                      <Box sx={{ minWidth: 0 }}>
-                        <Typography variant="caption" color="text.secondary">{project.project_number}</Typography>
-                        <Typography component="h3" fontWeight={750} sx={{ overflowWrap: "anywhere" }}>{project.name}</Typography>
-                      </Box>
-                      {overdue(project) && <Chip size="small" color="warning" label="Overdue" />}
-                    </Stack>
-                    <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
-                      <Chip size="small" variant="outlined" label={project.status.replaceAll("_", " ")} />
-                      {pendingDecisions(project) > 0 && <Chip size="small" variant="outlined" color="info" label={`${pendingDecisions(project)} pending schedule decisions`} />}
-                      {project.planned_end_date && <Stack direction="row" gap={0.5} alignItems="center" color="text.secondary">
-                        <CalendarTodayOutlined sx={{ fontSize: 14 }} />
-                        <Typography variant="caption">Due {project.planned_end_date}</Typography>
-                      </Stack>}
-                    </Stack>
-                    <Box sx={{ flexGrow: 1 }}>
-                      <Typography variant="caption" color="text.secondary">{project.progress_percent}% complete</Typography>
-                      <LinearProgress aria-label={`Progress for ${project.name}`} variant="determinate"
-                        value={project.progress_percent} sx={{ mt: 0.5, height: 6, borderRadius: 5 }} />
-                    </Box>
-                    <Button size="small" component={Link} to={action.path} endIcon={<ArrowForward />}
-                      sx={{ alignSelf: "flex-start", textTransform: "none" }}>{action.label}</Button>
-                  </Stack>
-                </Paper>
-              );
-            })}
-          </Box>
-        )}
-        {!personal && visible.map((project) => (
-          <Stack key={project.id} direction={{ xs: "column", md: "row" }} alignItems={{ md: "center" }} gap={1.5}
-            sx={{ py: 1.5, px: 2, borderTop: 1, borderColor: "divider" }}>
-            <Box sx={{ flex: 1, minWidth: 0 }}>
-              <Typography fontWeight={750}>{project.name}</Typography>
-              <Typography variant="body2" color="text.secondary">
-                {project.project_number}{project.planned_end_date ? ` · Due ${project.planned_end_date}` : ""}
-              </Typography>
-            </Box>
-            <Chip size="small" label={project.status.replaceAll("_", " ")} variant="outlined" sx={{ alignSelf: { xs: "start", md: "center" } }} />
-            {personal && overdue(project) && <Chip size="small" color="warning" label="Overdue" />}
-            <Box sx={{ width: { xs: "100%", md: 100 } }}>
-              <Typography variant="caption">{project.progress_percent}% complete</Typography>
-              <LinearProgress variant="determinate" value={project.progress_percent} />
-            </Box>
-            <Button size="small" component={Link} to={`/projects/${project.id}/schedule`}>Schedule</Button>
-            {isIntake(project) && (
-              <Button size="small" component={Link} to={`/projects/${project.id}/intake`}>Intake decisions</Button>
-            )}
-            {personal && isHandover(project) && hasPermission("handover.view") && (
-              <Button size="small" component={Link} to={`/projects/${project.id}/handover`}>Support handover</Button>
-            )}
-            <Button size="small" component={Link} to={`/projects/${project.id}`}>Open project</Button>
-          </Stack>
-        ))}
-      </Paper>
-      {wizardOpen && <ProjectCreationWizard open onClose={() => setWizardOpen(false)} onCreated={() => {
+      {wizardMode && <ProjectCreationWizard open resumeSavedDraft={wizardMode === "resume"}
+        onClose={() => setWizardMode(null)} onCheckpointSaved={personal ? () => setView("draft") : undefined} onCreated={() => {
         void queryClient.invalidateQueries({ queryKey: ["projects"] });
         void queryClient.invalidateQueries({ queryKey: ["project-summary"] });
       }} />}

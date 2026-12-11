@@ -47,6 +47,10 @@ rehearsal-sql-data/
 
 # Deployment/release binaries and local backups
 releases/
+/backend/build-iis-*/
+/backend/dist-iis-*/
+/frontend/dist-iis-*/
+/frontend/dist-release-*/
 Server Backup/
 backend/dist/
 frontend/dist/

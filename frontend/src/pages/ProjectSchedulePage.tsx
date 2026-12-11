@@ -110,12 +110,10 @@ export function ProjectSchedulePage() {
     ?? (canViewTasks ? dependencies.error : null);
   return (
     <Box sx={{ minWidth: 0 }}>
-      <Stack direction="row" gap={1} mb={2}>
-        <Button component={Link} to="/projects">Projects</Button>
-        {canViewTasks && <Button component={Link} to={`/projects/${id}/execution`}>Execution</Button>}
-        {datesQuery.data && datesQuery.data.status !== "DRAFT" && <Button component={Link} to={`/projects/${id}/revisions`}>Schedule revisions</Button>}
-      </Stack>
-      <Typography variant="h4" component="h1" gutterBottom>Gantt &amp; Schedule</Typography>
+      <Typography variant="h6" component="h2" fontWeight={750} gutterBottom>Gantt &amp; Schedule</Typography>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        Compare forecast, baseline, and actual dates alongside work package dependencies.
+      </Typography>
       <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap" sx={{ mb: 2 }}>
         <Button size="small" variant={milestonesOnly ? "contained" : "outlined"} aria-pressed={milestonesOnly}
           onClick={() => setMilestonesOnly(!milestonesOnly)}>Milestones only</Button>
@@ -155,9 +153,9 @@ export function ProjectSchedulePage() {
         {milestonesOnly ? "This project has no milestones yet." : "This project has no schedule entries yet."}
       </Alert>}
       {rows.length > 0 && (
-        <TableContainer>
+        <TableContainer tabIndex={0} role="region" aria-label="Scrollable schedule timeline">
           <Table size="small" aria-label="Project schedule" sx={{ display: "table", width: "100%", minWidth: 860 }}>
-            <TableHead><TableRow>
+            <TableHead><TableRow sx={{ bgcolor: "action.hover" }}>
               <TableCell>Item</TableCell><TableCell>Status</TableCell><TableCell>Forecast start</TableCell>
               <TableCell>Forecast finish</TableCell>
               {baseline.data && <><TableCell>Baseline start</TableCell><TableCell>Baseline finish</TableCell><TableCell>Finish variance</TableCell></>}

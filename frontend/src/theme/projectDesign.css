@@ -1,0 +1,237 @@
+html[data-project-ui] {
+  --project-canvas: #f6f7fa;
+  --project-surface: #fff;
+  --project-nav: #f9faff;
+  --project-ink: #192338;
+  --project-muted: #4c5b73;
+  --project-divider: #dde3ee;
+  --project-control-border: #818da2;
+  --project-accent: #3455c5;
+  --project-accent-text: #fff;
+  --project-selection: #e8edff;
+  --project-hover: #edf0f6;
+  --project-warning: #8a4300;
+  --project-warning-soft: #fff0d9;
+  --project-danger: #a12323;
+  --project-danger-soft: #ffe8e6;
+  --project-radius-control: 8px;
+  --project-radius-panel: 12px;
+  --project-gap: 16px;
+  --project-layer-shadow: 0 14px 48px rgb(25 35 56 / 15%);
+  --project-transition: 140ms ease;
+}
+
+html[data-project-ui="dark"] {
+  --project-canvas: #11141b;
+  --project-surface: #191e29;
+  --project-nav: #151924;
+  --project-ink: #f0f3fa;
+  --project-muted: #b6bfd2;
+  --project-divider: #343e53;
+  --project-control-border: #78849e;
+  --project-accent: #a8baff;
+  --project-accent-text: #101829;
+  --project-selection: #273558;
+  --project-hover: #242c3c;
+  --project-warning: #ffd19a;
+  --project-warning-soft: #48321c;
+  --project-danger: #ffb4b0;
+  --project-danger-soft: #51282a;
+  --project-layer-shadow: 0 14px 48px rgb(0 0 0 / 46%);
+}
+
+.supporthub-skip-link {
+  position: fixed;
+  inset-block-start: 8px;
+  inset-inline-start: 12px;
+  z-index: 1600;
+  transform: translateY(-200%);
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #192338;
+  color: #fff;
+}
+
+.supporthub-skip-link:focus { transform: none; }
+
+[data-project-ui] body,
+[data-project-ui] [data-project-main] {
+  background-color: var(--project-canvas);
+  color: var(--project-ink);
+}
+
+[data-project-ui] [data-project-header].MuiPaper-root {
+  background: var(--project-surface);
+  color: var(--project-ink);
+  box-shadow: none;
+  border-block-end: 1px solid var(--project-divider);
+}
+
+[data-project-ui] [data-project-sidebar] .MuiDrawer-paper {
+  background: var(--project-nav);
+  color: var(--project-ink);
+  border-color: var(--project-divider);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], .MuiDialog-root, .MuiDrawer-root) .MuiTypography-colorTextSecondary,
+[data-project-ui] [data-project-main] .MuiTableCell-head {
+  color: var(--project-muted);
+}
+
+[data-project-ui] [data-project-main] .MuiPaper-root {
+  background-color: var(--project-surface);
+  color: var(--project-ink);
+  border-color: var(--project-divider);
+  border-radius: var(--project-radius-panel);
+  box-shadow: none;
+}
+
+[data-project-ui] [data-project-main] .MuiTableCell-root {
+  border-color: var(--project-divider);
+}
+
+[data-project-ui] [data-project-main] .MuiTableCell-head {
+  background-color: var(--project-hover);
+  white-space: nowrap;
+}
+
+[data-project-ui] [data-project-main] .MuiTable-root {
+  display: table;
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], .MuiDialog-root, .MuiDrawer-root) :is(.MuiButton-root, .MuiOutlinedInput-root, .MuiToggleButtonGroup-root) {
+  border-radius: var(--project-radius-control);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar]) :is(.MuiButton-root, .MuiListItemButton-root) {
+  transition: color var(--project-transition), background-color var(--project-transition), border-color var(--project-transition);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], .MuiDialog-root, .MuiDrawer-root) .MuiOutlinedInput-notchedOutline {
+  border-color: var(--project-control-border);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], .MuiDialog-root, .MuiDrawer-root) .MuiOutlinedInput-root:not(.Mui-error).Mui-focused .MuiOutlinedInput-notchedOutline {
+  border-color: var(--project-accent);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], [data-project-header], .MuiDialog-root, .MuiDrawer-root, .MuiMenu-root)
+  :is(.MuiButtonBase-root.Mui-focusVisible, a:focus-visible, [tabindex]:focus-visible) {
+  outline: 2px solid var(--project-accent);
+  outline-offset: 2px;
+}
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) .MuiButton-containedPrimary:not(.Mui-disabled) {
+  background-color: var(--project-accent);
+  color: var(--project-accent-text);
+}
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) .MuiButton-containedPrimary:not(.Mui-disabled):hover {
+  filter: brightness(.92);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar], .MuiDialog-root, .MuiDrawer-root)
+  :is(.MuiButton-textPrimary, .MuiButton-outlinedPrimary, .MuiTab-root.Mui-selected, [aria-current="page"], .MuiListItemButton-root.Mui-selected) {
+  color: var(--project-accent);
+}
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar]) :is(.MuiListItemButton-root.Mui-selected, .MuiToggleButton-root.Mui-selected) {
+  background-color: var(--project-selection);
+  color: var(--project-accent);
+}
+
+[data-project-ui] [data-project-main] :is(.MuiTabs-indicator, .MuiLinearProgress-barColorPrimary) {
+  background-color: var(--project-accent);
+}
+
+[data-project-ui] [data-project-main] .MuiLinearProgress-colorPrimary {
+  background-color: var(--project-divider);
+}
+
+[data-project-ui] [data-project-main] [data-project-view-links] .MuiButton-root {
+  border-radius: 0;
+}
+
+[data-project-ui] [data-project-main] [data-project-view-links] .MuiButton-root:not([aria-current="page"]) {
+  color: var(--project-muted);
+}
+
+[data-project-ui] [data-project-main] [data-project-view-links] [aria-current="page"] {
+  border-color: var(--project-accent);
+}
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) :is(.MuiChip-colorWarning, .MuiButton-outlinedWarning, .MuiButton-textWarning) {
+  color: var(--project-warning);
+  border-color: var(--project-warning);
+}
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) .MuiChip-filledWarning { background: var(--project-warning-soft); }
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) :is(.MuiChip-colorError, .MuiButton-outlinedError, .MuiButton-textError) {
+  color: var(--project-danger);
+  border-color: var(--project-danger);
+}
+
+[data-project-ui] :is([data-project-main], .MuiDialog-root, .MuiDrawer-root) .MuiChip-filledError { background: var(--project-danger-soft); }
+
+[data-project-ui] :is([data-project-main], [data-project-sidebar]) .MuiInputBase-input::placeholder {
+  color: var(--project-muted);
+  opacity: 1;
+}
+
+[data-project-ui] :is(.MuiDialog-paper, .MuiDrawer-paperAnchorRight) {
+  background: var(--project-surface);
+  color: var(--project-ink);
+  box-shadow: var(--project-layer-shadow);
+}
+
+[data-project-ui] .MuiDialog-paper:not(.MuiDialog-paperFullScreen) { border-radius: var(--project-radius-panel); }
+[data-project-ui] .MuiDialogActions-root { border-color: var(--project-divider); }
+
+[data-project-page-header] {
+  padding-block: 4px 12px;
+  row-gap: 12px;
+}
+
+[data-project-page-header] h1 {
+  font-size: clamp(24px, 2.4vw, 30px);
+  font-weight: 750;
+  letter-spacing: -.025em;
+  line-height: 1.18;
+}
+
+[data-project-ui] [data-project-main] [data-project-board] {
+  background-color: var(--project-hover);
+  border-radius: var(--project-radius-panel);
+}
+
+[data-project-ui] [data-project-main] [data-project-board-lane] {
+  background-color: var(--project-canvas);
+  border-radius: var(--project-radius-control);
+}
+
+[data-project-ui] [data-project-main] [data-project-metrics] {
+  background-color: var(--project-surface);
+  border: 1px solid var(--project-divider);
+  border-radius: var(--project-radius-panel);
+  gap: 1px;
+}
+
+[data-project-ui] [data-project-main] [data-project-metrics] > .MuiPaper-root {
+  border: none;
+  border-radius: var(--project-radius-control);
+}
+
+[data-project-mobile-list] { display: none; }
+
+@media (max-width: 639px) {
+  [data-project-ui] [data-project-desktop-table] { display: none; }
+  [data-project-ui] [data-project-mobile-list] { display: grid; }
+  [data-project-ui] [data-project-main] .MuiTab-root { min-height: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-project-ui] *,
+  [data-project-ui] *::before,
+  [data-project-ui] *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

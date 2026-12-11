@@ -29,6 +29,41 @@ const labels: Record<WidgetCode, string> = { tasks: "My assigned tasks", support
 const fmt = (value: string) => new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" }).format(new Date(value));
 const upcoming = (value: string) => new Date(value).getTime() >= Date.now();
 
+function PinnedTicketCard({ id, userId }: { id: number; userId?: number }) {
+  const navigate = useNavigate();
+  const ticket = useQuery({
+    queryKey: ["workspace-pinned-ticket", userId, id],
+    enabled: userId != null,
+    queryFn: async () => {
+      const config = { suppressErrorNotification: true, suppressAccessError: true };
+      return (await api.get<{ subject: string; ticket_number: string; client_name?: string | null }>(
+        `/tickets/${id}`, config as Parameters<typeof api.get>[1],
+      )).data;
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+  return (
+    <Card variant="outlined" sx={{ height: "100%" }}>
+      <CardActionArea onClick={() => navigate(`/tickets/${id}`)} sx={{ height: "100%" }}>
+        <CardContent>
+          <Typography variant="body2" color="text.secondary">
+            {ticket.data?.ticket_number || `Ticket #${id}`}
+          </Typography>
+          <Typography fontWeight={700} sx={{ overflowWrap: "anywhere" }}>
+            {ticket.data?.subject || (ticket.isLoading ? "Loading ticket details…" : "Ticket details unavailable")}
+          </Typography>
+          {ticket.data?.client_name && (
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+              {ticket.data.client_name}
+            </Typography>
+          )}
+        </CardContent>
+      </CardActionArea>
+    </Card>
+  );
+}
+
 export function MyWorkspacePage() {
   const navigate = useNavigate(), cache = useQueryClient();
   const { user, hasPermission } = useAuth();
@@ -102,7 +137,7 @@ export function MyWorkspacePage() {
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto"><Tab icon={<Bookmark />} iconPosition="start" label={`Favorites (${favorites.length})`} /><Tab icon={<ViewList />} iconPosition="start" label="Saved views & tabs" /><Tab icon={<PushPin />} iconPosition="start" label={`Pinned tickets (${support.data?.pinned_ticket_ids.length ?? 0})`} /><Tab icon={<History />} iconPosition="start" label="Recent" /></Tabs></Paper>
     {tab === 0 && <Box>{favorites.length ? <Grid container spacing={2}>{favorites.map((item) => <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}><ItemCard item={item} removable /></Grid>)}</Grid> : <Alert severity="info">Add pages, saved views, or Support Assistant tabs below.</Alert>}<Typography variant="h6" sx={{ mt: 3, mb: 1 }}>Add to workspace</Typography><Grid container spacing={1}>{available.map((item) => <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}><Button fullWidth variant="outlined" startIcon={<Add />} onClick={() => toggleFavorite(item)} sx={{ justifyContent: "flex-start" }}>{item.label}</Button></Grid>)}</Grid></Box>}
     {tab === 1 && <Grid container spacing={2}>{available.filter((item) => ["saved_view", "support_tab"].includes(item.item_type)).map((item) => <Grid key={item.id} size={{ xs: 12, sm: 6, lg: 4 }}><ItemCard item={item} /></Grid>)}</Grid>}
-    {tab === 2 && <Grid container spacing={2}>{(support.data?.pinned_ticket_ids ?? []).map((id) => <Grid key={id} size={{ xs: 12, sm: 6, lg: 4 }}><ItemCard item={{ id: `ticket:${id}`, label: `Ticket #${id}`, path: `/tickets/${id}`, item_type: "ticket" }} /></Grid>)}</Grid>}
+    {tab === 2 && <Grid container spacing={2}>{(support.data?.pinned_ticket_ids ?? []).map((id) => <Grid key={id} size={{ xs: 12, sm: 6, lg: 4 }}><PinnedTicketCard id={id} userId={user?.id} /></Grid>)}</Grid>}
     {tab === 3 && <Grid container spacing={2}>{(workspace.data?.recent ?? []).map((item) => <Grid key={`${item.id}:${item.visited_at}`} size={{ xs: 12, sm: 6, lg: 4 }}><ItemCard item={item} /></Grid>)}</Grid>}
     <Dialog open={customize} onClose={() => setCustomize(false)} fullWidth maxWidth="xs"><DialogTitle>Customize My Workspace</DialogTitle><DialogContent><Typography variant="body2" color="text.secondary" mb={1}>Choose the widgets shown on your personal page.</Typography>{(Object.keys(labels) as WidgetCode[]).map((code) => <FormControlLabel key={code} control={<Checkbox checked={!hidden.includes(code)} onChange={() => toggleWidget(code)} />} label={labels[code]} />)}</DialogContent><DialogActions><Button onClick={() => setCustomize(false)}>Done</Button></DialogActions></Dialog>
   </Stack>;

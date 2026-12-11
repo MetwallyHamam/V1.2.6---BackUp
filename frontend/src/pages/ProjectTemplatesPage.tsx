@@ -2,9 +2,10 @@ import { Add, EditOutlined } from "@mui/icons-material";
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, LinearProgress, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { ProjectCreationWizard } from "../components/ProjectCreationWizard";
+import { ProjectPageHeader } from "../components/ProjectPageHeader";
+import { ProjectViewEmpty, ProjectViewLoading } from "../components/ProjectViewState";
 
 type Template = { id: number; name: string };
 type Task = {
@@ -142,6 +143,7 @@ function TemplateEditor({ template, version, onClose, onSaved }: {
 
 export function ProjectTemplatesPage() {
   const [selected, setSelected] = useState("");
+  const [search, setSearch] = useState("");
   const [editor, setEditor] = useState<{ template?: Template; version?: Version } | null>(null);
   const [reuse, setReuse] = useState<{ id: number; versionId: number } | null>(null);
   const cache = useQueryClient();
@@ -154,26 +156,38 @@ export function ProjectTemplatesPage() {
     enabled: Boolean(selected),
   });
   const template = templates.data?.find((item) => String(item.id) === selected);
+  const matchingTemplates = (templates.data ?? []).filter((item) => item.name.toLowerCase().includes(search.trim().toLowerCase()));
   return <Stack gap={2} sx={{ width: "100%", minWidth: 0 }}>
-    <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1}>
-      <Typography component="h1" variant="h4" fontWeight={800}>Project Templates</Typography>
-      <Stack direction="row" gap={1}>
-        <Button component={Link} to="/projects">Open projects</Button>
-        <Button variant="contained" startIcon={<Add />} onClick={() => setEditor({})}>New template</Button>
-      </Stack>
-    </Stack>
+    <ProjectPageHeader title="Project Templates" description="Reuse published plans or prepare a new version."
+      actions={<Button variant="contained" startIcon={<Add />} onClick={() => setEditor({})}>New template</Button>} />
     {(templates.isError || versions.isError) && <Alert severity="error">{apiErrorMessage(templates.error ?? versions.error)}</Alert>}
-    {(templates.isPending || (selected && versions.isPending)) && <LinearProgress />}
-    {templates.data?.length === 0 && <Alert severity="info">Create a template to reuse its phases and implementation tasks across projects.</Alert>}
-    {!!templates.data?.length && <TextField select label="Template" value={template ? selected : "none"} onChange={(event) => setSelected(event.target.value === "none" ? "" : event.target.value)}>
-      <MenuItem value="none">Choose a template</MenuItem>
-      {templates.data.map((item) => <MenuItem key={item.id} value={String(item.id)}>{item.name}</MenuItem>)}
-    </TextField>}
-    {versions.data?.map((version) => <Paper key={version.id} variant="outlined" sx={{ p: 2 }}>
+    {(templates.isPending || (selected && versions.isPending)) && <ProjectViewLoading label="Loading project templates" />}
+    {templates.data?.length === 0 && <ProjectViewEmpty title="No project templates yet"
+      detail="Create a template to reuse phases and implementation tasks across projects." />}
+    {!!templates.data?.length && <Box sx={{ display: "grid", gap: 2, alignItems: "start",
+      gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "minmax(220px, 1fr) minmax(0, 3fr)" } }}>
+      <Paper component="nav" aria-label="Template library" variant="outlined" sx={{ p: 1.5, borderRadius: 3 }}>
+        <Stack gap={1}>
+          <TextField size="small" label="Search templates" value={search} onChange={(event) => setSearch(event.target.value)} />
+          {matchingTemplates.map((item) => (
+            <Button key={item.id} aria-pressed={String(item.id) === selected} onClick={() => setSelected(String(item.id))}
+              variant={String(item.id) === selected ? "contained" : "text"}
+              sx={{ justifyContent: "flex-start", textAlign: "start", textTransform: "none", overflowWrap: "anywhere" }}>
+              {item.name}
+            </Button>
+          ))}
+          {!matchingTemplates.length && <Typography variant="body2" color="text.secondary">No templates match your search.</Typography>}
+        </Stack>
+      </Paper>
+      <Stack component="section" aria-label="Template versions" gap={1.5}>
+        {!template && <Paper variant="outlined" sx={{ p: 2, borderRadius: 3 }}><Typography color="text.secondary">Choose a template to see its versions.</Typography></Paper>}
+        {template && <Typography component="h2" variant="h6" fontWeight={750}>{template.name}</Typography>}
+        {template && versions.isSuccess && !versions.data.length && <Typography color="text.secondary">This template has no versions.</Typography>}
+        {template && versions.data?.map((version) => <Paper key={version.id} variant="outlined" sx={{ p: 2, borderRadius: 3 }}>
       <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1}>
         <Box>
           <Stack direction="row" gap={1} alignItems="center">
-            <Typography component="h2" variant="h6">Version {version.version_number}</Typography>
+            <Typography component="h3" variant="subtitle1" fontWeight={750}>Version {version.version_number}</Typography>
             <Chip size="small" label={version.published_at ? "Published" : "Draft"} color={version.published_at ? "success" : "default"} />
           </Stack>
           <Typography color="text.secondary">{version.plan.product_ids.length} products · {version.plan.module_ids.length} modules</Typography>
@@ -187,7 +201,9 @@ export function ProjectTemplatesPage() {
         <Typography variant="body2" fontWeight={700}>{phase.name}</Typography>
         <Typography variant="body2" color="text.secondary">{phase.tasks.map((task) => task.title).join(" · ")}</Typography>
       </Box>)}
-    </Paper>)}
+        </Paper>)}
+      </Stack>
+    </Box>}
     {editor && <TemplateEditor {...editor} onClose={() => setEditor(null)} onSaved={(version) => {
       const templateId = String(version.template_id);
       setSelected(templateId);

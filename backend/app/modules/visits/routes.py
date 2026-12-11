@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies import authenticated_user, require_permission
 from app.core.clock import server_today
 from app.core.config import Settings, get_settings
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import Client, ClientLocation, ServiceCatalogItem
 from app.modules.contracts.models import Contract
@@ -61,6 +61,53 @@ from app.modules.visits.schemas import (
 router = APIRouter(prefix="/visits", tags=["visits"])
 
 
+def lock_visit_entitlement(db: Session, entitlement_id: int) -> None:
+    entitlement = db.scalar(
+        select(ClientVisitEntitlement.id)
+        .where(ClientVisitEntitlement.id == entitlement_id)
+        .with_hint(ClientVisitEntitlement, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+        .with_for_update()
+    )
+    if entitlement is None:
+        raise NotFoundError()
+
+
+def validate_visit_booking(
+    db: Session, entitlement: ClientVisitEntitlement, start: date, end: date
+) -> None:
+    contract = db.get(Contract, entitlement.contract_id)
+    if (
+        not contract
+        or contract.status != "ACTIVE"
+        or not contract.is_active
+        or entitlement.status != "ACTIVE"
+        or not (contract.applies_to_all_clients or entitlement.client_id in contract.customer_ids)
+        or not (
+            max(contract.start_date, entitlement.service_period_start)
+            <= start <= end
+            <= min(contract.end_date, entitlement.service_period_end)
+        )
+    ):
+        raise ConflictError(
+            "VISIT_ENTITLEMENT_NOT_AVAILABLE",
+            "An active contract and visit entitlement must cover the visit dates.",
+        )
+
+
+@router.get("/planner/engineers")
+def visit_planner_engineers(
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("visit.schedule")),
+) -> list[dict[str, int | str]]:
+    permissions = set(effective_permissions(db, actor).permissions)
+    if not permissions.intersection({"visit.assign", "shift.assign_employee", "shift.manage"}):
+        raise AuthorizationError(details={"required_permission": "visit.assign"})
+    rows = db.execute(select(User.id, User.full_name).where(
+        User.is_active.in_([True]), User.user_type == "EMPLOYEE",
+    ).order_by(User.full_name, User.id))
+    return [{"id": user_id, "full_name": name} for user_id, name in rows]
+
+
 @router.get("/field-request/clients", response_model=list[FieldVisitClientOption])
 def field_visit_clients(
     db: Session = Depends(get_db), _: User = Depends(require_permission("visit.field.create.self"))
@@ -69,13 +116,16 @@ def field_visit_clients(
     rows = db.execute(
         select(Client.id, Client.code, Client.name)
         .join(ClientVisitEntitlement, ClientVisitEntitlement.client_id == Client.id)
+        .join(Contract, Contract.id == ClientVisitEntitlement.contract_id)
         .where(
+            Contract.status == "ACTIVE",
+            Contract.is_active.in_([True]),
+            Contract.end_date >= today,
             ClientVisitEntitlement.status == "ACTIVE",
             ClientVisitEntitlement.service_period_end >= today,
         )
         .distinct()
-        .order_by(Client.name)
-        .limit(300)
+        .order_by(Client.name, Client.id)
     )
     return [{"id": row.id, "code": row.code, "name": row.name} for row in rows]
 
@@ -89,12 +139,17 @@ def create_self_field_visit(
     visit_type = shared_outdoor_visit_type(db)
     entitlement = db.scalar(
         select(ClientVisitEntitlement)
+        .join(Contract, Contract.id == ClientVisitEntitlement.contract_id)
         .where(
+            Contract.status == "ACTIVE",
+            Contract.is_active.in_([True]),
+            Contract.start_date <= data.starts_at.date(),
+            Contract.end_date >= data.ends_at.date(),
             ClientVisitEntitlement.client_id == data.client_id,
             ClientVisitEntitlement.visit_type_id == visit_type.id,
             ClientVisitEntitlement.status == "ACTIVE",
             ClientVisitEntitlement.service_period_start <= data.starts_at.date(),
-            ClientVisitEntitlement.service_period_end >= data.starts_at.date(),
+            ClientVisitEntitlement.service_period_end >= data.ends_at.date(),
         )
         .order_by(ClientVisitEntitlement.service_period_end)
         .limit(1)
@@ -104,6 +159,7 @@ def create_self_field_visit(
             "VISIT_ENTITLEMENT_REQUIRED",
             "The selected client has no active visit entitlement covering this date.",
         )
+    validate_visit_booking(db, entitlement, data.starts_at.date(), data.ends_at.date())
     sequence = (
         db.scalar(
             select(func.max(ClientVisitOccurrence.sequence_number)).where(
@@ -624,8 +680,7 @@ def add_ledger_entry(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("visit.entitlement.manage")),
 ) -> VisitEntitlementLedgerEntry:
-    if not db.get(ClientVisitEntitlement, entitlement_id):
-        raise NotFoundError()
+    lock_visit_entitlement(db, entitlement_id)
     existing = db.scalar(
         select(VisitEntitlementLedgerEntry).where(
             VisitEntitlementLedgerEntry.idempotency_key == data.idempotency_key
@@ -685,6 +740,7 @@ def generate_occurrences(
         raise ConflictError(
             "VISIT_ENTITLEMENT_NOT_ACTIVE", "Only active entitlements can generate occurrences."
         )
+    validate_visit_booking(db, item, item.service_period_start, item.service_period_end)
     if item.scheduling_mode == "ON_DEMAND":
         raise ConflictError(
             "ON_DEMAND_VISIT_NOT_GENERATED",
@@ -775,14 +831,17 @@ def complete_occurrence(
     occurrence = db.scalar(
         select(ClientVisitOccurrence)
         .where(ClientVisitOccurrence.id == occurrence_id)
+        .with_hint(ClientVisitOccurrence, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
         .with_for_update()
     )
     if not occurrence:
         raise NotFoundError()
+    if occurrence.status == "COMPLETED" and data.expected_version in {
+        occurrence.version - 1, occurrence.version,
+    }:
+        return occurrence
     if occurrence.version != data.expected_version:
         raise ConflictError("STALE_VISIT_OCCURRENCE", "The visit changed; refresh and retry.")
-    if occurrence.status == "COMPLETED":
-        return occurrence
     if occurrence.status == "CANCELLED":
         raise ConflictError(
             "CANCELLED_VISIT_CANNOT_COMPLETE", "A cancelled visit cannot be completed."
@@ -799,6 +858,7 @@ def complete_occurrence(
         raise ConflictError(
             "VISIT_DOCUMENT_REQUIRED", "Upload at least one valid visit document before completion."
         )
+    lock_visit_entitlement(db, occurrence.entitlement_id)
     balance = ledger_balance(db, occurrence.entitlement_id)
     entry_type = "CONSUMPTION" if balance > 0 else "OVERAGE"
     if balance <= 0 and not data.allow_overage:
@@ -809,7 +869,7 @@ def complete_occurrence(
         entitlement_id=occurrence.entitlement_id,
         entry_type=entry_type,
         quantity=-1,
-        idempotency_key=f"visit-completion:{occurrence.id}",
+        idempotency_key=f"visit-completion:{occurrence.id}:v{occurrence.completion_version + 1}",
         source_type="VISIT_OCCURRENCE",
         source_id=str(occurrence.id),
         reason="Visit completed with required outcome evidence",
@@ -870,6 +930,7 @@ def reopen_occurrence(
     occurrence = db.scalar(
         select(ClientVisitOccurrence)
         .where(ClientVisitOccurrence.id == occurrence_id)
+        .with_hint(ClientVisitOccurrence, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
         .with_for_update()
     )
     if not occurrence:
@@ -882,6 +943,7 @@ def reopen_occurrence(
         raise ConflictError(
             "VISIT_REOPEN_CONFLICT", "Only the current completed visit can be reopened."
         )
+    lock_visit_entitlement(db, occurrence.entitlement_id)
     original = db.get(VisitEntitlementLedgerEntry, occurrence.completion_ledger_entry_id)
     reversal = VisitEntitlementLedgerEntry(
         entitlement_id=occurrence.entitlement_id,
@@ -922,6 +984,7 @@ def start_occurrence(
     occurrence = db.scalar(
         select(ClientVisitOccurrence)
         .where(ClientVisitOccurrence.id == occurrence_id)
+        .with_hint(ClientVisitOccurrence, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
         .with_for_update()
     )
     if not occurrence:
@@ -957,6 +1020,7 @@ def cancel_occurrence(
     occurrence = db.scalar(
         select(ClientVisitOccurrence)
         .where(ClientVisitOccurrence.id == occurrence_id)
+        .with_hint(ClientVisitOccurrence, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
         .with_for_update()
     )
     if not occurrence:
@@ -1244,6 +1308,7 @@ def schedule_occurrence(
     occurrence = db.scalar(
         select(ClientVisitOccurrence)
         .where(ClientVisitOccurrence.id == occurrence_id)
+        .with_hint(ClientVisitOccurrence, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
         .with_for_update()
     )
     if not occurrence:
@@ -1254,10 +1319,26 @@ def schedule_occurrence(
         raise ConflictError(
             "VISIT_NOT_SCHEDULABLE", "This visit is not schedulable in its current state."
         )
+    entitlement = db.get(ClientVisitEntitlement, occurrence.entitlement_id)
+    if entitlement is None:
+        raise NotFoundError()
+    validate_visit_booking(db, entitlement, data.starts_at.date(), data.ends_at.date())
+    permissions = set(effective_permissions(db, actor).permissions)
+    existing = {
+        row.user_id: row for row in db.scalars(select(ClientVisitAssignment).where(
+            ClientVisitAssignment.occurrence_id == occurrence.id,
+        ))
+    }
+    active_assignees = {
+        user_id for user_id, row in existing.items() if row.status in {"ASSIGNED", "REQUESTED"}
+    }
+    selected = set(data.user_ids)
+    if selected != active_assignees and "visit.assign" not in permissions:
+        raise AuthorizationError(details={"required_permission": "visit.assign"})
     users = list(
         db.scalars(
             select(User).where(
-                User.id.in_(set(data.user_ids)), User.is_active == true()
+                User.id.in_(selected), User.is_active == true(), User.user_type == "EMPLOYEE"
             )
         )
     )
@@ -1285,7 +1366,6 @@ def schedule_occurrence(
             },
         )
     if data.shift_action == "TRANSFER_AND_CREATE":
-        permissions = set(effective_permissions(db, actor).permissions)
         if not ({"shift.assign_employee", "shift.manage"} & permissions):
             raise ConflictError(
                 "SHIFT_TRANSFER_FORBIDDEN",
@@ -1345,23 +1425,14 @@ def schedule_occurrence(
     active_conflicts = sorted({code for values in conflicts.values() for code in values})
     if active_conflicts and (
         not data.override_reason
-        or "visit.override_conflict" not in set(effective_permissions(db, actor).permissions)
+        or "visit.override_conflict" not in permissions
     ):
         raise ConflictError(
             "VISIT_PLANNER_CONFLICT",
             f"Resolve or authorize these conflicts: {', '.join(active_conflicts)}.",
         )
-    existing = {
-        row.user_id: row
-        for row in db.scalars(
-            select(ClientVisitAssignment).where(
-                ClientVisitAssignment.occurrence_id == occurrence.id
-            )
-        )
-    }
-    selected = set(data.user_ids)
     for user_id, existing_row in existing.items():
-        if user_id not in selected and existing_row.status == "ASSIGNED":
+        if user_id not in selected and user_id in active_assignees:
             existing_row.status = "CANCELLED"
             existing_row.version += 1
     assignments: list[ClientVisitAssignment] = []
@@ -1425,7 +1496,10 @@ def schedule_occurrence(
     )
 
 
-@router.post("/bulk", response_model=BulkVisitResult, status_code=201)
+@router.post(
+    "/bulk", response_model=BulkVisitResult, status_code=201,
+    dependencies=[Depends(require_permission("visit.assign"))],
+)
 def create_bulk_visits(
     data: BulkVisitCreate,
     db: Session = Depends(get_db),
@@ -1444,7 +1518,7 @@ def create_bulk_visits(
                     ClientVisitEntitlement.client_id == request_row.client_id,
                     ClientVisitEntitlement.status == "ACTIVE",
                     ClientVisitEntitlement.service_period_start <= request_row.starts_at.date(),
-                    ClientVisitEntitlement.service_period_end >= request_row.starts_at.date(),
+                    ClientVisitEntitlement.service_period_end >= request_row.ends_at.date(),
                 )
                 .order_by(ClientVisitEntitlement.service_period_end)
                 .limit(1)
@@ -1459,6 +1533,9 @@ def create_bulk_visits(
                 "VISIT_ENTITLEMENT_REQUIRED",
                 "Every visit row requires an active exact-client contract entitlement covering its date.",
             )
+        validate_visit_booking(
+            db, entitlement, request_row.starts_at.date(), request_row.ends_at.date()
+        )
         if request_row.ticket_id:
             ticket = db.get(Ticket, request_row.ticket_id)
             if not ticket or ticket.client_id != request_row.client_id:
@@ -1475,7 +1552,10 @@ def create_bulk_visits(
                 )
         users = list(
             db.scalars(
-                select(User).where(User.id.in_(request_row.user_ids), User.is_active.in_([True]))
+                select(User).where(
+                    User.id.in_(request_row.user_ids), User.is_active.in_([True]),
+                    User.user_type == "EMPLOYEE",
+                )
             )
         )
         if len(users) != len(request_row.user_ids):

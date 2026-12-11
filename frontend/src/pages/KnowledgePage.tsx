@@ -1,3 +1,4 @@
+import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
   Close,
@@ -221,8 +222,7 @@ export function KnowledgePage() {
   });
   const clients = useQuery({
     queryKey: ["knowledge-clients"],
-    queryFn: async () =>
-      (await api.get<Option[]>("/clients", { params: { limit: 200 } })).data,
+    queryFn: ({ signal }) => getAllOptionPages<Option>("/clients", signal),
     enabled: (section === "articles" || section === "downloads") && !portalUser,
   });
   const services = useQuery({

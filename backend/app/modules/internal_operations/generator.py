@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.core.clock import server_timezone
 from app.core.exceptions import ConflictError, NotFoundError
+from app.modules.contracts.models import Contract
 from app.modules.iam.models import User
 from app.modules.internal_operations.models import (
     InternalOperation,
@@ -81,7 +82,25 @@ def build_operation_preview(db: Session, data: OperationGeneratorRequest) -> Ope
         if rotation is None or not rotation.is_active:
             raise ConflictError("SCHEDULE_ROTATION_EMPTY", "The selected rotation is unavailable.")
         rotation_order = list(db.scalars(select(AssignmentRotationMember.employee_id).where(AssignmentRotationMember.rotation_id == rotation.id, AssignmentRotationMember.is_active.in_([True])).order_by(AssignmentRotationMember.sort_order)))
-    entitlements = list(db.scalars(select(ClientVisitEntitlement).where(ClientVisitEntitlement.client_id == data.client_id, ClientVisitEntitlement.status == "ACTIVE"))) if data.operation_type == "OUTDOOR_VISIT" else []
+    visit_terms = []
+    if data.operation_type == "OUTDOOR_VISIT":
+        visit_terms = [
+            (entitlement, max(entitlement.service_period_start, contract.start_date),
+             min(entitlement.service_period_end, contract.end_date))
+            for entitlement, contract in db.execute(
+                select(ClientVisitEntitlement, Contract)
+                .join(Contract, Contract.id == ClientVisitEntitlement.contract_id)
+                .where(
+                    ClientVisitEntitlement.client_id == data.client_id,
+                    ClientVisitEntitlement.status == "ACTIVE",
+                    Contract.status == "ACTIVE",
+                    Contract.is_active.in_([True]),
+                )
+                .order_by(ClientVisitEntitlement.service_period_end, ClientVisitEntitlement.id)
+            )
+            if contract.applies_to_all_clients or entitlement.client_id in contract.customer_ids
+        ]
+    entitlements = [row for row, _, _ in visit_terms]
     entitlement_sequences = {row.id: int(db.scalar(select(func.max(ClientVisitOccurrence.sequence_number)).where(ClientVisitOccurrence.entitlement_id == row.id)) or 0) for row in entitlements}
     entitlement_balances = {row.id: min(int(db.scalar(select(func.coalesce(func.sum(VisitEntitlementLedgerEntry.quantity), 0)).where(VisitEntitlementLedgerEntry.entitlement_id == row.id)) or 0), max(0, row.allowed_visits - entitlement_sequences[row.id])) for row in entitlements}
     proposed: list[tuple[int, datetime, datetime]] = []
@@ -118,7 +137,10 @@ def build_operation_preview(db: Session, data: OperationGeneratorRequest) -> Ope
         entitlement_status = "NOT_REQUIRED"
         entitlement_id = entitlement_sequence = None
         if data.operation_type == "OUTDOOR_VISIT":
-            entitlement = next((row for row in sorted(entitlements, key=lambda item: item.service_period_end) if row.service_period_start <= start.date() <= row.service_period_end), None)
+            entitlement = next((
+                row for row, term_start, term_end in visit_terms
+                if term_start <= start.date() <= end.date() <= term_end
+            ), None)
             if entitlement is None:
                 entitlement_status = "NO_ACTIVE_ENTITLEMENT"
             elif entitlement_balances[entitlement.id] <= 0:

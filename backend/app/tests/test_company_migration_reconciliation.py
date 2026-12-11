@@ -1,12 +1,17 @@
 from sqlalchemy import select
 
-from app.modules.clients.models import Account, Client, ClientStatus, Organization
+from app.modules.clients.models import Account, Branch, Client, ClientStatus, Organization, Product
 from app.modules.iam.models import Department, User
 from app.modules.projects.migration_reconciliation import (
     build_migration_reconciliation_report,
     report_markdown,
 )
-from app.modules.projects.models import CompanyProject
+from app.modules.projects.models import (
+    CompanyProject,
+    ProjectBranchScope,
+    ProjectDeliveryScope,
+    ProjectProductScope,
+)
 
 
 def test_dry_run_classifies_grouping_parent_and_preserves_counts(database):
@@ -85,3 +90,24 @@ def test_project_hierarchy_mismatch_is_a_critical_exception(database):
     assert exception["severity"] == "CRITICAL"
     assert report["summary"]["project_reconciliation"]["exceptions"] == 1
     assert "Automatic database changes: **0**" in report_markdown(report)
+
+    project = database.scalar(select(CompanyProject).where(CompanyProject.project_number == "REC-PRJ-1"))
+    project.account_id = first_account.id
+    branch = Branch(client_id=client.id, code="SITE", name="Review site")
+    product = Product(code="REC-PRODUCT", name="Review product")
+    database.add_all([branch, product])
+    database.flush()
+    database.add_all([
+        ProjectBranchScope(project_id=project.id, branch_id=branch.id),
+        ProjectProductScope(project_id=project.id, product_id=product.id),
+    ])
+    database.commit()
+
+    report = build_migration_reconciliation_report(database)
+    review = report["project_reconciliation"][0]["delivery_scope_review"]
+    assert review["status"] == "REVIEW_LEGACY_SELECTIONS"
+    assert review["legacy_branch_ids"] == [branch.id]
+    assert review["legacy_product_ids"] == [product.id]
+    assert review["existing_scope_ids"] == []
+    assert database.scalar(select(ProjectDeliveryScope.id)) is None
+    assert not (database.new or database.dirty or database.deleted)

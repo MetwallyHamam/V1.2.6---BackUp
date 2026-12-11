@@ -76,6 +76,7 @@ import {
 } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { authorizedWorkspaces, deliveryWorkspaceLanding, implementationWorkspacePath, implementationWorkspacePermission, isAllowedDeliveryRoute, projectMyWorkPath, projectWorkspacePath, projectWorkspacePermission, rememberWorkspace } from "../auth/projectWorkspaceAccess";
+import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from "../auth/adminWorkspaceAccess";
 import type { ThemePreset } from "../auth/AuthContext";
 import { api } from "../api/client";
 import {
@@ -87,6 +88,7 @@ import { PageContextHeader } from "../components/PageContextHeader";
 import { QuickActions } from "../components/QuickActions";
 import { NewsAnnouncementDialog } from "../components/NewsAnnouncementDialog";
 import { useAttention } from "../components/AttentionCenter";
+import { isProjectNavigationPath } from "../components/ProjectSidebar";
 
 const drawerWidth = 272;
 const collapsedDrawerWidth = 72;
@@ -135,6 +137,7 @@ function SupportHubLayout() {
   const deliveryLanding = deliveryWorkspaceLanding(user?.user_type, hasPermission);
   const workspaces = user?.user_type === "EMPLOYEE" ? authorizedWorkspaces(hasPermission) : [];
   const projectOnly = Boolean(deliveryLanding);
+  const administrationOnly = hasPermission(adminWorkspacePermission);
   const [profileAnchor, setProfileAnchor] = useState<HTMLElement | null>(null);
   const [navigationMenuAnchor, setNavigationMenuAnchor] =
     useState<HTMLElement | null>(null);
@@ -333,7 +336,7 @@ function SupportHubLayout() {
   const realtimeUserId = user?.id;
 
   useEffect(() => {
-    if (!user || user.user_type === "CLIENT_PORTAL" || location.pathname === "/my-workspace") return;
+    if (!user || user.user_type === "CLIENT_PORTAL" || administrationOnly || location.pathname === "/my-workspace") return;
     const label = location.pathname.split("/").filter(Boolean).join(" / ") || "Home";
     const timer = window.setTimeout(() => {
       void api.post("/tickets/my-workspace/recent", {
@@ -343,7 +346,7 @@ function SupportHubLayout() {
       }).then(() => queryClient.invalidateQueries({ queryKey: ["my-workspace"] })).catch(() => undefined);
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [location.pathname, location.search, queryClient, user]);
+  }, [administrationOnly, location.pathname, location.search, queryClient, user]);
 
   useEffect(() => {
     const unlock = () => {
@@ -508,8 +511,8 @@ function SupportHubLayout() {
   const canViewTopManagementDashboard = hasPermission(
     "topmanagementdashboard.view",
   );
-  const canViewReports = !projectOnly && canViewExecutiveDashboard;
-  const attention = useAttention(1);
+  const canViewReports = !projectOnly && !administrationOnly && hasPermission("report.view");
+  const attention = useAttention(1, !administrationOnly);
 
   const employeeSections: NavigationSection[] = [
     {
@@ -534,7 +537,7 @@ function SupportHubLayout() {
           path: "/work-assignments",
           icon: <AssignmentTurnedIn />,
           color: "#5e35b1",
-          visible: true,
+          visible: hasPermission("work_assignment.access"),
         },
         {
           label: t("navigation.home"),
@@ -657,9 +660,7 @@ function SupportHubLayout() {
           path: "/customer-structure",
           icon: <AccountTree />,
           color: "#00695c",
-          visible:
-            hasPermission("customer_structure.policy.view") ||
-            hasPermission("client.view"),
+          visible: hasPermission("customer_structure.access"),
         },
         {
           label: t("navigation.companyOperationsSetup", { defaultValue: "Company Operations Setup" }),
@@ -685,7 +686,9 @@ function SupportHubLayout() {
           color: "#3949ab",
           visible:
             hasPermission("contract.view") ||
-            hasPermission("contract.template.view"),
+            hasPermission("contract.template.view") ||
+            hasPermission("contract.notification_rules.manage") ||
+            hasPermission("visit.entitlement.view"),
         },
       ],
     },
@@ -997,6 +1000,13 @@ function SupportHubLayout() {
           visible: true,
         },
         {
+          label: t("portalChangeRequests.title"),
+          path: "/portal/change-requests",
+          icon: <AccountTree />,
+          color: "#1565c0",
+          visible: true,
+        },
+        {
           label: "My UAT tests",
           path: "/portal/uat",
           icon: <Assessment />,
@@ -1014,7 +1024,16 @@ function SupportHubLayout() {
     },
   ];
 
-  const sections = user?.user_type === "CLIENT_PORTAL" ? portalSections : projectOnly
+  const sections = user?.user_type === "CLIENT_PORTAL" ? portalSections : administrationOnly
+    ? [{
+      label: "Administration",
+      items: [
+        { label: "Administration Overview", path: adminWorkspacePath, icon: <SettingsSuggest />, color: "#3949ab", visible: true },
+        ...employeeSections.flatMap((section) => section.items)
+          .filter((item) => item.path !== "/notifications" && isAdminWorkspaceRoute(item.path.split("?")[0], hasPermission)),
+      ],
+    }]
+    : projectOnly
     ? employeeSections.map((section) => ({
       ...section,
       items: section.items.filter((item) => isAllowedDeliveryRoute(item.path.split("?")[0], hasPermission)),
@@ -1073,13 +1092,11 @@ function SupportHubLayout() {
     if (path.startsWith("/profiles/")) return "/profiles";
     if (path.startsWith("/system/")) return "/system?tab=general";
     if (path.startsWith("/portal/tickets/")) return "/portal/tickets";
+    if (path.startsWith("/portal/change-requests/")) return "/portal/change-requests";
     return `${path}${location.search}`;
   })();
   const contextualPathname = contextualParentPath.split("?")[0];
-  const isProjectDetail = location.pathname.startsWith("/projects/");
-  const isDeliveryPage = ["/projects", projectWorkspacePath, projectMyWorkPath, "/project-templates",
-    "/project-analytics", "/implementation-workspace", "/implementation-intake", "/implementation-analytics"].includes(location.pathname);
-  const inProjectWorkspace = projectOnly || isProjectDetail || isDeliveryPage;
+  const inProjectWorkspace = projectOnly || isProjectNavigationPath(location.pathname);
   const matchesContext = (item: NavigationItem) =>
     item.visible &&
     item.path.split("?")[0] === contextualPathname;
@@ -1139,6 +1156,25 @@ function SupportHubLayout() {
 
   return (
     <Box sx={{ display: "flex" }}>
+      <Box
+        component="a"
+        href="#support-hub-main"
+        sx={{
+          position: "fixed",
+          insetBlockStart: 8,
+          insetInlineStart: 12,
+          zIndex: (theme) => theme.zIndex.modal + 1,
+          transform: "translateY(-200%)",
+          px: 2,
+          py: 1,
+          borderRadius: 1,
+          bgcolor: "background.paper",
+          color: "text.primary",
+          "&:focus": { transform: "none" },
+        }}
+      >
+        Skip to main content
+      </Box>
       <AppBar position="fixed" sx={{ zIndex: 1300 }}>
         <Toolbar sx={{ px: { xs: 1, sm: 2 } }}>
           {mobile && (
@@ -1155,7 +1191,8 @@ function SupportHubLayout() {
             noWrap
             sx={{
               flexGrow: mobile ? 1 : 0,
-              flexShrink: 0,
+              flexShrink: mobile ? 1 : 0,
+              minWidth: 0,
               marginInlineStart: mobile ? 1 : 0,
               fontSize: { xs: "1rem", sm: "1.25rem" },
               marginInlineEnd: { md: 1.5 },
@@ -1346,7 +1383,7 @@ function SupportHubLayout() {
           )}
           <IconButton
             color="inherit"
-            aria-label="Notifications"
+            aria-label={`Notifications${unreadNotifications.data?.length ? `, ${unreadNotifications.data.length} unread` : ""}`}
             onClick={() =>
               navigate("/notifications", {
                 state: { returnTo: `${location.pathname}${location.search}` },
@@ -1354,7 +1391,8 @@ function SupportHubLayout() {
             }
           >
             <Badge
-              badgeContent={unreadNotifications.data?.length ?? 0}
+              aria-hidden="true"
+              badgeContent={unreadNotifications.data?.length || undefined}
               color="error"
               max={99}
             >
@@ -1364,7 +1402,7 @@ function SupportHubLayout() {
           <Tooltip title={t("common.language")}>
             <Button
               color="inherit"
-              aria-label={t("common.language")}
+              aria-label={`${t("common.language")} ${i18n.resolvedLanguage === "ar" ? "AR" : "EN"}`}
               startIcon={<Language />}
               onClick={(event) => setLanguageAnchor(event.currentTarget)}
               sx={{ minWidth: 0, px: { xs: 1, sm: 1.5 } }}
@@ -1564,7 +1602,7 @@ function SupportHubLayout() {
                   timeout="auto"
                   unmountOnExit={!compactNavigation}
                 >
-                  <List dense disablePadding sx={{ pb: 0.5 }}>
+                  <List component="div" role="group" aria-label={section.label} dense disablePadding sx={{ pb: 0.5 }}>
                   {visibleItems.map((item) => {
                     return (
                       <Box key={item.path}>
@@ -1788,6 +1826,8 @@ function SupportHubLayout() {
       )}
       <Box
         component="main"
+        id="support-hub-main"
+        tabIndex={-1}
         onClick={() => {
           if (!inProjectWorkspace && !mobile && !navigationCollapsed) {
             setNavigationCollapsed(true);
@@ -1800,14 +1840,13 @@ function SupportHubLayout() {
         sx={{
           flexGrow: 1,
           p: { xs: 1.5, sm: 2, md: 3 },
+          px: location.pathname === "/tickets" ? 1.5 : undefined,
           mt: 8,
           minWidth: 0,
           maxWidth: "100%",
         }}
       >
-        {!isProjectDetail && !isDeliveryPage && location.pathname !== "/support-workspace" &&
-          activeSection &&
-          activeItem && (
+        {location.pathname !== "/support-workspace" && activeItem && (
             <PageContextHeader
               homeLabel={t("navigation.home")}
               title={activeItem.label}
@@ -1815,7 +1854,7 @@ function SupportHubLayout() {
           )}
         <Outlet />
       </Box>
-      {!projectOnly && <QuickActions />}
+      {!projectOnly && !administrationOnly && <QuickActions />}
       <NewsAnnouncementDialog />
       <Dialog
         open={Boolean(mentionNotifications.data?.length)}
@@ -1915,10 +1954,10 @@ function SupportHubLayout() {
               <InputLabel>Default page after login</InputLabel>
               <Select
                 value={
-                  user?.user_type === "CLIENT_PORTAL" ? "portal" : projectOnly ? "home" : defaultPage
+                  user?.user_type === "CLIENT_PORTAL" ? "portal" : projectOnly || administrationOnly ? "home" : defaultPage
                 }
                 label="Default page after login"
-                disabled={user?.user_type === "CLIENT_PORTAL" || projectOnly}
+                disabled={user?.user_type === "CLIENT_PORTAL" || projectOnly || administrationOnly}
                 onChange={(event) => setDefaultPage(event.target.value)}
               >
                 {user?.user_type === "CLIENT_PORTAL"
@@ -1927,7 +1966,9 @@ function SupportHubLayout() {
                         Client portal
                       </MenuItem>,
                     ]
-                  : projectOnly ? [
+                  : administrationOnly ? [
+                      <MenuItem key="home" value="home">Administration</MenuItem>,
+                    ] : projectOnly ? [
                       <MenuItem key="home" value="home">{deliveryLanding === implementationWorkspacePath
                         ? t("navigation.implementationWorkspace", { defaultValue: "Implementation Workspace" })
                         : t("navigation.projectWorkspace")}</MenuItem>,

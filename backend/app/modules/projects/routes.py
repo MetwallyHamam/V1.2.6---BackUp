@@ -1,36 +1,55 @@
 import json
-from datetime import date, datetime
-from typing import Any
+from datetime import date, datetime, timedelta
+from typing import Any, TypedDict
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import String, cast, delete, func, select, true, update
+from sqlalchemy import Select, String, cast, delete, false, func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, aliased
 
 from app.api.dependencies import require_any_permission, require_permission
 from app.core.clock import server_now, server_today
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import (
     Account,
     Branch,
     Client,
+    ClientInstallation,
+    Environment,
     Organization,
     Product,
     ProductModule,
     SupportTeam,
     SupportTeamMember,
 )
-from app.modules.contracts.service import evaluate_entitlement
+from app.modules.contracts.access import can_receive_renewal
+from app.modules.contracts.models import Contract, ContractRenewalOpportunity, ContractType, SlaPolicy
+from app.modules.contracts.routes import (
+    add_calendar_months,
+    create_contract_coverage_record,
+    create_contract_record,
+    create_renewal_opportunity_record,
+    lock_sla_policy,
+    sla_policy_ready,
+)
+from app.modules.contracts.schemas import ContractCoverageCreate, ContractCreate, ContractRead, RenewalOpportunityCreate
+from app.modules.contracts.service import (
+    covers_delivery_scope,
+    delivery_scope_contracts,
+    evaluate_entitlement,
+)
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
+from app.modules.project_handovers.models import ProjectHandover
 from app.modules.projects.access import authorized_project_ids, require_project_access
 from app.modules.projects.lifecycle import transition_project
-from app.modules.projects.numbering import format_task_number, lock_number_allocation
 from app.modules.projects.models import (
     CompanyProject,
+    DeliveryCoverageRequest,
     ProjectAssignmentRequest,
     ProjectBranchScope,
+    ProjectDeliveryScope,
     ProjectDepartment,
     ProjectEvidence,
     ProjectMilestone,
@@ -48,10 +67,13 @@ from app.modules.projects.models import (
     ProjectTemplateVersion,
     ProjectWizardDraft,
 )
+from app.modules.projects.numbering import format_task_number, lock_number_allocation
 from app.modules.projects.schemas import (
     AssignmentRequestWrite,
     AssignmentResponseWrite,
     AssignmentResubmitWrite,
+    DeliveryCoverageRequestRead,
+    DeliveryCoverageRequestWrite,
     MilestoneRevisionDecision,
     MilestoneRevisionWrite,
     MilestoneScheduleWrite,
@@ -59,6 +81,11 @@ from app.modules.projects.schemas import (
     PhaseWrite,
     ProjectCoverageCheck,
     ProjectCreate,
+    ProjectDeliveryContractDraft,
+    ProjectDeliveryContractDraftTerms,
+    ProjectDeliveryContractWrite,
+    ProjectDeliveryScopeCreate,
+    ProjectDeliveryScopeRead,
     ProjectHoldWrite,
     ProjectRead,
     ProjectRegisterDecision,
@@ -75,6 +102,23 @@ from app.modules.projects.schemas import (
 )
 
 router = APIRouter(prefix="/projects", tags=["project portfolio"])
+
+
+class DeliveryCoverageContext(TypedDict):
+    client_id: int
+    branch_id: int | None
+    product_id: int | None
+    product_module_id: int | None
+    environment_id: int | None
+    on_date: date
+
+
+def delivery_coverage_context(scope: ProjectDeliveryScope, day: date) -> DeliveryCoverageContext:
+    assert scope.client_id is not None
+    return DeliveryCoverageContext(
+        client_id=scope.client_id, branch_id=scope.branch_id, product_id=scope.product_id,
+        product_module_id=scope.product_module_id, environment_id=scope.environment_id, on_date=day,
+    )
 
 
 @router.get("/wizard-draft")
@@ -173,6 +217,14 @@ def _get_project(db: Session, project_id: int) -> CompanyProject:
 
 
 def _validate_scope(db: Session, data: ProjectCreate) -> None:
+    if not db.get(Department, data.owning_department_id) or not db.get(
+        User, data.project_manager_user_id
+    ):
+        raise ConflictError(
+            "INVALID_PROJECT_OWNER", "Select an existing owning department and project manager."
+        )
+    if data.kind == "INTERNAL":
+        return
     account = db.get(Account, data.account_id)
     organization = db.get(Organization, data.organization_id)
     client = db.get(Client, data.client_id)
@@ -193,12 +245,6 @@ def _validate_scope(db: Session, data: ProjectCreate) -> None:
         raise ConflictError(
             "INVALID_PROJECT_BRANCH_SCOPE",
             "Every selected Branch must belong to the selected Client.",
-        )
-    if not db.get(Department, data.owning_department_id) or not db.get(
-        User, data.project_manager_user_id
-    ):
-        raise ConflictError(
-            "INVALID_PROJECT_OWNER", "Select an existing owning department and project manager."
         )
 
 
@@ -266,6 +312,8 @@ def create_project(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("project.create")),
 ) -> ProjectRead:
+    if data.kind == "INTERNAL" and actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
     _validate_scope(db, data)
     values = data.model_dump(exclude={"branch_ids"})
     values["project_number"] = data.project_number.strip().upper()
@@ -287,12 +335,14 @@ def create_project(
     )
     for branch_id in set(data.branch_ids):
         db.add(ProjectBranchScope(project_id=row.id, branch_id=branch_id))
+    if data.kind == "INTERNAL":
+        db.add(ProjectDeliveryScope(project_id=row.id, kind="INTERNAL", scope_key="internal"))
     _audit(
         db,
         actor,
         row.id,
         "project.created",
-        {"project_number": row.project_number, "branch_ids": data.branch_ids},
+        {"project_number": row.project_number, "branch_ids": data.branch_ids, "kind": data.kind},
     )
     _commit(db)
     db.refresh(row)
@@ -324,6 +374,50 @@ def wizard_coverage(
     return results
 
 
+@router.get("/wizard/contract-options", dependencies=[Depends(require_permission("project.create"))])
+def wizard_contract_options(
+    client_id: int = Query(gt=0),
+    branch_id: int | None = Query(default=None, gt=0),
+    product_id: int | None = Query(default=None, gt=0),
+    product_module_id: int | None = Query(default=None, gt=0),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> list[dict[str, Any]]:
+    require_wizard_contract_access(db, actor, client_id, branch_id)
+    if product_id is not None and db.get(Product, product_id) is None:
+        raise NotFoundError("Product does not exist.")
+    if product_module_id is not None:
+        module = db.get(ProductModule, product_module_id)
+        if module is None or module.product_id != product_id:
+            raise ConflictError("INVALID_SCOPE_MODULE", "Select a module belonging to this product.")
+    return contract_options_for_scope(
+        db, ProjectDeliveryScope(client_id=client_id, branch_id=branch_id,
+                                 product_id=product_id, product_module_id=product_module_id),
+    )
+
+
+def require_wizard_contract_access(
+    db: Session, actor: User, client_id: int, branch_id: int | None
+) -> None:
+    access = effective_permissions(db, actor)
+    if actor.user_type != "EMPLOYEE" or not {
+        "client.view", "contract.view", "contract.manage",
+    }.issubset(access.permissions):
+        raise AuthorizationError()
+    if (
+        (access.client_scope_ids and client_id not in access.client_scope_ids)
+        or (access.branch_scope_ids and branch_id not in access.branch_scope_ids)
+    ):
+        raise NotFoundError("Customer delivery scope does not exist.")
+    customer = db.get(Client, client_id)
+    if customer is None or not customer.is_active:
+        raise NotFoundError("Customer delivery scope does not exist.")
+    if branch_id is not None:
+        branch = db.get(Branch, branch_id)
+        if branch is None or branch.client_id != client_id or not branch.is_active:
+            raise NotFoundError("Branch does not exist for this customer.")
+
+
 def _next_wizard_project_number(db: Session) -> str:
     year = server_today().year
     lock_number_allocation(db, f"SupportHub.ProjectNumber.{year}")
@@ -345,6 +439,19 @@ def create_project_from_wizard(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("project.create")),
 ) -> ProjectWizardResult:
+    if data.kind == "INTERNAL" and actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    additional_clients = set(data.additional_client_ids) - {data.client_id}
+    delivery_clients = (
+        additional_clients | {data.client_id} if additional_clients and data.client_id is not None else set()
+    )
+    if additional_clients:
+        eligible_clients = set(db.scalars(
+            _wizard_scope_clients(db, actor).with_only_columns(Client.id)
+            .where(Client.id.in_(delivery_clients))
+        ))
+        if delivery_clients != eligible_clients:
+            raise NotFoundError("One or more delivery customers are unavailable.")
     source_version = None
     if data.source_template_version_id is not None:
         source_version = db.scalar(
@@ -364,6 +471,7 @@ def create_project_from_wizard(
             project_number=data.project_number.strip() or "AUTO",
             name=data.name,
             description=data.description,
+            kind=data.kind,
             account_id=data.account_id,
             organization_id=data.organization_id,
             client_id=data.client_id,
@@ -410,6 +518,33 @@ def create_project_from_wizard(
         raise ConflictError(
             "INVALID_PROJECT_MODULE", "Every module must belong to a selected product."
         )
+    assigned_scopes: dict[str, tuple[ProjectDeliveryScope, ProjectDeliveryContractDraftTerms | None]] = {}
+    for assignment in data.contract_assignments:
+        if (
+            assignment.client_id not in {data.client_id, *additional_clients}
+            or (assignment.branch_id is not None and (
+                assignment.client_id != data.client_id or assignment.branch_id not in data.branch_ids
+            ))
+            or (assignment.product_id is not None and assignment.product_id not in project_products)
+            or (assignment.product_module_id is not None and (
+                assignment.product_module_id not in project_modules
+                or project_modules[assignment.product_module_id].product_id != assignment.product_id
+            ))
+        ):
+            raise ConflictError("INVALID_WIZARD_CONTRACT_SCOPE", "Select a scope included in this project.")
+        require_wizard_contract_access(db, actor, assignment.client_id, assignment.branch_id)
+        scope_key = delivery_scope_key(
+            assignment.client_id, assignment.branch_id, assignment.product_id,
+            assignment.product_module_id, None, None,
+        )
+        if scope_key in assigned_scopes:
+            raise ConflictError("DUPLICATE_WIZARD_CONTRACT_SCOPE", "Assign one contract per delivery scope.")
+        scope = ProjectDeliveryScope(
+            kind="CUSTOMER", scope_key=scope_key, **assignment.model_dump(exclude={"draft"}),
+        )
+        if assignment.contract_id is not None:
+            validate_delivery_contract(db, scope, assignment.contract_id)
+        assigned_scopes[scope_key] = (scope, assignment.draft)
     for phase in data.phases:
         if any(project_modules[module_id].product_id not in phase.product_ids for module_id in phase.module_ids):
             raise ConflictError("INVALID_PHASE_MODULE", "Every phase module must belong to a phase product.")
@@ -419,18 +554,25 @@ def create_project_from_wizard(
             for task in phase.tasks
         ):
             raise ConflictError("INVALID_TASK_MODULE", "The task module must belong to its product.")
-    all_user_ids = {data.project_manager_user_id}
+    delivery_user_ids: set[int] = set()
     if data.intake_owner_user_id is not None:
-        all_user_ids.add(data.intake_owner_user_id)
+        delivery_user_ids.add(data.intake_owner_user_id)
     for phase_input in data.phases:
         for task_input in phase_input.tasks:
-            all_user_ids.add(task_input.owner_user_id)
-            all_user_ids.update(task_input.assignee_user_ids)
-    active_users = set(
-        db.scalars(select(User.id).where(User.id.in_(all_user_ids), User.is_active == true()))
+            delivery_user_ids.add(task_input.owner_user_id)
+            delivery_user_ids.update(task_input.assignee_user_ids)
+    all_user_ids = delivery_user_ids | {data.project_manager_user_id}
+    user_departments = dict(
+        db.execute(select(User.id, User.department_id).where(
+            User.id.in_(all_user_ids), User.is_active == true()
+        )).all()
     )
-    if active_users != all_user_ids:
+    if user_departments.keys() != all_user_ids:
         raise NotFoundError("Every project and task owner must be an active user.")
+    if user_departments[data.project_manager_user_id] != data.owning_department_id:
+        raise ConflictError("MANAGER_OUTSIDE_DEPARTMENT", "The project manager must belong to the owning department.")
+    if any(user_departments[user_id] != data.requested_department_id for user_id in delivery_user_ids):
+        raise ConflictError("ENGINEER_OUTSIDE_DEPARTMENT", "Task assignees and intake owner must belong to the delivery department.")
     if team:
         team_users = set(
             db.scalars(
@@ -439,8 +581,7 @@ def create_project_from_wizard(
         )
         if team.leader_user_id:
             team_users.add(team.leader_user_id)
-        task_users = all_user_ids - {data.project_manager_user_id}
-        if not task_users.issubset(team_users):
+        if not delivery_user_ids.issubset(team_users):
             raise ConflictError(
                 "ENGINEER_OUTSIDE_TEAM",
                 "Task assignees and intake owner must belong to the selected team.",
@@ -464,6 +605,7 @@ def create_project_from_wizard(
         account_id=data.account_id,
         organization_id=data.organization_id,
         client_id=data.client_id,
+        kind=data.kind,
         primary_branch_id=data.branch_ids[0] if data.branch_ids else None,
         owning_department_id=data.owning_department_id,
         project_manager_user_id=data.project_manager_user_id,
@@ -491,6 +633,29 @@ def create_project_from_wizard(
         )
     )
     db.add_all(ProjectBranchScope(project_id=row.id, branch_id=x) for x in set(data.branch_ids))
+    if data.kind == "INTERNAL":
+        db.add(ProjectDeliveryScope(project_id=row.id, kind="INTERNAL", scope_key="internal"))
+    db.add_all(
+        ProjectDeliveryScope(
+            project_id=row.id,
+            kind="CUSTOMER",
+            client_id=client_id,
+            scope_key=f"customer:{client_id}:-:-:-:-:-",
+        )
+        for client_id in sorted(delivery_clients)
+        if delivery_scope_key(client_id, None, None, None, None, None) not in assigned_scopes
+    )
+    for scope, draft in assigned_scopes.values():
+        if draft is not None:
+            scope.contract_id = create_scoped_contract_draft(db, actor, scope, draft).id
+        scope.project_id = row.id
+        db.add(scope)
+        _audit(db, actor, row.id, "project.delivery_scope.contract_assigned_in_wizard", {
+            "scope_key": scope.scope_key, "contract_id": scope.contract_id,
+        })
+    if additional_clients:
+        _audit(db, actor, row.id, "project.wizard_delivery_scopes_added",
+               {"additional_client_ids": sorted(additional_clients)})
     db.add_all(ProjectProductScope(project_id=row.id, product_id=x) for x in set(data.product_ids))
     db.add_all(
         ProjectModuleScope(project_id=row.id, product_module_id=x) for x in set(data.module_ids)
@@ -635,12 +800,26 @@ def portfolio_products(
     ]
 
 
+def _wizard_scope_clients(db: Session, actor: User) -> Select[tuple[Client]]:
+    access = effective_permissions(db, actor)
+    clients = select(Client).where(Client.is_active == true())
+    if actor.user_type != "EMPLOYEE" or "client.view" not in access.permissions or access.branch_scope_ids:
+        return clients.where(false())
+    if access.client_scope_ids:
+        clients = clients.where(Client.id.in_(access.client_scope_ids))
+    return clients
+
+
 @router.get("/options")
 def project_options(
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("project.portfolio.view")),
+    actor: User = Depends(require_permission("project.portfolio.view")),
 ) -> dict[str, list[dict[str, Any]]]:
     return {
+        "delivery_scope_clients": [
+            {"id": row.id, "name": row.name}
+            for row in db.scalars(_wizard_scope_clients(db, actor).order_by(Client.name))
+        ],
         "accounts": [
             {"id": x.id, "name": x.name}
             for x in db.scalars(
@@ -668,7 +847,7 @@ def project_options(
             )
         ],
         "managers": [
-            {"id": x.id, "name": x.full_name}
+            {"id": x.id, "name": x.full_name, "department_id": x.department_id}
             for x in db.scalars(
                 select(User).where(User.is_active == true()).order_by(User.full_name)
             )
@@ -713,6 +892,70 @@ def get_project(
     return _project_read(db, require_project_access(db, actor, project_id))
 
 
+@router.get("/{project_id}/delivery-scopes", response_model=list[ProjectDeliveryScopeRead])
+def list_delivery_scopes(
+    project_id: int,
+    after_id: int = Query(default=0, ge=0),
+    limit: int = Query(default=50, ge=1, le=100),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("project.portfolio.view")),
+) -> list[ProjectDeliveryScopeRead]:
+    if actor.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    require_project_access(db, actor, project_id)
+    access = effective_permissions(db, actor)
+    customer = ProjectDeliveryScope.kind == "CUSTOMER"
+    if access.client_scope_ids:
+        customer = customer & ProjectDeliveryScope.client_id.in_(access.client_scope_ids)
+    if access.branch_scope_ids:
+        customer = customer & ProjectDeliveryScope.branch_id.in_(access.branch_scope_ids)
+    internal = ProjectDeliveryScope.kind == "INTERNAL"
+    visibility = or_(internal, customer) if "client.view" in access.permissions else internal
+    can_view_contract = "contract.view" in access.permissions
+    rows = db.execute(
+        select(
+            ProjectDeliveryScope,
+            Client.name.label("client_name"),
+            Branch.name.label("branch_name"),
+            Product.name.label("product_name"),
+            ProductModule.name.label("product_module_name"),
+            Environment.name.label("environment_name"),
+            ClientInstallation.installation_name.label("installation_name"),
+            Contract.contract_number.label("contract_number"),
+            Contract.status.label("contract_status"),
+            Contract.start_date.label("contract_start_date"),
+            Contract.end_date.label("contract_end_date"),
+        )
+        .outerjoin(Client, Client.id == ProjectDeliveryScope.client_id)
+        .outerjoin(Branch, Branch.id == ProjectDeliveryScope.branch_id)
+        .outerjoin(Product, Product.id == ProjectDeliveryScope.product_id)
+        .outerjoin(ProductModule, ProductModule.id == ProjectDeliveryScope.product_module_id)
+        .outerjoin(Environment, Environment.id == ProjectDeliveryScope.environment_id)
+        .outerjoin(ClientInstallation, ClientInstallation.id == ProjectDeliveryScope.installation_id)
+        .outerjoin(Contract, Contract.id == ProjectDeliveryScope.contract_id)
+        .where(
+            ProjectDeliveryScope.project_id == project_id,
+            ProjectDeliveryScope.id > after_id,
+            visibility,
+        )
+        .order_by(ProjectDeliveryScope.id)
+        .limit(limit)
+    )
+    return [
+        ProjectDeliveryScopeRead.model_validate(row[0]).model_copy(
+            update={
+                **{key: value for key, value in row._mapping.items() if key.endswith("_name")},
+                "contract_id": row[0].contract_id if can_view_contract else None,
+                "contract_number": row.contract_number if can_view_contract else None,
+                "contract_status": row.contract_status if can_view_contract else None,
+                "contract_start_date": row.contract_start_date if can_view_contract else None,
+                "contract_end_date": row.contract_end_date if can_view_contract else None,
+            }
+        )
+        for row in rows
+    ]
+
+
 def require_project_manager(
     project_id: int,
     db: Session = Depends(get_db),
@@ -725,6 +968,493 @@ def require_project_manager(
     ):
         raise NotFoundError("Project does not exist.")
     return actor
+
+
+def require_delivery_contract_scope(
+    project_id: int,
+    scope_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_project_manager),
+) -> ProjectDeliveryScope:
+    access = effective_permissions(db, actor)
+    if actor.user_type != "EMPLOYEE" or not {
+        "client.view", "project.portfolio.view", "contract.view",
+    }.issubset(access.permissions):
+        raise AuthorizationError()
+    require_project_access(db, actor, project_id)
+    scope = db.get(ProjectDeliveryScope, scope_id)
+    if (
+        scope is None or scope.project_id != project_id or scope.client_id is None
+        or (access.client_scope_ids and scope.client_id not in access.client_scope_ids)
+        or (access.branch_scope_ids and scope.branch_id not in access.branch_scope_ids)
+    ):
+        raise NotFoundError("Customer delivery scope does not exist.")
+    return scope
+
+
+@router.get("/{project_id}/delivery-scopes/{scope_id}/contract-options")
+def delivery_contract_options(
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    return contract_options_for_scope(db, scope)
+
+
+def contract_options_for_scope(db: Session, scope: ProjectDeliveryScope) -> list[dict[str, Any]]:
+    assert scope.client_id is not None
+    today = server_today()
+    contracts = delivery_scope_contracts(db, scope.client_id, today)
+    full_coverage: dict[tuple[int, date], bool] = {}
+
+    def covers(contract: Contract, day: date) -> bool:
+        key = (contract.id, day)
+        if key not in full_coverage:
+            full_coverage[key] = covers_delivery_scope(db, contract, **delivery_coverage_context(scope, day))
+        return full_coverage[key]
+
+    options = []
+    active = [contract for contract in contracts if contract.status == "ACTIVE"]
+    selected_by_date: dict[date, tuple[str, Contract | None, str | None]] = {}
+    for contract in contracts:
+        day = max(today, contract.start_date)
+        context = delivery_coverage_context(scope, day)
+        coverage = "FULL" if covers(contract, day) else (
+            "PARTIAL" if covers_delivery_scope(db, contract, **context, narrower=True) else "MISSING"
+        )
+        overlaps = {}
+        for other in active:
+            overlap_day = max(day, other.start_date)
+            if (contract.status == "ACTIVE" and other.id != contract.id
+                and overlap_day <= min(contract.end_date, other.end_date)
+                and covers(contract, overlap_day) and covers(other, overlap_day)):
+                overlaps[other.contract_number] = overlap_day
+        resolution = None
+        operational_status = operational_contract_number = operational_sla = None
+        if contract.status == "ACTIVE" and coverage == "FULL":
+            if day not in selected_by_date:
+                result, selected, _ = evaluate_entitlement(db, **context)
+                policy = db.get(SlaPolicy, selected.sla_policy_id) if selected and selected.has_sla and selected.sla_policy_id else None
+                selected_by_date[day] = (result, selected, policy.name if policy else None)
+            operational_status, selected, operational_sla = selected_by_date[day]
+            operational_contract_number = selected.contract_number if selected else None
+            resolution = "SELECTED" if operational_status == "COVERED" and selected and selected.id == contract.id else "BLOCKED"
+        options.append({
+            "id": contract.id,
+            "number": contract.contract_number,
+            "name": contract.name,
+            "status": contract.status,
+            "start_date": contract.start_date,
+            "end_date": contract.end_date,
+            "coverage_status": coverage,
+            "coverage_checked_on": day,
+            "future": contract.start_date > today,
+            "overlaps": overlaps,
+            "assignment_resolution": resolution,
+            "operational_status": operational_status,
+            "operational_contract_number": operational_contract_number,
+            "operational_sla": operational_sla,
+        })
+    return options
+
+
+@router.get(
+    "/{project_id}/delivery-scopes/{scope_id}/coverage-requests",
+    response_model=list[DeliveryCoverageRequestRead],
+)
+def list_delivery_coverage_requests(
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+) -> list[DeliveryCoverageRequestRead]:
+    return [
+        DeliveryCoverageRequestRead.model_validate(row).model_copy(update={"contract_number": number})
+        for row, number in db.execute(
+            select(DeliveryCoverageRequest, Contract.contract_number)
+            .join(Contract, Contract.id == DeliveryCoverageRequest.contract_id)
+            .where(DeliveryCoverageRequest.scope_id == scope.id)
+            .order_by(DeliveryCoverageRequest.id.desc())
+            .limit(50)
+        )
+    ]
+
+
+@router.post(
+    "/{project_id}/delivery-scopes/{scope_id}/coverage-requests",
+    response_model=DeliveryCoverageRequestRead, status_code=201,
+)
+def request_delivery_coverage(
+    data: DeliveryCoverageRequestWrite,
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_project_manager),
+) -> DeliveryCoverageRequestRead:
+    contract = db.get(Contract, data.contract_id)
+    if contract is None or (
+        not contract.applies_to_all_clients and scope.client_id not in contract.customer_ids
+    ):
+        raise NotFoundError("Contract does not exist for this customer.")
+    existing = db.scalar(select(DeliveryCoverageRequest).where(
+        DeliveryCoverageRequest.scope_id == scope.id,
+        DeliveryCoverageRequest.contract_id == contract.id,
+        DeliveryCoverageRequest.status == "PENDING",
+    ))
+    if existing is not None:
+        if existing.reason == data.reason and existing.requested_effective_from == data.effective_from:
+            return DeliveryCoverageRequestRead.model_validate(existing)
+        raise ConflictError("COVERAGE_REQUEST_PENDING", "This contract already has a pending request for the scope.")
+    if contract.status != "ACTIVE" or not contract.is_active:
+        raise ConflictError("COVERAGE_REQUEST_ACTIVE_CONTRACT_REQUIRED", "Select an active contract to amend.")
+    if not max(server_today(), contract.start_date) <= data.effective_from <= contract.end_date:
+        raise ConflictError("COVERAGE_OUTSIDE_CONTRACT", "Choose a current or future date within the contract term.")
+    assert scope.client_id is not None
+    if covers_delivery_scope(
+        db, contract, client_id=scope.client_id, branch_id=scope.branch_id,
+        product_id=scope.product_id, product_module_id=scope.product_module_id,
+        environment_id=scope.environment_id, on_date=data.effective_from,
+    ):
+        raise ConflictError("DELIVERY_COVERAGE_EXISTS", "The selected contract already covers this delivery scope.")
+    request = DeliveryCoverageRequest(
+        scope_id=scope.id, contract_id=contract.id, requested_by_user_id=actor.id,
+        requested_effective_from=data.effective_from, reason=data.reason,
+    )
+    db.add(request)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError("COVERAGE_REQUEST_PENDING", "Refresh to check for a pending request.") from exc
+    _audit(db, actor, scope.project_id, "project.delivery_coverage.requested", {
+        "request_id": request.id, "scope_id": scope.id, "contract_id": contract.id,
+        "effective_from": data.effective_from, "reason": data.reason,
+    })
+    _commit(db)
+    return DeliveryCoverageRequestRead.model_validate(request)
+
+
+@router.put(
+    "/{project_id}/delivery-scopes/{scope_id}/contract",
+    response_model=ProjectDeliveryScopeRead,
+)
+def assign_delivery_contract(
+    data: ProjectDeliveryContractWrite,
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> ProjectDeliveryScopeRead:
+    if scope.contract_id == data.contract_id:
+        return ProjectDeliveryScopeRead.model_validate(scope)
+    if scope.contract_id != data.expected_contract_id:
+        raise ConflictError("DELIVERY_CONTRACT_CHANGED", "Refresh the scope and try again.")
+    if data.contract_id is not None:
+        validate_delivery_contract(db, scope, data.contract_id)
+    set_delivery_contract(db, actor, scope, data.expected_contract_id, data.contract_id)
+    _commit(db)
+    db.refresh(scope)
+    return ProjectDeliveryScopeRead.model_validate(scope)
+
+
+def validate_delivery_contract(db: Session, scope: ProjectDeliveryScope, contract_id: int) -> None:
+    contract = db.get(Contract, contract_id)
+    if contract is None or (
+        not contract.applies_to_all_clients and scope.client_id not in contract.customer_ids
+    ):
+        raise NotFoundError("Contract does not exist for this customer.")
+    if not contract.is_active or contract.status not in {"DRAFT", "ACTIVE"} or contract.end_date < server_today():
+        raise ConflictError("DELIVERY_CONTRACT_UNAVAILABLE", "Select an open draft or active contract.")
+    if contract.status == "DRAFT":
+        return
+    context = delivery_coverage_context(scope, max(server_today(), contract.start_date))
+    if not covers_delivery_scope(db, contract, **context):
+        raise ConflictError(
+            "DELIVERY_CONTRACT_AMENDMENT_REQUIRED",
+            "The contract needs a coverage amendment for this delivery scope.",
+        )
+    result, selected, reason = evaluate_entitlement(db, **context)
+    if result != "COVERED" or selected is None or selected.id != contract.id:
+        raise ConflictError(
+            "DELIVERY_CONTRACT_COVERAGE_REQUIRED",
+            "The selected contract does not resolve as coverage for this delivery scope.",
+            {"coverage_reason": reason},
+        )
+
+
+def set_delivery_contract(
+    db: Session, actor: User, scope: ProjectDeliveryScope,
+    expected_contract_id: int | None, contract_id: int | None,
+) -> None:
+    changed = db.connection().execute(
+        update(ProjectDeliveryScope)
+        .where(
+            ProjectDeliveryScope.id == scope.id,
+            ProjectDeliveryScope.contract_id == expected_contract_id,
+        )
+        .values(contract_id=contract_id)
+    )
+    if changed.rowcount != 1:
+        db.rollback()
+        raise ConflictError("DELIVERY_CONTRACT_CHANGED", "Refresh the scope and try again.")
+    _audit(db, actor, scope.project_id, "project.delivery_scope.contract_changed", {
+        "scope_id": scope.id,
+        "previous_contract_id": scope.contract_id,
+        "contract_id": contract_id,
+    })
+
+
+def create_scoped_contract_draft(
+    db: Session, actor: User, scope: ProjectDeliveryScope, data: ProjectDeliveryContractDraftTerms,
+) -> Contract:
+    if data.end_date < server_today():
+        raise ConflictError("DELIVERY_CONTRACT_EXPIRED", "Choose an end date today or later.")
+    contract = create_contract_record(ContractCreate(
+        **data.model_dump(exclude={"expected_contract_id", "sla_policy_id", "renewal_owner_user_id"}),
+        client_id=scope.client_id,
+        status="DRAFT",
+        coverage_validation_level="FULL",
+        require_product_on_ticket=scope.product_id is not None,
+        require_module_on_ticket=scope.product_module_id is not None,
+    ), db, actor)
+    if data.sla_policy_id is not None or data.renewal_owner_user_id is not None:
+        contract_type = db.get(ContractType, contract.contract_type_id)
+        if contract_type is None or contract_type.code != "WARRANTY":
+            raise ConflictError("WARRANTY_FIELDS_NOT_APPLICABLE", "Select Warranty to set a Warranty SLA or renewal owner.")
+    if data.sla_policy_id is not None:
+        policy = lock_sla_policy(db, data.sla_policy_id)
+        if policy is None or policy.contract_id is not None or not sla_policy_ready(db, policy):
+            raise ConflictError("SLA_POLICY_NOT_READY", "Select an active SLA policy with published targets.")
+        contract.sla_policy_id = policy.id
+        contract.has_sla = True
+    create_contract_coverage_record(db, contract, ContractCoverageCreate(
+        branch_id=scope.branch_id,
+        product_id=scope.product_id,
+        product_module_id=scope.product_module_id,
+        environment_id=scope.environment_id,
+    ), actor)
+    if data.renewal_owner_user_id is not None:
+        create_renewal_opportunity_record(db, contract, RenewalOpportunityCreate(
+            idempotency_key="delivery-warranty-renewal", owner_user_id=data.renewal_owner_user_id,
+            target_close_date=data.end_date, reason="Follow up on the scoped delivery warranty.",
+        ), actor)
+    return contract
+
+
+@router.get("/{project_id}/delivery-scopes/{scope_id}/warranty-draft-options")
+def delivery_warranty_draft_options(
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> dict[str, object]:
+    can_read_handover = "project_handover.view" in effective_permissions(db, actor).permissions
+    warranty_dates = []
+    if can_read_handover:
+        from app.modules.project_handovers.routes import can_access as can_access_handover
+
+        handovers = db.scalars(select(ProjectHandover).where(
+            ProjectHandover.company_project_id == scope.project_id,
+            ProjectHandover.client_id == scope.client_id,
+            ProjectHandover.warranty_start_date.is_not(None),
+            ProjectHandover.warranty_months > 0,
+        ))
+        warranty_dates = list(dict.fromkeys(
+            (handover.warranty_start_date, handover.warranty_months) for handover in handovers
+            if can_access_handover(db, actor, handover)
+        ))
+    dates = None
+    if len(warranty_dates) == 1:
+        start, months = warranty_dates[0]
+        if start.year + (start.month - 1 + months) // 12 <= 9999:
+            end = add_calendar_months(start, months) - timedelta(days=1)
+            if end >= server_today():
+                dates = {"start_date": start, "end_date": end}
+    candidate = Contract(client_id=scope.client_id)
+    owners = [
+        {"id": user.id, "name": user.full_name}
+        for user in db.scalars(select(User).where(
+            User.user_type == "EMPLOYEE", User.is_active == true(),
+        ).order_by(User.full_name, User.id))
+        if can_receive_renewal(db, user, candidate)
+    ]
+    return {"dates": dates, "owners": owners}
+
+
+@router.post(
+    "/{project_id}/delivery-scopes/{scope_id}/contract-draft",
+    response_model=ContractRead, status_code=201,
+)
+def create_delivery_contract_draft(
+    data: ProjectDeliveryContractDraft,
+    scope: ProjectDeliveryScope = Depends(require_delivery_contract_scope),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("contract.manage")),
+) -> Contract:
+    if scope.contract_id is not None:
+        assigned = db.get(Contract, scope.contract_id)
+        if assigned is not None and assigned.status == "DRAFT" and (
+            assigned.client_id, assigned.contract_number, assigned.name, assigned.contract_type_id,
+            assigned.calendar_id, assigned.start_date, assigned.end_date,
+        ) == (
+            scope.client_id, data.contract_number, data.name, data.contract_type_id,
+            data.calendar_id, data.start_date, data.end_date,
+        ) and (data.sla_policy_id is None or assigned.sla_policy_id == data.sla_policy_id):
+            owner_matches = data.renewal_owner_user_id is None or db.scalar(select(ContractRenewalOpportunity.id).where(
+                ContractRenewalOpportunity.source_contract_id == assigned.id,
+                ContractRenewalOpportunity.idempotency_key == "delivery-warranty-renewal",
+                ContractRenewalOpportunity.owner_user_id == data.renewal_owner_user_id,
+            )) is not None
+            if owner_matches:
+                return assigned
+    if scope.contract_id != data.expected_contract_id:
+        raise ConflictError("DELIVERY_CONTRACT_CHANGED", "Refresh the scope and try again.")
+    contract = create_scoped_contract_draft(db, actor, scope, data)
+    set_delivery_contract(db, actor, scope, data.expected_contract_id, contract.id)
+    _commit(db)
+    db.refresh(contract)
+    return contract
+
+
+@router.get("/{project_id}/delivery-scopes/options")
+def delivery_scope_options(
+    project_id: int,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_project_manager),
+) -> dict[str, Any]:
+    access = effective_permissions(db, actor)
+    if actor.user_type != "EMPLOYEE" or not {
+        "client.view", "project.portfolio.view",
+    }.issubset(access.permissions):
+        raise AuthorizationError()
+    if require_project_access(db, actor, project_id).kind == "INTERNAL":
+        raise ConflictError("INTERNAL_PROJECT_SCOPE", "Internal projects cannot have customer scopes.")
+    branches = select(Branch).where(Branch.is_active == true())
+    clients = select(Client).where(Client.is_active == true())
+    if access.client_scope_ids:
+        clients = clients.where(Client.id.in_(access.client_scope_ids))
+    if access.branch_scope_ids:
+        branches = branches.where(Branch.id.in_(access.branch_scope_ids))
+        clients = clients.where(
+            Client.id.in_(branches.with_only_columns(Branch.client_id))
+        )
+    return {
+        "branch_required": bool(access.branch_scope_ids),
+        "clients": [
+            {"id": row.id, "name": row.name}
+            for row in db.scalars(clients.order_by(Client.name))
+        ],
+        "branches": [
+            {"id": row.id, "name": row.name, "client_id": row.client_id}
+            for row in db.scalars(
+                branches.where(Branch.client_id.in_(clients.with_only_columns(Client.id)))
+                .order_by(Branch.name)
+            )
+        ],
+        "products": [
+            {"id": row.id, "name": row.name}
+            for row in db.scalars(select(Product).where(Product.is_active == true()).order_by(Product.name))
+        ],
+        "modules": [
+            {"id": row.id, "name": row.name, "product_id": row.product_id}
+            for row in db.scalars(select(ProductModule).where(ProductModule.is_active == true()).order_by(ProductModule.name))
+        ],
+        "environments": [
+            {"id": row.id, "name": row.name}
+            for row in db.scalars(select(Environment).where(Environment.is_active == true()).order_by(Environment.name))
+        ],
+        "installations": [
+            {
+                "id": row.id,
+                "name": row.installation_name,
+                "client_id": row.client_id,
+                "branch_id": row.branch_id,
+                "product_id": row.product_id,
+                "product_module_id": row.product_module_id,
+                "environment_id": row.environment_id,
+            }
+            for row in db.scalars(
+                select(ClientInstallation)
+                .where(
+                    ClientInstallation.is_active == true(),
+                    ClientInstallation.client_id.in_(clients.with_only_columns(Client.id)),
+                    (
+                        ClientInstallation.branch_id.in_(branches.with_only_columns(Branch.id))
+                        if access.branch_scope_ids
+                        else or_(
+                            ClientInstallation.branch_id.is_(None),
+                            ClientInstallation.branch_id.in_(branches.with_only_columns(Branch.id)),
+                        )
+                    ),
+                )
+                .order_by(ClientInstallation.installation_name, ClientInstallation.id)
+            )
+        ],
+    }
+
+
+@router.post(
+    "/{project_id}/delivery-scopes", response_model=ProjectDeliveryScopeRead, status_code=201
+)
+def create_delivery_scope(
+    project_id: int,
+    data: ProjectDeliveryScopeCreate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_project_manager),
+) -> ProjectDeliveryScopeRead:
+    access = effective_permissions(db, actor)
+    if actor.user_type != "EMPLOYEE" or not {
+        "client.view", "project.portfolio.view",
+    }.issubset(access.permissions):
+        raise AuthorizationError()
+    if require_project_access(db, actor, project_id).kind == "INTERNAL":
+        raise ConflictError("INTERNAL_PROJECT_SCOPE", "Internal projects cannot have customer scopes.")
+    if (
+        (access.client_scope_ids and data.client_id not in access.client_scope_ids)
+        or (access.branch_scope_ids and data.branch_id not in access.branch_scope_ids)
+    ):
+        raise NotFoundError("Customer delivery scope does not exist.")
+
+    customer = db.get(Client, data.client_id)
+    if customer is None:
+        raise NotFoundError("Customer delivery scope does not exist.")
+    if data.branch_id is not None:
+        branch = db.get(Branch, data.branch_id)
+        if branch is None or branch.client_id != customer.id:
+            raise ConflictError("INVALID_SCOPE_BRANCH", "Select a branch belonging to this client.")
+    if data.product_id is not None and db.get(Product, data.product_id) is None:
+        raise ConflictError("INVALID_SCOPE_PRODUCT", "Select an existing product.")
+    if data.product_module_id is not None:
+        module = db.get(ProductModule, data.product_module_id)
+        if module is None or module.product_id != data.product_id:
+            raise ConflictError("INVALID_SCOPE_MODULE", "Select a module belonging to this product.")
+    if data.environment_id is not None and db.get(Environment, data.environment_id) is None:
+        raise ConflictError("INVALID_SCOPE_ENVIRONMENT", "Select an existing environment.")
+    if data.installation_id is not None:
+        installation = db.get(ClientInstallation, data.installation_id)
+        if installation is None or (
+            installation.client_id != data.client_id
+            or installation.branch_id != data.branch_id
+            or installation.product_id != data.product_id
+            or installation.environment_id != data.environment_id
+            or (data.product_module_id is not None and installation.product_module_id != data.product_module_id)
+        ):
+            raise ConflictError("INVALID_SCOPE_INSTALLATION", "The installation must match the delivery scope.")
+
+    values = data.model_dump()
+    scope_key = delivery_scope_key(
+        data.client_id, data.branch_id, data.product_id, data.product_module_id,
+        data.environment_id, data.installation_id,
+    )
+    row = ProjectDeliveryScope(project_id=project_id, kind="CUSTOMER", scope_key=scope_key, **values)
+    db.add(row)
+    _audit(db, actor, project_id, "project.delivery_scope.created", {**values, "scope_key": scope_key})
+    _commit(db)
+    return ProjectDeliveryScopeRead.model_validate(row)
+
+
+def delivery_scope_key(
+    client_id: int, branch_id: int | None, product_id: int | None, module_id: int | None,
+    environment_id: int | None, installation_id: int | None,
+) -> str:
+    return "customer:" + ":".join(
+        str(value) if value is not None else "-"
+        for value in (client_id, branch_id, product_id, module_id, environment_id, installation_id)
+    )
 
 
 @router.patch("/{project_id}", response_model=ProjectRead)

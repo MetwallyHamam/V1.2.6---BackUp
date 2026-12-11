@@ -887,14 +887,33 @@ def contract_finance_summary(contract_id: int, db: Session = Depends(get_db), _:
     _contract(db, contract_id); profile = db.get(ContractFinanceProfile, contract_id)
     if not profile: return None
     invoices = list(db.scalars(select(ContractInvoice).where(ContractInvoice.contract_id == contract_id, ContractInvoice.status != "CANCELLED", ContractInvoice.imported_unverified == False)))  # noqa: E712
-    allocations = db.scalar(select(func.coalesce(func.sum(ContractReceiptAllocation.amount), 0)).join(ContractReceipt).where(ContractReceipt.contract_id == contract_id, ContractReceipt.status == "CONFIRMED", ContractReceipt.imported_unverified == False)) or Decimal()  # noqa: E712
+    allocations_by_invoice = dict(db.execute(
+        select(ContractReceiptAllocation.invoice_id, func.sum(ContractReceiptAllocation.amount))
+        .join(ContractReceipt)
+        .where(
+            ContractReceipt.contract_id == contract_id,
+            ContractReceipt.status == "CONFIRMED",
+            ContractReceipt.imported_unverified.in_([False]),
+            ContractReceiptAllocation.is_reversal.in_([False]),
+        )
+        .group_by(ContractReceiptAllocation.invoice_id)
+    ).all())
+    allocations = sum(allocations_by_invoice.values(), Decimal())
     collected = db.scalar(select(func.coalesce(func.sum(ContractReceipt.amount), 0)).where(ContractReceipt.contract_id == contract_id, ContractReceipt.status == "CONFIRMED", ContractReceipt.imported_unverified == False)) or Decimal()  # noqa: E712
     simple_collections = list(db.scalars(select(ContractCollection).where(ContractCollection.contract_id == contract_id)))
     simple_actual = sum((row.actual_payment for row in simple_collections), Decimal())
     simple_settlement = sum((row.actual_payment + row.discount_amount - row.additional_amount for row in simple_collections), Decimal())
     invoiced = sum((row.total_amount for row in invoices if row.document_type == "INVOICE"), Decimal())
     credited = sum((row.total_amount for row in invoices if row.document_type == "CREDIT"), Decimal())
-    overdue = sum((row.total_amount for row in invoices if row.document_type == "INVOICE" and row.due_date < server_today()), Decimal())
+    collections_by_invoice: dict[int, Decimal] = defaultdict(Decimal)
+    for row in simple_collections:
+        collections_by_invoice[row.invoice_id] += row.actual_payment + row.discount_amount - row.additional_amount
+    today = server_today()
+    overdue = sum((
+        max(Decimal(), row.total_amount - allocations_by_invoice.get(row.id, Decimal()) - collections_by_invoice[row.id])
+        for row in invoices
+        if row.document_type == "INVOICE" and row.status != "DRAFT" and row.due_date < today
+    ), Decimal())
     settled = allocations + simple_settlement
     outstanding = max(Decimal(), invoiced - credited - settled)
-    return ContractFinanceSummary(currency=profile.currency, invoiced=invoiced, credited=credited, collected=collected + simple_actual, allocated=settled, outstanding=outstanding, overdue=min(overdue, outstanding))
+    return ContractFinanceSummary(currency=profile.currency, invoiced=invoiced, credited=credited, collected=collected + simple_actual, allocated=settled, outstanding=outstanding, overdue=overdue)

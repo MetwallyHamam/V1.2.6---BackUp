@@ -3,6 +3,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
+WorkCategory = Literal["SUPPORT", "MEETINGS", "CUSTOMIZATION", "IMPLEMENTATION", "DEVELOPMENT", "INVESTIGATION"]
+
 
 class OrmModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -521,6 +523,7 @@ class DeploymentIssueTypeRead(CatalogRead):
 
 
 class ServiceRead(CatalogRead):
+    estimated_effort_minutes: int | None = None
     name_ar: str | None
     description: str | None
     description_ar: str | None
@@ -529,6 +532,7 @@ class ServiceRead(CatalogRead):
 
 
 class ServiceCreate(CatalogCreate):
+    estimated_effort_minutes: int | None = Field(default=None, ge=1, le=525600)
     name_ar: str | None = Field(default=None, min_length=2, max_length=200)
     description_ar: str | None = Field(default=None, max_length=1000)
     module_ids: list[int] = Field(default_factory=list, max_length=200)
@@ -536,6 +540,7 @@ class ServiceCreate(CatalogCreate):
 
 
 class ServiceUpdate(CatalogUpdate):
+    estimated_effort_minutes: int | None = Field(default=None, ge=1, le=525600)
     name_ar: str | None = Field(default=None, min_length=2, max_length=200)
     description_ar: str | None = Field(default=None, max_length=1000)
     module_ids: list[int] | None = Field(default=None, max_length=200)

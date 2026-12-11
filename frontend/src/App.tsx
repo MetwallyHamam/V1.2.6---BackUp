@@ -21,6 +21,8 @@ import {
 import { ProjectTemplatesPage } from "./pages/ProjectTemplatesPage";
 import { ProtectedRoute } from "./routes/ProtectedRoute";
 import { PermissionRoute } from "./routes/PermissionRoute";
+import { adminWorkspacePermission } from "./auth/adminWorkspaceAccess";
+import { AdminWorkspacePage } from "./pages/AdminWorkspacePage";
 import { InternalUserRoute } from "./routes/InternalUserRoute";
 import { setServerTimezone } from "./utils/serverTime";
 
@@ -100,6 +102,11 @@ const ContractWorkspacePage = lazy(() =>
 const CreateTicketPage = lazy(() =>
   import("./pages/CreateTicketPage").then((module) => ({
     default: module.CreateTicketPage,
+  })),
+);
+const CreateChangeRequestPage = lazy(() =>
+  import("./pages/CreateChangeRequestPage").then((module) => ({
+    default: module.CreateChangeRequestPage,
   })),
 );
 const CreateUserPage = lazy(() =>
@@ -274,6 +281,11 @@ const PortalTicketsPage = lazy(() =>
     default: module.PortalTicketsPage,
   })),
 );
+const PortalChangeRequestsPage = lazy(() =>
+  import("./pages/PortalChangeRequestsPage").then((module) => ({
+    default: module.PortalChangeRequestsPage,
+  })),
+);
 const PortalUatPage = lazy(() =>
   import("./pages/PortalUatPage").then((module) => ({
     default: module.PortalUatPage,
@@ -418,6 +430,7 @@ export function App() {
     >
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/support-assistant-app/login" element={<LoginPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/satisfaction" element={<SatisfactionPage />} />
@@ -440,6 +453,21 @@ export function App() {
         />
         <Route element={<ProtectedRoute />}>
           <Route path="change-password" element={<ChangePasswordPage />} />
+          <Route path="support-assistant-app/change-password" element={<ChangePasswordPage />} />
+          <Route path="support-assistant-app/unauthorized" element={<UnauthorizedPage />} />
+          <Route element={<PermissionRoute anyOf={["support_assistant.call_center.access"]} />}>
+            <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>
+              <Route path="support-assistant-app/tickets/create" element={<CreateTicketPage />} />
+            </Route>
+            <Route element={<PermissionRoute anyOf={["ticket.pre_ticket.queue.view"]} />}>
+              <Route element={<PermissionRoute anyOf={["support_assistant.call_center.pre_ticket_queue.view"]} />}>
+                <Route path="support-assistant-app/pre-ticket-queue" element={<PreTicketsPage intakeView="queue" />} />
+              </Route>
+            </Route>
+            <Route element={<PermissionRoute anyOf={["ticket.view.own", "ticket.view.team", "ticket.view.department", "ticket.view.all"]} />}>
+              <Route path="support-assistant-app/tickets/:id" element={<TicketDetailPage />} />
+            </Route>
+          </Route>
           <Route
             element={
               <PermissionRoute
@@ -461,10 +489,15 @@ export function App() {
           </Route>
           <Route element={<AppLayout />}>
             <Route index element={<Navigate to="/home" replace />} />
+            <Route element={<PermissionRoute anyOf={[adminWorkspacePermission]} />}>
+              <Route path="admin" element={<AdminWorkspacePage />} />
+            </Route>
             <Route element={<InternalUserRoute />}>
               <Route path="home" element={<HomePage />} />
               <Route path="my-workspace" element={<MyWorkspacePage />} />
-              <Route path="work-assignments" element={<WorkAssignmentsPage />} />
+              <Route element={<PermissionRoute anyOf={["work_assignment.access"]} />}>
+                <Route path="work-assignments" element={<WorkAssignmentsPage />} />
+              </Route>
               <Route element={<PermissionRoute anyOf={["maintenance.view"]} />}><Route path="maintenance" element={<MaintenancePage />} /></Route>
               <Route
                 path="organization"
@@ -501,7 +534,7 @@ export function App() {
             <Route
               element={
                 <PermissionRoute
-                  anyOf={["customer_structure.policy.view", "client.view"]}
+                  anyOf={["customer_structure.access"]}
                 />
               }
             >
@@ -530,7 +563,7 @@ export function App() {
             <Route
               element={
                 <PermissionRoute
-                  anyOf={["contract.view", "contract.template.view"]}
+                  anyOf={["contract.view", "contract.template.view", "contract.notification_rules.manage", "visit.entitlement.view"]}
                 />
               }
             >
@@ -685,6 +718,9 @@ export function App() {
             </Route>
             <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>
               <Route path="tickets/create" element={<CreateTicketPage />} />
+              <Route element={<PermissionRoute anyOf={["change_request.create"]} />}>
+                <Route path="change-requests/create" element={<CreateChangeRequestPage />} />
+              </Route>
             </Route>
             <Route
               element={<PermissionRoute anyOf={["visit.field.create.self"]} />}
@@ -764,6 +800,11 @@ export function App() {
               element={<Navigate to="/knowledge?section=training" replace />}
             />
             <Route path="portal/tickets" element={<PortalTicketsPage />} />
+            <Route path="portal/change-requests" element={<PortalChangeRequestsPage />} />
+            <Route path="portal/change-requests/:id" element={<PortalTicketDetailPage changeRequest />} />
+            <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>
+              <Route path="portal/change-requests/create" element={<CreateChangeRequestPage portal />} />
+            </Route>
             <Route
               path="portal/tickets/create"
               element={<PortalCreateTicketPage />}

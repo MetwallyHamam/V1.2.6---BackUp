@@ -1,4 +1,4 @@
-import { Alert, Button, Chip, LinearProgress, MenuItem, Paper, Stack, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Chip, Dialog, DialogContent, DialogTitle, LinearProgress, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
@@ -20,6 +20,8 @@ export function ProjectRegisterPage() {
   const url = `/projects/${project.id}/register`;
   const register = useQuery({ queryKey: key, queryFn: async () => (await api.get<Entry[]>(url)).data });
   const [kind, setKind] = useState<Entry["kind"]>("RISK");
+  const [view, setView] = useState<"all" | Entry["kind"]>("all");
+  const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [impact, setImpact] = useState("");
   const [due, setDue] = useState("");
@@ -30,6 +32,7 @@ export function ProjectRegisterPage() {
     mutationFn: () => api.post(url, { kind, title: title.trim(), impact: impact.trim(), due_date: due }),
     onSuccess: async () => {
       setTitle(""); setImpact(""); setDue("");
+      setCreating(false);
       await client.invalidateQueries({ queryKey: key });
     },
   });
@@ -51,29 +54,52 @@ export function ProjectRegisterPage() {
     reviewer || (hasPermission("project.manage.assigned") && user?.id === project.project_manager_user_id)
   );
   const error = register.error ?? create.error ?? decide.error;
+  const entries = register.data ?? [];
+  const visible = entries.filter((entry) => view === "all" || entry.kind === view);
   return (
     <Stack spacing={2}>
-      <Typography component="h2" variant="h6">Risks and changes</Typography>
+      <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1} alignItems={{ sm: "center" }}>
+        <Typography component="h2" variant="h6" fontWeight={750}>Risks and changes</Typography>
+        {canCreate && <Button variant="contained" onClick={() => {
+          create.reset();
+          setKind(view === "CHANGE" ? "CHANGE" : "RISK");
+          setCreating(true);
+        }}>Add register entry</Button>}
+      </Stack>
+      <Tabs value={view} onChange={(_, next: typeof view) => setView(next)} aria-label="Register views"
+        variant="scrollable" scrollButtons="auto" sx={{ borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none" } }}>
+        <Tab value="all" label={`All entries (${entries.length})`} id="register-all" aria-controls="register-view" />
+        <Tab value="RISK" label={`Risks (${entries.filter((item) => item.kind === "RISK").length})`} id="register-RISK" aria-controls="register-view" />
+        <Tab value="CHANGE" label={`Changes (${entries.filter((item) => item.kind === "CHANGE").length})`} id="register-CHANGE" aria-controls="register-view" />
+      </Tabs>
       {error && <Alert severity="error">{apiErrorMessage(error)}</Alert>}
       {register.isPending && <LinearProgress aria-label="Loading project register" />}
       {canCreate && (
-        <Paper component="form" variant="outlined" sx={{ p: 2 }}
-          onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
-          <Stack gap={1.5}>
+        <Dialog open={creating} fullWidth maxWidth="sm" onClose={() => !create.isPending && setCreating(false)}>
+          <DialogTitle>Add register entry</DialogTitle>
+          <DialogContent>
+          <Stack component="form" gap={1.5} sx={{ pt: 1 }}
+            onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+            {create.isError && <Alert severity="error">{apiErrorMessage(create.error)}</Alert>}
             <TextField select label="Type" value={kind} onChange={(event) => setKind(event.target.value as Entry["kind"])}>
               <MenuItem value="RISK">Risk</MenuItem><MenuItem value="CHANGE">Change request</MenuItem>
             </TextField>
             <TextField label="Title" required value={title} onChange={(event) => setTitle(event.target.value)} slotProps={{ htmlInput: { maxLength: 200 } }} />
             <TextField label="Impact" required multiline value={impact} onChange={(event) => setImpact(event.target.value)} slotProps={{ htmlInput: { maxLength: 2000 } }} />
             <TextField label="Due date" type="date" required value={due} onChange={(event) => setDue(event.target.value)} slotProps={{ inputLabel: { shrink: true } }} />
-            <Button type="submit" variant="contained" sx={{ alignSelf: "flex-start" }}
-              disabled={create.isPending || !title.trim() || !impact.trim() || !due}>Add register entry</Button>
+            <Stack direction="row" justifyContent="flex-end" gap={1}>
+              <Button disabled={create.isPending} onClick={() => setCreating(false)}>Cancel</Button>
+              <Button type="submit" variant="contained" disabled={create.isPending || !title.trim() || !impact.trim() || !due}>Save entry</Button>
+            </Stack>
           </Stack>
-        </Paper>
+          </DialogContent>
+        </Dialog>
       )}
-      {register.isSuccess && !register.data.length && <Typography>No risks or changes recorded.</Typography>}
-      {(register.data ?? []).map((entry) => (
-        <Paper key={entry.id} variant="outlined" sx={{ p: 2 }}>
+      <Box role="tabpanel" id="register-view" aria-labelledby={`register-${view}`}>
+      <Stack gap={1.25}>
+      {register.isSuccess && !visible.length && <Typography color="text.secondary">No entries in this view.</Typography>}
+      {visible.map((entry) => (
+        <Paper key={entry.id} variant="outlined" sx={{ p: 2, borderRadius: 2.5 }}>
           <Stack spacing={1}>
             <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
               <Typography component="h3" variant="subtitle1">{entry.title}</Typography>
@@ -107,6 +133,8 @@ export function ProjectRegisterPage() {
           </Stack>
         </Paper>
       ))}
+      </Stack>
+      </Box>
     </Stack>
   );
 }

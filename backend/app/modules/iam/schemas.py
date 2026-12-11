@@ -1,7 +1,17 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
+
+from app.modules.iam.permission_lifecycle import NON_GRANTABLE, PermissionLifecycle
 
 JobTitle = Literal["Fresh Technical Support", "Technical Support", "Junior Technical Support", "Senior Technical Support", "Team Leader", "Manager"]
 
@@ -282,6 +292,11 @@ class PermissionRead(BaseModel):
     module: str
     description: str
     is_high_risk: bool
+
+    @computed_field
+    @property
+    def grant_status(self) -> PermissionLifecycle:
+        return NON_GRANTABLE.get(self.code, "available")
 
 
 class ProfileCreate(BaseModel):
