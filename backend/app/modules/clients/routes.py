@@ -1,12 +1,12 @@
 import json
 import re
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -14,10 +14,12 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.dependencies import require_any_permission, require_permission
 from app.core.clock import server_now, server_today
+from app.modules.contracts.models import Contract, ContractClientLink
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.base import Base
 from app.db.session import get_db
+from app.modules.clients.activity import clients_without_activity
 from app.modules.clients.credentials import decrypt_password, encrypt_password
 from app.modules.clients.hierarchy import (
     get_ancestors,
@@ -33,6 +35,7 @@ from app.modules.clients.models import (
     ClientDepartmentLink,
     ClientInstallation,
     ClientLocation,
+    ClientSavedView,
     ClientStatus,
     ClientWorkActivity,
     Contact,
@@ -119,7 +122,12 @@ from app.modules.clients.schemas import (
 )
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
-from app.modules.clients.working_hours import WorkingHourCategory, client_working_hours, working_hours_for_period
+from app.modules.clients.working_hours import (
+    WorkingHourCategory,
+    client_working_hours,
+    pending_historical_worklogs,
+    working_hours_for_period,
+)
 
 router = APIRouter(prefix="/clients", tags=["clients"])
 catalog_router = APIRouter(tags=["CRM catalogs"])
@@ -401,6 +409,82 @@ def list_clients(
     return list(db.scalars(statement))
 
 
+class ClientViewFilters(BaseModel):
+    search: str | None = Field(default=None, max_length=100)
+    account_status: Literal["ACTIVE", "INACTIVE", "ALL"] | None = None
+    status_id: int | None = Field(default=None, gt=0)
+    country_id: int | None = Field(default=None, gt=0)
+    city_id: int | None = Field(default=None, gt=0)
+    cleanup: Literal["MISSING_REGION", "MISSING_ACCESS", "MISSING_BOTH"] | None = None
+    contract_status: Literal["ACTIVE", "EXPIRED", "NONE", "EXPIRING_SOON"] | None = None
+    no_activity_from: date | None = None
+    no_activity_to: date | None = None
+
+    @model_validator(mode="after")
+    def validate_period(self):
+        if self.no_activity_from is not None or self.no_activity_to is not None:
+            if (self.no_activity_from is None or self.no_activity_to is None
+                or not date(1900, 1, 1) <= self.no_activity_from <= self.no_activity_to <= server_today()):
+                raise ValueError("Enter a valid activity period ending today or earlier.")
+        return self
+
+
+class ClientViewInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    filters: ClientViewFilters
+
+
+class ClientViewRead(ClientViewInput):
+    id: int
+
+
+def _read_client_view(row: ClientSavedView) -> ClientViewRead:
+    return ClientViewRead(id=row.id, name=row.name, filters=json.loads(row.filters_json))
+
+
+def _owned_client_view(db: Session, user_id: int, view_id: int) -> ClientSavedView:
+    row = db.get(ClientSavedView, view_id)
+    if row is None or row.user_id != user_id:
+        raise NotFoundError("Client saved view does not exist.")
+    return row
+
+
+def _save_client_view(db: Session, row: ClientSavedView, data: ClientViewInput) -> ClientViewRead:
+    row.name = data.name.strip()
+    if not row.name:
+        raise ConflictError("CLIENT_VIEW_NAME_REQUIRED", "Enter a view name.")
+    row.filters_json = data.filters.model_dump_json(exclude_none=True)
+    db.add(row)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise ConflictError("CLIENT_VIEW_EXISTS", "You already have a client view with this name.") from exc
+    return _read_client_view(row)
+
+
+@router.get("/saved-views", response_model=list[ClientViewRead], response_model_exclude_none=True)
+def list_client_views(db: Session = Depends(get_db), actor: User = Depends(require_permission("client.view"))):
+    rows = db.scalars(select(ClientSavedView).where(ClientSavedView.user_id == actor.id).order_by(ClientSavedView.name))
+    return [_read_client_view(row) for row in rows]
+
+
+@router.post("/saved-views", response_model=ClientViewRead, status_code=201, response_model_exclude_none=True)
+def create_client_view(data: ClientViewInput, db: Session = Depends(get_db), actor: User = Depends(require_permission("client.view"))):
+    return _save_client_view(db, ClientSavedView(user_id=actor.id), data)
+
+
+@router.put("/saved-views/{view_id}", response_model=ClientViewRead, response_model_exclude_none=True)
+def update_client_view(view_id: int, data: ClientViewInput, db: Session = Depends(get_db), actor: User = Depends(require_permission("client.view"))):
+    return _save_client_view(db, _owned_client_view(db, actor.id, view_id), data)
+
+
+@router.delete("/saved-views/{view_id}", status_code=204)
+def delete_client_view(view_id: int, db: Session = Depends(get_db), actor: User = Depends(require_permission("client.view"))) -> None:
+    db.delete(_owned_client_view(db, actor.id, view_id))
+    db.commit()
+
+
 @router.get("/search-page", response_model=ClientPageRead)
 def search_clients_page(
     search: str | None = Query(default=None, max_length=100),
@@ -408,8 +492,12 @@ def search_clients_page(
     account_status: Literal["ACTIVE", "INACTIVE", "ALL"] | None = None,
     status_id: int | None = None,
     country_id: int | None = None,
+    city_id: int | None = None,
     missing_region: bool = False,
     missing_access: bool = False,
+    contract_status: Literal["ACTIVE", "EXPIRED", "NONE", "EXPIRING_SOON"] | None = None,
+    no_activity_from: date | None = None,
+    no_activity_to: date | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -427,6 +515,8 @@ def search_clients_page(
             ClientLocation.country_id == country_id
         )
         filters.append(or_(Client.country_id == country_id, Client.id.in_(clients_with_location)))
+    if city_id is not None:
+        filters.append(Client.city_id == city_id)
     if missing_region:
         filters.append(Client.country_id.is_(None) & or_(Client.zone.is_(None), Client.zone == ""))
     if missing_access:
@@ -435,12 +525,41 @@ def search_clients_page(
             ClientAccessCredential.is_active.in_([True]),
         )
         filters.append(~active_access.exists())
+    if no_activity_from is not None or no_activity_to is not None:
+        if (no_activity_from is None or no_activity_to is None
+            or not date(1900, 1, 1) <= no_activity_from <= no_activity_to <= server_today()):
+            raise ConflictError("INVALID_CLIENT_ACTIVITY_PERIOD", "Enter a valid activity period ending today or earlier.")
+        filters.append(clients_without_activity(no_activity_from, no_activity_to))
+    if contract_status is not None:
+        linked_to_client = select(ContractClientLink.contract_id).where(
+            ContractClientLink.contract_id == Contract.id,
+            ContractClientLink.client_id == Client.id,
+        ).correlate(Contract, Client).exists()
+        assigned_contracts = select(Contract.id).where(
+            or_(Contract.client_id == Client.id, linked_to_client),
+        ).correlate(Client)
+        if contract_status == "NONE":
+            filters.append(~assigned_contracts.exists())
+        elif contract_status == "EXPIRED":
+            filters.append(assigned_contracts.where(or_(
+                Contract.status == "EXPIRED",
+                (Contract.status == "ACTIVE") & (Contract.end_date < server_today()),
+            )).exists())
+        else:
+            today = server_today()
+            active_contracts = assigned_contracts.where(
+                Contract.status == "ACTIVE", Contract.is_active.in_([True]),
+                Contract.start_date <= today, Contract.end_date >= today,
+            )
+            if contract_status == "EXPIRING_SOON":
+                active_contracts = active_contracts.where(Contract.end_date <= today + timedelta(days=30))
+            filters.append(active_contracts.exists())
     if search:
         term = f"%{search.strip()}%"
         filters.append(or_(Client.code.like(term), Client.name.like(term)))
     total = db.scalar(select(func.count(Client.id)).where(*filters)) or 0
     items = list(
-        db.scalars(select(Client).where(*filters).order_by(Client.name).offset(offset).limit(limit))
+        db.scalars(select(Client).where(*filters).order_by(Client.name, Client.id).offset(offset).limit(limit))
     )
     return ClientPageRead(items=items, total=total, limit=limit, offset=offset)
 
@@ -656,9 +775,17 @@ def get_client_working_hours(
     actor: User = Depends(require_permission("client.profile.view")),
 ) -> dict[str, object]:
     require_client_hours_access(db, actor, client_id)
-    return working_hours_for_period(
-        db, client_id, year or server_today().year, date_from, date_to, detail_category=category,
+    reporting_year = year or server_today().year
+    result = working_hours_for_period(
+        db, client_id, reporting_year, date_from, date_to, detail_category=category,
     )
+    if category is None:
+        pending = pending_historical_worklogs(
+            db, client_id, date_from or date(reporting_year, 1, 1), date_to or date(reporting_year, 12, 31),
+        )
+        if pending["worklogs"]:
+            result["pending_historical_worklogs"] = pending
+    return result
 
 
 @router.post("/{client_id}/working-hours", status_code=201)

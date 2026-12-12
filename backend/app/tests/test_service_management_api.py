@@ -7,6 +7,7 @@ from app.core.clock import server_now
 from app.core.exceptions import ConflictError
 from app.modules.clients.models import ClientStatus
 from app.modules.contracts.models import TicketSlaClock
+from app.modules.iam.models import User
 from app.modules.notifications.models import Notification
 from app.modules.service_management.models import ChangeRequestDetail, Problem
 from app.modules.tickets.models import Ticket, TicketStatus, TicketType
@@ -444,6 +445,57 @@ def test_change_transition_synchronizes_parent_ticket_status(
     parent_status = database.get(TicketStatus, ticket.status_id)
     assert parent_status.code == "PENDING_INTERNAL"
     assert ticket.pending_reason == "Change Request is pending deployment."
+
+
+def test_change_stage_timers_submit_by_activity_and_exclude_approval_wait(
+    client, admin_headers, database, monkeypatch,
+) -> None:
+    ticket_data = _ticket(client, admin_headers, database, type_code="CHANGE_REQUEST", subject="Timed change")
+    detail = _structured_change(client, admin_headers, ticket_data["id"])
+    ticket = database.get(Ticket, ticket_data["id"])
+    change = database.get(ChangeRequestDetail, detail["id"])
+    owner = database.scalar(select(User).where(User.username == "admin"))
+    ticket.assigned_user_id = owner.id
+    change.change_status = "SUBMITTED"
+    change.deployment_environment = "TEST"
+    database.commit()
+    base = server_now().replace(second=0, microsecond=0) - timedelta(hours=4)
+    tick = base
+    monkeypatch.setattr("app.modules.service_management.routes.server_now", lambda: tick)
+    monkeypatch.setattr("app.modules.tickets.routes.server_now", lambda: tick)
+    base_path = f"/api/v1/tickets/{ticket.id}"
+
+    def move(status, version):
+        result = client.post(f"{base_path}/change-request/transition", headers=admin_headers, json={
+            "status": status, "version": version,
+        })
+        assert result.status_code == 200, result.text
+        return result.json()["version"]
+
+    version = move("UNDER_ASSESSMENT", detail["version"])
+    assert client.get(f"{base_path}/work-timer", headers=admin_headers).json()["running_ticket_id"] == ticket.id
+    tick += timedelta(minutes=20)
+    version = move("AWAITING_APPROVAL", version)
+    waiting = client.get(f"{base_path}/work-timer", headers=admin_headers).json()
+    assert waiting["running_ticket_id"] is None and not waiting["can_start"]
+    assert client.post(f"{base_path}/work-timer/start", headers=admin_headers).status_code == 409
+    database.refresh(change)
+    change.change_status = "PENDING_DEPLOYMENT"
+    database.commit()
+    tick += timedelta(hours=1)
+    version = move("IMPLEMENTING", version)
+    tick += timedelta(minutes=35)
+    version = move("VALIDATION", version)
+    assert client.get(f"{base_path}/work-timer", headers=admin_headers).json()["running_ticket_id"] == ticket.id
+    tick += timedelta(minutes=10)
+    move("PENDING_DEPLOYMENT", version)
+    logs = client.get(f"{base_path}/worklogs", headers=admin_headers).json()
+    assert [(row["work_category"], row["duration_minutes"], row["status"]) for row in logs] == [
+        ("INVESTIGATION", 10, "SUBMITTED"),
+        ("CUSTOMIZATION", 35, "SUBMITTED"),
+        ("INVESTIGATION", 20, "SUBMITTED"),
+    ]
+    assert all(row["is_automatic"] for row in logs)
 
 
 def test_change_completion_requires_deployment_readiness_and_implementation_evidence(

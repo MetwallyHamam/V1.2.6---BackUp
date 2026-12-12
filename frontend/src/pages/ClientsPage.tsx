@@ -12,6 +12,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Drawer,
   FormControlLabel,
   IconButton,
   Link,
@@ -34,6 +35,7 @@ import { FormEvent, useEffect, useState } from 'react'
 import { Link as RouterLink, useLocation, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { api, apiErrorMessage } from '../api/client'
+import { ClientWizardSteps, clientReviewStep, validateClientStep } from '../components/ClientWizardSteps'
 import { MobileMultiAutocomplete } from '../components/MobileMultiAutocomplete'
 import { useAuth } from '../auth/AuthContext'
 import { InactiveClientsKpi } from '../components/InactiveClientsKpi'
@@ -57,6 +59,13 @@ type Client = {
 }
 type Catalog = { id: number; code: string; name: string; name_ar?: string; is_active: boolean }
 type ClientPage = { items: Client[]; total: number; limit: number; offset: number }
+const clientFilterKeys = [
+  'search', 'account_status', 'status_id', 'country_id', 'city_id', 'cleanup',
+  'contract_status', 'no_activity_from', 'no_activity_to',
+] as const
+
+type ClientSavedView = { id: number; name: string; filters: Record<string, string | number> }
+
 type CleanupFilter = 'ALL' | 'MISSING_REGION' | 'MISSING_ACCESS' | 'MISSING_BOTH'
 type Country = {id:number;code:string;name:string;name_ar?:string;default_timezone?:string;is_active:boolean}
 type City = {id:number;country_id:number;code:string;name:string;name_ar?:string;is_active:boolean}
@@ -86,24 +95,83 @@ export function ClientsPage() {
   const { i18n, t } = useTranslation()
   const language = i18n.resolvedLanguage === 'ar' ? 'ar' : 'en'
   const queryClient = useQueryClient()
-  const { hasPermission } = useAuth()
+  const { hasPermission, user } = useAuth()
   const canManageClients = hasPermission('client.manage')
   const canCreateProjectClient = hasPermission('project.portfolio.view')
     && hasPermission('project.manage.assigned') && hasPermission('project.create')
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
-  const [search, setSearch] = useState(()=>searchParams.get('search')??'')
-  const [accountStatus, setAccountStatus] = useState<'ACTIVE' | 'INACTIVE' | 'ALL'>(() => searchParams.get('account_status') === 'INACTIVE' ? 'INACTIVE' : searchParams.get('account_status') === 'ALL' ? 'ALL' : 'ACTIVE')
-  const [clientStatusId, setClientStatusId] = useState(()=>searchParams.get('status_id')??'')
-  const [countryId] = useState(()=>searchParams.get('country_id')??'')
-  const [cleanupFilter, setCleanupFilter] = useState<CleanupFilter>(() => {
-    const value = searchParams.get('cleanup')
-    return value === 'MISSING_REGION' || value === 'MISSING_ACCESS' || value === 'MISSING_BOTH' ? value : 'ALL'
+  const search = searchParams.get('search') ?? ''
+  const accountParam = searchParams.get('account_status')
+  const accountStatus = accountParam === 'INACTIVE' || accountParam === 'ALL' ? accountParam : 'ACTIVE'
+  const clientStatusId = searchParams.get('status_id') ?? ''
+  const countryId = searchParams.get('country_id') ?? ''
+  const cityId = searchParams.get('city_id') ?? ''
+  const cleanup = searchParams.get('cleanup')
+  const cleanupFilter = cleanup === 'MISSING_REGION' || cleanup === 'MISSING_ACCESS' || cleanup === 'MISSING_BOTH' ? cleanup : 'ALL'
+  const contract = searchParams.get('contract_status')
+  const contractStatus = contract === 'ACTIVE' || contract === 'EXPIRED' || contract === 'NONE' || contract === 'EXPIRING_SOON' ? contract : ''
+  const activityFrom = searchParams.get('no_activity_from')
+  const activityTo = searchParams.get('no_activity_to')
+  const noActivity = activityFrom !== null || activityTo !== null
+  const today = serverDateInput()
+  const validActivityPeriod = !noActivity || Boolean(
+    activityFrom && activityTo && /^\d{4}-\d{2}-\d{2}$/.test(activityFrom)
+    && /^\d{4}-\d{2}-\d{2}$/.test(activityTo) && activityFrom >= '1900-01-01'
+    && activityFrom <= activityTo && activityTo <= today,
+  )
+  const requestedPage = Number(searchParams.get('page'))
+  const page = Number.isSafeInteger(requestedPage) ? Math.max(0, requestedPage - 1) : 0
+  function updateClientFilters(fields: Record<string, string>, keepEmpty = false) {
+    const next = new URLSearchParams(searchParams)
+    if (!('page' in fields)) next.delete('page')
+    for (const [key, value] of Object.entries(fields)) {
+      if (value || keepEmpty) next.set(key, value)
+      else next.delete(key)
+    }
+    setSearchParams(next, { replace: true })
+  }
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [viewEditor, setViewEditor] = useState<{ view?: ClientSavedView; name: string; useCurrent: boolean } | null>(null)
+  const [viewToDelete, setViewToDelete] = useState<ClientSavedView | null>(null)
+  const currentFilters = Object.fromEntries(clientFilterKeys.flatMap(key => {
+    const value = searchParams.get(key)
+    return value ? [[key, value]] : []
+  }))
+  const filterCount = clientFilterKeys.filter(key => key !== 'no_activity_to' && key !== 'no_activity_from' && currentFilters[key]).length + Number(noActivity)
+  const savedViews = useQuery({
+    queryKey: ['client-saved-views', user?.id],
+    queryFn: async () => (await api.get<ClientSavedView[]>('/clients/saved-views')).data,
+    enabled: filtersOpen,
   })
-  const [page, setPage] = useState(()=>Math.max(0,(Number(searchParams.get('page'))||1)-1))
+  const saveView = useMutation({
+    mutationFn: async (editor: NonNullable<typeof viewEditor>) => {
+      const payload = { name: editor.name.trim(), filters: editor.view && !editor.useCurrent ? editor.view.filters : currentFilters }
+      if (editor.view) await api.put(`/clients/saved-views/${editor.view.id}`, payload)
+      else await api.post('/clients/saved-views', payload)
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['client-saved-views'] })
+      setViewEditor(null)
+    },
+  })
+  const deleteView = useMutation({
+    mutationFn: (id: number) => api.delete(`/clients/saved-views/${id}`),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['client-saved-views'] })
+      setViewToDelete(null)
+    },
+  })
+  function applySavedView(view?: ClientSavedView) {
+    updateClientFilters(Object.fromEntries(clientFilterKeys.map(key => [key, String(view?.filters[key] ?? '')])))
+    if (view) setFiltersOpen(false)
+  }
   const [selectedClientIds, setSelectedClientIds] = useState<number[]>([])
   const [bulkCountry, setBulkCountry] = useState<Country | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [clientStep, setClientStep] = useState(0)
+  const [clientStepError, setClientStepError] = useState('')
+  const [clientReview, setClientReview] = useState<Record<string, FormDataEntryValue>>({})
   const [organizationAccountId, setOrganizationAccountId] = useState('')
   const [organizationId, setOrganizationId] = useState('')
   const [organizationDraft, setOrganizationDraft] = useState({ code: '', name: '' })
@@ -171,9 +239,10 @@ export function ClientsPage() {
   const [parentClient, setParentClient] = useState<Client | null>(null)
   const [parentClientSearch, setParentClientSearch] = useState('')
   const clients = useQuery({
-    queryKey: ['clients-page', search, accountStatus, clientStatusId, countryId, cleanupFilter, page],
+    enabled: validActivityPeriod,
+    queryKey: ['clients-page', search, accountStatus, clientStatusId, countryId, cityId, cleanupFilter, contractStatus, activityFrom, activityTo, page],
     queryFn: async () =>
-      (await api.get<ClientPage>('/clients/search-page', { params: { search: search || undefined, account_status: accountStatus, active_only: false, status_id: clientStatusId || undefined, country_id: countryId || undefined, missing_region: cleanupFilter === 'MISSING_REGION' || cleanupFilter === 'MISSING_BOTH' || undefined, missing_access: cleanupFilter === 'MISSING_ACCESS' || cleanupFilter === 'MISSING_BOTH' || undefined, limit: 20, offset: page * 20 } })).data,
+      (await api.get<ClientPage>('/clients/search-page', { params: { search: search || undefined, account_status: accountStatus, active_only: false, status_id: clientStatusId || undefined, country_id: countryId || undefined, city_id: cityId || undefined, contract_status: contractStatus || undefined, no_activity_from: activityFrom || undefined, no_activity_to: activityTo || undefined, missing_region: cleanupFilter === 'MISSING_REGION' || cleanupFilter === 'MISSING_BOTH' || undefined, missing_access: cleanupFilter === 'MISSING_ACCESS' || cleanupFilter === 'MISSING_BOTH' || undefined, limit: 20, offset: page * 20 } })).data,
   })
   const parentClients = useQuery({
     queryKey: ['clients', 'parent-options', parentClientSearch.trim()],
@@ -191,11 +260,7 @@ export function ClientsPage() {
   const cities=useQuery({queryKey:['cities'],queryFn:async()=>(await api.get<City[]>('/cities')).data})
   const departments = useQuery({ queryKey: ['departments'], queryFn: async () => (await api.get<Department[]>('/departments', { params: { active_only: true } })).data })
   const contractTemplates = useQuery({ queryKey: ['contract-templates'], queryFn: async () => (await api.get<ContractTemplate[]>('/contract-templates', { params: { active_only: true } })).data, enabled: dialogOpen || Boolean(contractClient) })
-  useEffect(()=>{
-    const next=clientListSearchParams(search,accountStatus,clientStatusId,page,countryId,cleanupFilter)
-    if(next.toString()!==searchParams.toString())setSearchParams(next,{replace:true})
-  },[accountStatus,cleanupFilter,clientStatusId,countryId,page,search,searchParams,setSearchParams])
-  useEffect(() => { setSelectedClientIds([]) }, [accountStatus, cleanupFilter, clientStatusId, countryId, search])
+  useEffect(() => { setSelectedClientIds([]) }, [accountStatus, cleanupFilter, clientStatusId, countryId, cityId, contractStatus, activityFrom, activityTo, search])
   useEffect(() => {
     if (!selectedTemplateId && contractTemplates.data?.length) {
       setSelectedTemplateId(String(contractTemplates.data.find(item => item.is_default)?.id ?? contractTemplates.data[0].id))
@@ -249,8 +314,25 @@ export function ClientsPage() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (createOrganization.isPending || (organizationAccountId && !organizationId)) return
-    const data = Object.fromEntries(new FormData(event.currentTarget))
+    if (create.isPending || createOrganization.isPending) return
+    const form = event.currentTarget
+    const data = Object.fromEntries(new FormData(form))
+    setClientStepError('')
+    if (clientStep < clientReviewStep) {
+      if (!validateClientStep(form, clientStep)) return
+      const blocked =
+        (clientStep === 0 && (!String(data.name ?? '').trim() || !Number(data.status_id))) ||
+        (clientStep === 1 && (!Number(data.owner_department_id) || (organizationAccountId && !organizationId))) ||
+        (clientStep === 3 && createContract && !contractTemplates.data?.some(item => item.id === Number(selectedTemplateId) && item.is_active)) ||
+        (clientStep === 4 && accesses.some(item => !item.label.trim()))
+      if (blocked) {
+        setClientStepError(t('clients.wizard.required'))
+        return
+      }
+      if (clientStep === clientReviewStep - 1) setClientReview(data)
+      setClientStep(clientStep + 1)
+      return
+    }
     const client = {
       code: null,
       name: String(data.name).trim(),
@@ -334,6 +416,14 @@ export function ClientsPage() {
                 createOrganization.reset()
                 setParentClient(null)
                 setParentClientSearch('')
+                setClientStep(0)
+                setClientStepError('')
+                setClientReview({})
+                setSelectedCountry(null)
+                setSelectedCity(null)
+                setAccesses([])
+                setCreateContract(true)
+                create.reset()
                 setDialogOpen(true)
               }
               else { createProjectClient.reset(); setProjectClientOpen(true) }
@@ -344,41 +434,138 @@ export function ClientsPage() {
       </Paper>
 
       <InactiveClientsKpi />
-      <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 }, mb: 2, borderRadius: 3 }}>
-      <Stack direction="row" alignItems="center" gap={1} mb={1.5}>
-        <FilterAlt color="primary" fontSize="small" />
-        <Typography fontWeight={800}>{t('clients.filters')}</Typography>
-        <Button size="small" sx={{ marginInlineStart: 'auto' }} onClick={() => { setSearch(''); setAccountStatus('ACTIVE'); setClientStatusId(''); setCleanupFilter('ALL'); setPage(0) }}>{t('clients.resetFilters')}</Button>
-      </Stack>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, minmax(0,1fr))', lg: 'minmax(240px,2fr) repeat(3,minmax(150px,1fr)) auto' }, gap: 1.25, alignItems: 'center' }}>
-        <TextField
-          size="small"
-          label={t('clients.search')}
-          value={search}
-          onChange={(event) => { setSearch(event.target.value); setPage(0) }}
-          slotProps={{ input: { startAdornment: <Search sx={{ mr: 1 }} /> } }}
-          fullWidth
-        />
-        <TextField select size="small" label={t('clients.accountStatus')} value={accountStatus} onChange={(event) => { setAccountStatus(event.target.value as 'ACTIVE' | 'INACTIVE' | 'ALL'); setPage(0) }} fullWidth>
-          <MenuItem value="ACTIVE">{t('clients.active')}</MenuItem>
-          <MenuItem value="INACTIVE">{t('clients.inactive')}</MenuItem>
-          <MenuItem value="ALL">{t('clients.allAccounts')}</MenuItem>
-        </TextField>
-        <TextField select size="small" label={t('clients.clientStatus')} value={clientStatusId} onChange={(event) => { setClientStatusId(event.target.value); setPage(0) }} fullWidth>
-          <MenuItem value="">{t('clients.allStatuses')}</MenuItem>
-          {statuses.data?.map((status) => <MenuItem key={status.id} value={status.id}>{getLocalizedName(status, language)}</MenuItem>)}
-        </TextField>
-        <TextField select size="small" label={t('clients.profileCleanup')} value={cleanupFilter} onChange={(event) => { setCleanupFilter(event.target.value as CleanupFilter); setPage(0) }} fullWidth>
-          <MenuItem value="ALL">{t('clients.allProfiles')}</MenuItem>
-          <MenuItem value="MISSING_BOTH">{t('clients.missingBoth')}</MenuItem>
-          <MenuItem value="MISSING_REGION">{t('clients.missingRegion')}</MenuItem>
-          <MenuItem value="MISSING_ACCESS">{t('clients.missingAccess')}</MenuItem>
-        </TextField>
-        <IconButton onClick={() => clients.refetch()} aria-label={t('clients.refresh')}>
-          <Refresh />
-        </IconButton>
-      </Box>
+      <Paper variant="outlined" sx={{ p: 1.5, mb: 2, borderRadius: 3 }}>
+        <Stack direction="row" spacing={1} alignItems="center">
+          <TextField
+            size="small"
+            label={t('clients.search')}
+            value={search}
+            onChange={(event) => updateClientFilters({ search: event.target.value })}
+            slotProps={{ input: { startAdornment: <Search sx={{ mr: 1 }} /> }, htmlInput: { maxLength: 100 } }}
+            fullWidth
+          />
+          <Button variant="outlined" startIcon={<FilterAlt />} onClick={() => setFiltersOpen(true)} sx={{ flexShrink: 0 }}>
+            {t('clients.filters')}{filterCount > 0 && ` (${filterCount})`}
+          </Button>
+          <IconButton disabled={!validActivityPeriod} onClick={() => clients.refetch()} aria-label={t('clients.refresh')}>
+            <Refresh />
+          </IconButton>
+        </Stack>
+        {!validActivityPeriod && <Alert severity="warning" sx={{ mt: 1 }}>{t('clients.noActivity.invalid')}</Alert>}
       </Paper>
+
+      <Drawer anchor="right" open={filtersOpen} onClose={() => setFiltersOpen(false)}
+        slotProps={{ paper: { role: 'dialog', 'aria-labelledby': 'client-filters-heading', sx: { width: 'min(420px, 100vw)', p: 2.5 } } }}>
+        <Stack spacing={2}>
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Typography id="client-filters-heading" variant="h6" sx={{ mr: 'auto' }}>{t('clients.filters')}</Typography>
+            <Button size="small" onClick={() => applySavedView()}>{t('clients.resetFilters')}</Button>
+            <Button size="small" onClick={() => setFiltersOpen(false)}>{t('clients.viewDone')}</Button>
+          </Stack>
+          <TextField select size="small" label={t('clients.country')} value={countryId}
+            onChange={event => updateClientFilters({ country_id: event.target.value, city_id: '' })}>
+            <MenuItem value="">{t('clients.allCountries')}</MenuItem>
+            {countries.data?.map(item => <MenuItem key={item.id} value={item.id}>{getLocalizedName(item, language)}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label={t('clients.filterCity')} value={cityId}
+            onChange={event => updateClientFilters({ city_id: event.target.value })}>
+            <MenuItem value="">{t('clients.allCities')}</MenuItem>
+            {cities.data?.filter(city => !countryId || String(city.country_id) === countryId)
+              .map(city => <MenuItem key={city.id} value={city.id}>{getLocalizedName(city, language)}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label={t('clients.accountStatus')} value={accountStatus} onChange={(event) => updateClientFilters({ account_status: event.target.value === 'ACTIVE' ? '' : event.target.value })} fullWidth>
+            <MenuItem value="ACTIVE">{t('clients.active')}</MenuItem>
+            <MenuItem value="INACTIVE">{t('clients.inactive')}</MenuItem>
+            <MenuItem value="ALL">{t('clients.allAccounts')}</MenuItem>
+          </TextField>
+          <TextField select size="small" label={t('clients.clientStatus')} value={clientStatusId} onChange={(event) => updateClientFilters({ status_id: event.target.value })} fullWidth>
+            <MenuItem value="">{t('clients.allStatuses')}</MenuItem>
+            {statuses.data?.map((status) => <MenuItem key={status.id} value={status.id}>{getLocalizedName(status, language)}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label={t('clients.contractStatus')} value={contractStatus} onChange={(event) => updateClientFilters({ contract_status: event.target.value })} fullWidth>
+            <MenuItem value="">{t('clients.allContractStatuses')}</MenuItem>
+            <MenuItem value="ACTIVE">{t('clients.activeContracts')}</MenuItem>
+            <MenuItem value="EXPIRING_SOON">{t('clients.expiringContracts')}</MenuItem>
+            <MenuItem value="EXPIRED">{t('clients.expiredContracts')}</MenuItem>
+            <MenuItem value="NONE">{t('clients.noContracts')}</MenuItem>
+          </TextField>
+          <TextField select size="small" label={t('clients.profileCleanup')} value={cleanupFilter} onChange={(event) => updateClientFilters({ cleanup: event.target.value === 'ALL' ? '' : event.target.value })} fullWidth>
+            <MenuItem value="ALL">{t('clients.allProfiles')}</MenuItem>
+            <MenuItem value="MISSING_BOTH">{t('clients.missingBoth')}</MenuItem>
+            <MenuItem value="MISSING_REGION">{t('clients.missingRegion')}</MenuItem>
+            <MenuItem value="MISSING_ACCESS">{t('clients.missingAccess')}</MenuItem>
+          </TextField>
+          <Stack spacing={1.5}>
+            <FormControlLabel label={t('clients.noActivity.label')} control={<Checkbox checked={noActivity}
+              onChange={(_, checked) => {
+                const firstDay = new Date(`${today}T00:00:00Z`);
+                firstDay.setUTCDate(firstDay.getUTCDate() - 29);
+                updateClientFilters({ no_activity_from: checked ? firstDay.toISOString().slice(0, 10) : '', no_activity_to: checked ? today : '' });
+              }} />} />
+            {noActivity && <>
+              <TextField size="small" type="date" label={t('clients.noActivity.from')} value={activityFrom ?? ''}
+                onChange={event => updateClientFilters({ no_activity_from: event.target.value }, true)}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: '1900-01-01', max: activityTo || today } }} />
+              <TextField size="small" type="date" label={t('clients.noActivity.to')} value={activityTo ?? ''}
+                onChange={event => updateClientFilters({ no_activity_to: event.target.value }, true)}
+                slotProps={{ inputLabel: { shrink: true }, htmlInput: { min: activityFrom || '1900-01-01', max: today } }} />
+            </>}
+          </Stack>
+          {noActivity && <Typography variant="caption" color="text.secondary">{t('clients.noActivity.help')}</Typography>}
+          {!validActivityPeriod && <Alert severity="warning" sx={{ mt: 1 }}>{t('clients.noActivity.invalid')}</Alert>}
+
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1}>
+            <Typography variant="subtitle1" fontWeight={800}>{t('clients.savedViews')}</Typography>
+            <Button size="small" startIcon={<Add />} disabled={!validActivityPeriod}
+              onClick={() => { saveView.reset(); setViewEditor({ name: '', useCurrent: true }) }}>
+              {t('clients.saveView')}
+            </Button>
+          </Stack>
+          {savedViews.isPending && <CircularProgress size={22} />}
+          {savedViews.isError && <Alert severity="error">{t('clients.viewLoadError')}</Alert>}
+          {savedViews.data?.length === 0 && <Typography color="text.secondary">{t('clients.noSavedViews')}</Typography>}
+          {savedViews.data?.map(view => <Stack key={view.id} direction="row" alignItems="center" gap={1}>
+            <Button onClick={() => applySavedView(view)} sx={{ justifyContent: 'flex-start', overflowWrap: 'anywhere', flexGrow: 1, minWidth: 0 }}>{view.name}</Button>
+            <IconButton size="small" aria-label={t('clients.editSavedView', { name: view.name })}
+              onClick={() => { saveView.reset(); setViewEditor({ view, name: view.name, useCurrent: false }) }}><Edit fontSize="small" /></IconButton>
+            <IconButton size="small" aria-label={t('clients.deleteSavedView', { name: view.name })}
+              onClick={() => { deleteView.reset(); setViewToDelete(view) }}><DeleteOutline fontSize="small" /></IconButton>
+          </Stack>)}
+        </Stack>
+      </Drawer>
+
+      <Dialog open={Boolean(viewEditor)} onClose={() => !saveView.isPending && setViewEditor(null)} fullWidth maxWidth="xs">
+        {viewEditor && <Box component="form" onSubmit={event => { event.preventDefault(); saveView.mutate(viewEditor) }}>
+          <DialogTitle>{t(viewEditor.view ? 'clients.editView' : 'clients.saveView')}</DialogTitle>
+          <DialogContent>
+            <TextField autoFocus required fullWidth margin="dense" label={t('clients.viewName')} value={viewEditor.name}
+              slotProps={{ htmlInput: { maxLength: 100 } }}
+              onChange={event => setViewEditor({ ...viewEditor, name: event.target.value })} />
+            {viewEditor.view && <FormControlLabel label={t('clients.useCurrentFilters')} control={
+              <Checkbox checked={viewEditor.useCurrent} disabled={!validActivityPeriod}
+                onChange={(_, checked) => setViewEditor({ ...viewEditor, useCurrent: checked })} />
+            } />}
+            {saveView.isError && <Alert severity="error">{t('clients.viewSaveError')}</Alert>}
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={saveView.isPending} onClick={() => setViewEditor(null)}>{t('clients.viewCancel')}</Button>
+            <Button type="submit" variant="contained" disabled={saveView.isPending || !viewEditor.name.trim() || (viewEditor.useCurrent && !validActivityPeriod)}>{t('clients.saveView')}</Button>
+          </DialogActions>
+        </Box>}
+      </Dialog>
+
+      <Dialog open={Boolean(viewToDelete)} onClose={() => !deleteView.isPending && setViewToDelete(null)} fullWidth maxWidth="xs">
+        <DialogTitle>{t('clients.deleteSavedView', { name: viewToDelete?.name })}</DialogTitle>
+        <DialogContent>
+          <Typography>{t('clients.confirmDeleteView')}</Typography>
+          {deleteView.isError && <Alert severity="error">{t('clients.viewDeleteError')}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button disabled={deleteView.isPending} onClick={() => setViewToDelete(null)}>{t('clients.viewCancel')}</Button>
+          <Button color="error" variant="contained" disabled={deleteView.isPending || !viewToDelete}
+            onClick={() => viewToDelete && deleteView.mutate(viewToDelete.id)}>{t('clients.deleteView')}</Button>
+        </DialogActions>
+      </Dialog>
 
       {hasPermission('client.manage') && selectedClientIds.length > 0 && <Paper variant="outlined" sx={{ p: 1.5, mb: 2, position: 'sticky', top: 72, zIndex: 5, borderColor: 'primary.main', boxShadow: 3, bgcolor: 'background.paper' }}><Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ sm: 'center' }}>
         <Box sx={{ flexGrow: 1 }}><Typography fontWeight={900}>{t('clients.selectedCount', { count: selectedClientIds.length })}</Typography><Typography variant="caption" color="text.secondary">{selectionSpansPages ? t('clients.selectionAcrossPages', { pageCount: selectedOnPage }) : t('clients.selectionCurrentPage', { count: selectedOnPage })}</Typography></Box>
@@ -433,7 +620,7 @@ export function ClientsPage() {
             ))}
           </TableBody>
         </Table></TableContainer>
-        {clients.data && <TablePagination component="div" count={clients.data.total} page={page} onPageChange={(_, nextPage) => setPage(nextPage)} rowsPerPage={20} rowsPerPageOptions={[20]} labelRowsPerPage={t('clients.perPage')} sx={{ borderTop: 1, borderColor: 'divider', overflowX: 'auto', '.MuiTablePagination-toolbar': { px: { xs: 1, sm: 2 } } }} />}
+        {clients.data && <TablePagination component="div" count={clients.data.total} page={page} onPageChange={(_, nextPage) => updateClientFilters({ page: nextPage ? String(nextPage + 1) : '' })} rowsPerPage={20} rowsPerPageOptions={[20]} labelRowsPerPage={t('clients.perPage')} sx={{ borderTop: 1, borderColor: 'divider', overflowX: 'auto', '.MuiTablePagination-toolbar': { px: { xs: 1, sm: 2 } } }} />}
         </Paper>
       )}
 
@@ -461,13 +648,21 @@ export function ClientsPage() {
           </DialogActions>
         </Box>
       </Dialog>
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} fullWidth maxWidth="sm">
-        <Box component="form" onSubmit={submit}>
+      <Dialog open={dialogOpen} onClose={create.isPending ? undefined : () => setDialogOpen(false)} fullWidth maxWidth="md">
+        <Box component="form" onSubmit={submit} noValidate>
           <DialogTitle>{t('clients.addClient')}</DialogTitle>
           <DialogContent>
+            <ClientWizardSteps step={clientStep} />
+            {clientStepError && <Alert severity="error" sx={{ mb: 2 }}>{clientStepError}</Alert>}
             {create.isError && <Alert severity="error" sx={{ mb: 2 }}>{createError}</Alert>}
+            <Box data-client-step="0" hidden={clientStep !== 0}>
             <Alert severity="info" sx={{ mt: 1 }}>{t('clients.codeAutomatic')}</Alert>
             <TextField name="name" label={t('clients.clientName')} required fullWidth margin="normal" />
+            <TextField name="status_id" label={t('clients.status')} select required fullWidth margin="normal" defaultValue="">
+              {statuses.data?.map((status) => <MenuItem key={status.id} value={status.id}>{getLocalizedName(status, language)}</MenuItem>)}
+            </TextField>
+            </Box>
+            <Box data-client-step="1" hidden={clientStep !== 1}>
             <TextField select fullWidth margin="normal" label={t('clients.organizationAccount', { defaultValue: 'Account' })}
               disabled={createOrganization.isPending} value={organizationAccountId} onChange={(event) => {
                 setOrganizationAccountId(event.target.value)
@@ -521,9 +716,8 @@ export function ClientsPage() {
               loading={parentClients.isLoading}
               renderInput={params => <TextField {...params} label={t('clients.parentOptional')} margin="normal" helperText={t('clients.rootClient')} />}
             />
-            <TextField name="status_id" label={t('clients.status')} select required fullWidth margin="normal" defaultValue="">
-              {statuses.data?.map((status) => <MenuItem key={status.id} value={status.id}>{getLocalizedName(status, language)}</MenuItem>)}
-            </TextField>
+            </Box>
+            <Box data-client-step="2" hidden={clientStep !== 2}>
             <TextField name="timezone" label={t('clients.timezone')} required fullWidth margin="normal" defaultValue="Africa/Cairo" inputProps={{dir:'ltr'}} />
             <Stack direction={{xs:'column',sm:'row'}} spacing={1}>
               <Autocomplete
@@ -541,6 +735,8 @@ export function ClientsPage() {
             <TextField name="email" label={t('clients.supportEmail')} type="email" fullWidth margin="normal" inputProps={{dir:'ltr'}} />
             <TextField name="phone_number" label={t('clients.phone')} fullWidth margin="normal" inputProps={{dir:'ltr'}} />
             <TextField name="address" label={t('clients.address')} fullWidth multiline rows={2} margin="normal" />
+            </Box>
+            <Box data-client-step="3" hidden={clientStep !== 3}>
             <Paper variant="outlined" sx={{ p: 2, mt: 2 }}>
               <FormControlLabel control={<Checkbox checked={createContract} onChange={event => setCreateContract(event.target.checked)} />} label={t('clients.createContract')} />
               {createContract && <>
@@ -549,12 +745,14 @@ export function ClientsPage() {
                 </TextField>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
                   <TextField key={`acceptance-${selectedTemplateId}`} name="acceptance_date" type="date" required label={t('clients.acceptanceDate')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_acceptance_date ?? serverDateInput()} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
-                  <TextField key={`delivery-${selectedTemplateId}`} name="delivery_date" type="date" label="Delivery date" defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_delivery_date ?? ''} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
+                  <TextField key={`delivery-${selectedTemplateId}`} name="delivery_date" type="date" label={t('clients.wizard.deliveryDate')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_delivery_date ?? ''} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
                   <TextField key={`duration-${selectedTemplateId}`} name="duration_months" type="number" required label={t('clients.durationMonths')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_duration_months ?? 12} inputProps={{ min: 1, max: 120 }} fullWidth />
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('clients.contractNameHint')}</Typography>
               </>}
             </Paper>
+            </Box>
+            <Box data-client-step="4" hidden={clientStep !== 4}>
             <Stack direction="row" alignItems="center" sx={{ mt: 2 }}>
               <Typography variant="h6" sx={{ flexGrow: 1 }}>{t('clients.accessCredentials')}</Typography>
               <Button startIcon={<Add />} onClick={() => setAccesses(current => [...current, blankAccess()])}>{t('clients.addAccess')}</Button>
@@ -570,10 +768,34 @@ export function ClientsPage() {
               <TextField label={t('clients.password')} type="password" value={access.password} autoComplete="new-password" onChange={event => setAccesses(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, password: event.target.value } : item))} fullWidth margin="normal" />
               <TextField label={t('clients.internalNotes')} value={access.notes} onChange={event => setAccesses(current => current.map((item, itemIndex) => itemIndex === index ? { ...item, notes: event.target.value } : item))} fullWidth multiline rows={2} />
             </Paper>)}
+            </Box>
+            {clientStep === clientReviewStep && <Stack spacing={1}>
+              <Typography variant="h6">{String(clientReview.name ?? '')}</Typography>
+              <Typography>{t('clients.status')} · {getLocalizedName(statuses.data?.find(item => item.id === Number(clientReview.status_id)), language)}</Typography>
+              <Typography>{t('clients.ownerDepartment')} · {getLocalizedName(departments.data?.find(item => item.id === Number(ownerDepartmentId)), language)}</Typography>
+              {organizationId && <Typography>{t('clients.organization')} · {organizations.data?.find(item => item.id === Number(organizationId))?.name}</Typography>}
+              {sharedDepartments.length > 0 && <Typography>{t('clients.sharedDepartments')} · {sharedDepartments.map(item => getLocalizedName(item, language)).join(', ')}</Typography>}
+              {parentClient && <Typography>{t('clients.parentOptional')} · {parentClient.name}</Typography>}
+              {[selectedCountry?.name, selectedCity?.name, clientReview.address].filter(Boolean).length > 0 &&
+                <Typography>{[selectedCountry?.name, selectedCity?.name, clientReview.address].filter(Boolean).join(' · ')}</Typography>}
+              {clientReview.email && <Typography>{t('clients.supportEmail')} · {String(clientReview.email)}</Typography>}
+              {clientReview.phone_number && <Typography>{t('clients.phone')} · {String(clientReview.phone_number)}</Typography>}
+              <Typography>{t('clients.timezone')} · {String(clientReview.timezone ?? '')}</Typography>
+              <Typography>{createContract
+                ? `${t('clients.contractTemplate')} · ${contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.name ?? ''}`
+                : t('clients.wizard.noContract')}</Typography>
+              {createContract && <Typography>
+                {t('clients.acceptanceDate')} · {String(clientReview.acceptance_date ?? '')} · {t('clients.durationMonths')} · {String(clientReview.duration_months ?? '')}
+                {clientReview.delivery_date ? ` · ${t('clients.wizard.deliveryDate')} · ${clientReview.delivery_date}` : ''}
+              </Typography>}
+              <Typography>{t('clients.accessCredentials')} · {accesses.length}</Typography>
+            </Stack>}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setSharedDepartments([]); setParentClient(null); setParentClientSearch('') }}>{t('clients.cancel')}</Button>
-            <Button type="submit" variant="contained" disabled={create.isPending || createOrganization.isPending || Boolean(organizationAccountId && !organizationId)}>{t('clients.saveClient')}</Button>
+            <Button type="button" disabled={create.isPending} onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setSharedDepartments([]); setParentClient(null); setParentClientSearch('') }}>{t('clients.cancel')}</Button>
+            <Box flexGrow={1} />
+            {clientStep > 0 && <Button type="button" disabled={create.isPending || createOrganization.isPending} onClick={() => { setClientStep(clientStep - 1); setClientStepError('') }}>{t('clients.wizard.back')}</Button>}
+            <Button type="submit" variant="contained" disabled={create.isPending || createOrganization.isPending}>{t(clientStep === clientReviewStep ? 'clients.saveClient' : 'clients.wizard.next')}</Button>
           </DialogActions>
         </Box>
       </Dialog>

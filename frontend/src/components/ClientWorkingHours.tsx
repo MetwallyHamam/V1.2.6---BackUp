@@ -43,6 +43,7 @@ type WorkingHours = {
   estimated?: boolean;
   sources?: Partial<Record<keyof typeof sources, number>>;
   historical_excluded_through: string[];
+  pending_historical_worklogs?: { minutes: number; worklogs: number };
   entries?: WorkingHoursEntry[];
 };
 
@@ -130,6 +131,16 @@ export function ClientWorkingHours({ clientId, portal = false, canRecord = false
           </Typography>
           <Typography variant="body2" color="text.secondary">Select a category to see its work records.</Typography>
           <Typography variant="h4" fontWeight={800}>{duration(data.total_minutes)}</Typography>
+          {!portal && data.pending_historical_worklogs && (
+            <Alert severity="info">
+              <Typography fontWeight={700}>
+                Historical estimates awaiting review · {duration(data.pending_historical_worklogs.minutes)}
+              </Typography>
+              <Typography variant="body2">
+                {data.pending_historical_worklogs.worklogs} worklogs. Approved estimates will count toward total working hours.
+              </Typography>
+            </Alert>
+          )}
           <Stack direction="row" flexWrap="wrap" columnGap={4} rowGap={1}>
             {(Object.entries(categories) as [Category, string][]).map(([category, label]) => (
               <Button key={category} variant="text" onClick={() => setDetailCategory(category)}
@@ -161,7 +172,7 @@ export function ClientWorkingHours({ clientId, portal = false, canRecord = false
             Includes estimated monthly allocations of confirmed historical hours. Estimates are recorded at month end or on the import date for the final month.
           </Typography>}
           {data.total_minutes === 0 && <Typography variant="body2" color="text.secondary">
-            No eligible work time was recorded for this period. Approved worklogs count even while a ticket’s SLA is paused.
+            No approved or confirmed working hours for this period.
           </Typography>}
           {data.historical_excluded_through?.map((cutoff) => <Typography key={cutoff} variant="body2" color="text.secondary">
             The imported totals have no daily breakdown. Select {cutoff.slice(0, 4)}-01-01 through {cutoff} to include them.

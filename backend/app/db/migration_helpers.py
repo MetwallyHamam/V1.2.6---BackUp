@@ -15,7 +15,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     "products": {"name_ar", "description_ar"},
     "product_modules": {"name_ar"},
     "environments": {"name_ar"},
-    "service_catalog_items": {"name_ar", "description_ar", "is_default_resolution_service"},
+    "service_catalog_items": {"name_ar", "description_ar", "is_default_resolution_service", "estimated_effort_minutes"},
     "ticket_categories": {"name_ar", "description_ar"},
     "ticket_subcategories": {"name_ar"},
     "ticket_types": {"name_ar"},
@@ -41,6 +41,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     },
     "contacts": {"contact_role", "is_escalation_contact", "code"},
     "tickets": {
+        "estimated_effort_minutes",
         "root_cause_summary",
         "category_id",
         "subcategory_id",
@@ -73,6 +74,8 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
         "returned_by_user_id",
     },
     "contracts": {
+        "delivery_date",
+        "project_manager_user_id",
         "exclusions",
         "included_request_limit",
         "escalation_contact_id",
@@ -88,6 +91,10 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
         "approval_group_id",
     },
     "contract_templates": {
+        "default_acceptance_date",
+        "default_delivery_date",
+        "project_manager_user_id",
+        "visit_defaults",
         "coverage_validation_level",
         "expiry_grace_days",
         "approval_group_id",
@@ -163,6 +170,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     "notification_preferences": {"sound_code", "volume_percent"},
     "project_handovers": {
         "project_manager_id", "source_template_id", "source_template_version", "customizations_json",
+        "company_project_id",
     },
     "project_handover_products": {"service_id", "delivery_date"},
 }

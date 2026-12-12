@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 from app.modules.clients.schemas import WorkCategory
 
 
@@ -675,6 +676,7 @@ class TicketWorklogRead(BaseModel):
     work_category: WorkCategory | None = None
     notes: str
     status: str
+    is_automatic: bool = False
     approved_by_user_id: int | None
     approved_at: datetime | None
     rejection_reason: str | None

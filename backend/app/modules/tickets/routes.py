@@ -1,17 +1,23 @@
 import hashlib
 import json
 import re
-from datetime import datetime, time, timedelta
+from datetime import UTC, datetime, time, timedelta
 from difflib import SequenceMatcher
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, case, func, literal_column, or_, select
+from sqlalchemy import and_, case, func, literal_column, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.dependencies import current_employee, current_user, require_any_permission, require_permission
-from app.core.clock import server_now, server_timezone, server_today
+from app.api.dependencies import (
+    current_employee,
+    current_user,
+    require_any_permission,
+    require_permission,
+)
+from app.core.clock import as_server_time, server_now, server_timezone, server_today
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
@@ -44,6 +50,8 @@ from app.modules.iam.organization import active_on, department_descendant_ids
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.notifications.ticket_creation import queue_ticket_reassignment_email
+from app.modules.service_management.change_work import can_track_change_stage
+from app.modules.service_management.models import ChangeRequestDetail
 from app.modules.sla.service import attach_ticket_sla_evidence, resolution_sla_results
 from app.modules.ticket_flags.help import apply_development, locked_ticket, remove_development
 from app.modules.tickets.attachments import attachment_path, save_attachment
@@ -138,7 +146,6 @@ from app.modules.tickets.schemas import (
 )
 from app.modules.tickets.service import (
     CHANGE_DEVELOPMENT_SOURCE,
-    resolution_sla_risk_tickets,
     DateTimeBoundary,
     apply_first_dedicated_assignment,
     apply_ticket_filters,
@@ -151,6 +158,7 @@ from app.modules.tickets.service import (
     queue_ticket_workflow_transition,
     record_first_response,
     reevaluate_ticket_sla,
+    resolution_sla_risk_tickets,
     synchronize_escalation_children,
     synchronize_escalation_parent,
     ticket_filter_lower_bound,
@@ -160,6 +168,17 @@ from app.modules.tickets.service import (
     visible_ticket_query,
 )
 from app.modules.tickets.timeline import ticket_timeline
+from app.modules.tickets.work_sessions import (
+    SESSION_LIMIT,
+    lock_ticket_work,
+    lock_worklog_owner,
+    pause_ticket_work,
+    pause_user_work,
+    running_session,
+    start_ticket_work,
+    submit_ticket_work,
+    supports_work_timer,
+)
 from app.modules.tickets.workflow import allowed_transition_codes, authorize_transition_actor
 from app.modules.uat.models import UatCycleTest, UatDefectLink
 
@@ -1401,6 +1420,8 @@ def bulk_assign_tickets(
     for ticket in tickets:
         previous_status = db.get(TicketStatus, ticket.status_id)
         previous_assigned_user_id = ticket.assigned_user_id
+        if previous_assigned_user_id != data.assigned_user_id:
+            pause_ticket_work(db, ticket.id, server_now())
         ticket.assigned_user_id = data.assigned_user_id
         ticket.assigned_team = data.assigned_team
         if (
@@ -2790,6 +2811,55 @@ def update_ticket_task(
     return task
 
 
+@router.get("/{ticket_id}/work-timer", dependencies=[Depends(current_employee)])
+def ticket_work_timer(
+    ticket_id: int, db: Session = Depends(get_db), actor: User = Depends(current_user),
+) -> dict[str, object]:
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise NotFoundError()
+    ensure_ticket_access(db, actor, ticket)
+    current = running_session(db, actor.id)
+    now = server_now()
+    deadline = as_server_time(as_server_time(current.started_at).astimezone(UTC) + SESSION_LIMIT) if current is not None else None
+    status = db.get(TicketStatus, ticket.status_id)
+    ticket_type = db.get(TicketType, ticket.ticket_type_id)
+    change = (
+        db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket.id))
+        if ticket_type and ticket_type.code == "CHANGE_REQUEST" and ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE
+        else None
+    )
+    can_start = can_track_change_stage(ticket, change, actor) if change is not None else bool(
+        ticket.assigned_user_id == actor.id and status and status.code == "IN_PROGRESS"
+        and ticket_type and supports_work_timer(ticket_type.code, ticket.source_channel)
+        and (ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE or ticket.routing_status != "RETURNED")
+    )
+    return {
+        "can_start": can_start,
+        "running_ticket_id": current.ticket_id if current is not None and deadline and deadline > now else None,
+        "started_at": as_server_time(current.started_at) if current is not None and deadline and deadline > now else None,
+        "expires_at": deadline if deadline and deadline > now else None,
+    }
+
+
+@router.post("/{ticket_id}/work-timer/{action}", dependencies=[Depends(current_employee)])
+def change_ticket_work_timer(
+    ticket_id: int, action: Literal["start", "pause"], db: Session = Depends(get_db),
+    actor: User = Depends(current_user),
+) -> dict[str, object]:
+    lock_ticket_work(db, ticket_id)
+    state = ticket_work_timer(ticket_id, db, actor)
+    now = server_now()
+    if action == "start":
+        if not state["can_start"]:
+            raise ConflictError("WORK_TIMER_UNAVAILABLE", "The ticket assignment or workflow stage does not allow starting work.")
+        start_ticket_work(db, ticket_id, actor.id, now)
+    elif state["running_ticket_id"] == ticket_id:
+        pause_user_work(db, ticket_id, actor.id, now)
+    db.commit()
+    return ticket_work_timer(ticket_id, db, actor)
+
+
 def _validate_worklog(
     db: Session,
     *,
@@ -2800,9 +2870,10 @@ def _validate_worklog(
     task_id: int | None,
     exclude_id: int | None = None,
 ) -> int:
-    if ended_at <= started_at:
+    started_at, ended_at = as_server_time(started_at), as_server_time(ended_at)
+    if ended_at.astimezone(UTC) <= started_at.astimezone(UTC):
         raise ConflictError("INVALID_WORKLOG_RANGE", "Worklog end must be after its start.")
-    duration = int((ended_at - started_at).total_seconds() // 60)
+    duration = int((ended_at.astimezone(UTC) - started_at.astimezone(UTC)).total_seconds() // 60)
     if duration < 1:
         raise ConflictError(
             "INVALID_WORKLOG_DURATION", "Worklog duration must be at least one minute."
@@ -2858,6 +2929,7 @@ def create_ticket_worklog(
     ensure_ticket_access(db, actor, ticket)
     if actor.user_type != "EMPLOYEE":
         raise AuthorizationError("Only employees can record worklogs.")
+    lock_worklog_owner(db, actor.id)
     duration = _validate_worklog(
         db,
         ticket_id=ticket_id,
@@ -2872,7 +2944,9 @@ def create_ticket_worklog(
         duration_minutes=duration,
         status="DRAFT",
         version=1,
-        **data.model_dump(),
+        **data.model_dump(exclude={"started_at", "ended_at"}),
+        started_at=as_server_time(data.started_at),
+        ended_at=as_server_time(data.ended_at),
     )
     db.add(item)
     db.flush()
@@ -2908,13 +2982,20 @@ def update_ticket_worklog(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
-    if item.user_id != actor.id or item.status != "DRAFT":
-        raise AuthorizationError("Only the owner can edit a draft worklog.")
+    if item.user_id != actor.id or not (item.status == "DRAFT" or (item.is_automatic and item.status == "SUBMITTED")):
+        raise AuthorizationError("Only the owner can edit a draft or an automatic worklog awaiting approval.")
     if item.version != data.version:
         raise ConflictError("STALE_WORKLOG", "The worklog changed; refresh and retry.")
     changes = data.model_dump(exclude_unset=True, exclude={"version"})
+    lock_worklog_owner(db, item.user_id)
     started = changes.get("started_at", item.started_at)
     ended = changes.get("ended_at", item.ended_at)
+    if started is None or ended is None or ("notes" in changes and changes["notes"] is None):
+        raise ConflictError("INVALID_WORKLOG_RANGE", "Worklog start, end and notes are required.")
+    if "started_at" in changes:
+        changes["started_at"] = as_server_time(started)
+    if "ended_at" in changes:
+        changes["ended_at"] = as_server_time(ended)
     changes["duration_minutes"] = _validate_worklog(
         db,
         ticket_id=ticket_id,
@@ -2924,15 +3005,19 @@ def update_ticket_worklog(
         task_id=changes.get("task_id", item.task_id),
         exclude_id=item.id,
     )
-    for field, value in changes.items():
-        setattr(item, field, value)
-    item.version += 1
+    result = db.connection().execute(update(TicketWorklog).where(
+        TicketWorklog.id == item.id, TicketWorklog.version == data.version, TicketWorklog.status == item.status,
+    ).values(**changes, version=data.version + 1))
+    if result.rowcount != 1:
+        raise ConflictError("STALE_WORKLOG", "The worklog changed; refresh and retry.")
     db.add(
         AuditLog(
             actor_user_id=actor.id,
             entity_type="TicketWorklog",
             entity_id=str(item.id),
             action="ticket.worklog.updated",
+            old_values_json=json.dumps({field: getattr(item, field) for field in changes}, default=str),
+            new_values_json=json.dumps(changes, default=str),
         )
     )
     db.commit()
@@ -2960,8 +3045,11 @@ def submit_ticket_worklog(
     ensure_ticket_access(db, actor, ticket)
     if item.user_id != actor.id or item.status != "DRAFT":
         raise AuthorizationError("Only the owner can submit a draft worklog.")
-    item.status = "SUBMITTED"
-    item.version += 1
+    result = db.connection().execute(update(TicketWorklog).where(
+        TicketWorklog.id == item.id, TicketWorklog.status == "DRAFT", TicketWorklog.version == item.version,
+    ).values(status="SUBMITTED", version=item.version + 1))
+    if result.rowcount != 1:
+        raise ConflictError("STALE_WORKLOG", "The worklog changed; refresh and retry.")
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -3003,17 +3091,19 @@ def decide_ticket_worklog(
         )
     if not data.approved and not data.reason:
         raise ConflictError("WORKLOG_REJECTION_REASON_REQUIRED", "A rejection reason is required.")
-    item.status = "APPROVED" if data.approved else "REJECTED"
-    item.approved_by_user_id = actor.id
-    item.approved_at = server_now()
-    item.rejection_reason = None if data.approved else data.reason
-    item.version += 1
+    decision = "APPROVED" if data.approved else "REJECTED"
+    result = db.connection().execute(update(TicketWorklog).where(
+        TicketWorklog.id == item.id, TicketWorklog.status == "SUBMITTED", TicketWorklog.version == data.version,
+    ).values(status=decision, approved_by_user_id=actor.id, approved_at=server_now(),
+             rejection_reason=None if data.approved else data.reason, version=data.version + 1))
+    if result.rowcount != 1:
+        raise ConflictError("INVALID_WORKLOG_DECISION", "The worklog changed; refresh and review it again.")
     db.add(
         AuditLog(
             actor_user_id=actor.id,
             entity_type="TicketWorklog",
             entity_id=str(item.id),
-            action=f"ticket.worklog.{item.status.lower()}",
+            action=f"ticket.worklog.{decision.lower()}",
             reason=data.reason,
         )
     )
@@ -3668,6 +3758,8 @@ def create_shift_handover(
         )
     previous_assignee = ticket.assigned_user_id
     if data.reassign and recipient:
+        if previous_assignee != recipient.id:
+            pause_ticket_work(db, ticket.id, now)
         ticket.assigned_user_id = recipient.id
         db.add(
             TicketAssignmentHistory(
@@ -3827,6 +3919,8 @@ def assign_ticket(
         "assigned_user_id": ticket.assigned_user_id,
         "assigned_team": ticket.assigned_team,
     }
+    if ticket.assigned_user_id != data.assigned_user_id:
+        pause_ticket_work(db, ticket.id, server_now())
     ticket.assigned_user_id = data.assigned_user_id
     ticket.assigned_team = data.assigned_team
     current_status = db.get(TicketStatus, ticket.status_id)
@@ -4210,12 +4304,17 @@ def return_department_result(
     child = db.get(Ticket, ticket_id)
     if not child or child.escalation_parent_ticket_id is None:
         raise NotFoundError("Department help request does not exist.")
+    if child.source_channel == CHANGE_DEVELOPMENT_SOURCE:
+        lock_ticket_work(db, child.escalation_parent_ticket_id)
+        lock_ticket_work(db, child.id)
     parent = locked_ticket(db, child.escalation_parent_ticket_id)
     db.refresh(child)
     ensure_ticket_access(db, actor, child)
     if child.version != data.version:
         raise ConflictError("CONCURRENT_UPDATE", "The request was updated by another user.")
     now = server_now()
+    if child.source_channel == CHANGE_DEVELOPMENT_SOURCE:
+        submit_ticket_work(db, child.id, actor.id, now, work_category="DEVELOPMENT", stage="development")
     child.help_request_result = data.result.strip()
     child.routing_status = "RETURNED"
     child.returned_at = now

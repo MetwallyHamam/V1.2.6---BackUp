@@ -1,3 +1,5 @@
+from datetime import datetime, time, timedelta
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -7,9 +9,12 @@ from app.modules.clients.hierarchy import (
     get_scope_ids,
     is_descendant,
 )
-from app.modules.clients.models import ClientStatus
+from app.core.clock import server_timezone, server_today
+from app.modules.clients.models import Client, ClientStatus, ClientWorkActivity
+from app.modules.contracts.models import BusinessCalendar, Contract, ContractClientLink
 from app.modules.iam.models import AuditLog, User, UserClientScope
 from app.modules.iam.service import effective_permissions
+from app.modules.tickets.models import Ticket, TicketStatus, TicketType
 
 
 def _create(api, headers, status_id: int, code: str, name: str, parent_client_id: int | None = None):
@@ -20,6 +25,92 @@ def _create(api, headers, status_id: int, code: str, name: str, parent_client_id
     )
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def test_client_register_filters_contract_dates_and_linked_clients(client, admin_headers, database: Session):
+    status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    named = {
+        key: _create(client, admin_headers, status_id, f"CF-{key}", f"Contract filter {key}")["id"]
+        for key in ("direct", "linked", "none", "active")
+    }
+    database.get(Client, named["linked"]).is_active = False
+    today = server_today()
+    calendar = database.scalar(select(BusinessCalendar.id))
+    expired = Contract(
+        client_id=named["direct"], contract_number="CF-EXPIRED", name="Expired assignment",
+        start_date=today - timedelta(days=30), end_date=today - timedelta(days=1),
+        status="ACTIVE", calendar_id=calendar,
+    )
+    active = Contract(
+        client_id=named["active"], contract_number="CF-ACTIVE", name="Active assignment",
+        start_date=today, end_date=today + timedelta(days=30), status="ACTIVE", calendar_id=calendar,
+    )
+    database.add_all([expired, active])
+    database.flush()
+    database.add(ContractClientLink(contract_id=expired.id, client_id=named["linked"]))
+    database.commit()
+
+    for state, account, expected in (
+        ("EXPIRED", "ALL", {"direct", "linked"}),
+        ("EXPIRED", "INACTIVE", {"linked"}),
+        ("NONE", "ALL", {"none"}),
+        ("ACTIVE", "ALL", {"active"}),
+        ("EXPIRING_SOON", "ALL", {"active"}),
+    ):
+        result = client.get("/api/v1/clients/search-page", headers=admin_headers, params={
+            "search": "Contract filter", "contract_status": state, "account_status": account,
+        })
+        assert result.status_code == 200, result.text
+        assert {item["id"] for item in result.json()["items"]} == {named[key] for key in expected}
+        assert result.json()["total"] == len(expected)
+
+
+def test_client_register_filters_out_ticket_and_non_ticket_activity(client, admin_headers, database: Session):
+    status = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    named = {key: _create(client, admin_headers, status, f"IDLE-{key}", f"Activity filter {key}")["id"]
+             for key in ("ticket", "manual", "older", "empty")}
+    today = server_today()
+    start = today - timedelta(days=5)
+    owner = database.scalar(select(User.id).limit(1))
+    ticket_at = datetime.combine(start, time.min, tzinfo=server_timezone())
+    database.add(Ticket(
+        ticket_number="IDLE-FILTER-TEST", client_id=named["ticket"],
+        ticket_type_id=database.scalar(select(TicketType.id).limit(1)),
+        status_id=database.scalar(select(TicketStatus.id).limit(1)), created_by_user_id=owner,
+        impact="LOW", urgency="LOW", priority="P4", subject="Activity filter ticket",
+        description="Created on the first day of the filter.", created_at=ticket_at, last_activity_at=ticket_at,
+    ))
+    for key, day in (("manual", today), ("older", start - timedelta(days=1))):
+        database.add(ClientWorkActivity(
+            client_id=named[key], year=day.year, work_date=day, category="SUPPORT",
+            minutes=30, description="Manual work", source_key=f"idle-test-{key}", created_by_user_id=owner,
+        ))
+    database.commit()
+    endpoint = "/api/v1/clients/search-page"
+    result = client.get(endpoint, headers=admin_headers, params={
+        "search": "Activity filter", "no_activity_from": start.isoformat(), "no_activity_to": today.isoformat(), "limit": 1,
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()["total"] == 2
+    assert result.json()["items"][0]["id"] == named["empty"]
+    invalid = client.get(endpoint, headers=admin_headers, params={"no_activity_from": today.isoformat()})
+    assert invalid.status_code == 409
+
+
+def test_client_saved_view_lifecycle(client, admin_headers):
+    endpoint = "/api/v1/clients/saved-views"
+    payload = {"name": "Renewals", "filters": {"contract_status": "EXPIRING_SOON", "city_id": 1}}
+    created = client.post(endpoint, headers=admin_headers, json=payload)
+    assert created.status_code == 201, created.text
+    view_id = created.json()["id"]
+    assert created.json()["filters"] == payload["filters"]
+    assert client.post(endpoint, headers=admin_headers, json=payload).status_code == 409
+    payload = {"name": "Inactive accounts", "filters": {"account_status": "INACTIVE"}}
+    updated = client.put(f"{endpoint}/{view_id}", headers=admin_headers, json=payload)
+    assert updated.status_code == 200, updated.text
+    assert client.get(endpoint, headers=admin_headers).json() == [{"id": view_id, **payload}]
+    assert client.delete(f"{endpoint}/{view_id}", headers=admin_headers).status_code == 204
+    assert client.get(endpoint, headers=admin_headers).json() == []
 
 
 def test_hierarchy_traversal_endpoints_and_standalone_compatibility(client, admin_headers, database: Session) -> None:

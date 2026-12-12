@@ -5,11 +5,12 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0314_contract_template_defaults"
+EXPECTED_DATABASE_REVISION = "0316_ticket_work_sessions"
 REQUIRED_COLUMNS = {
+    "ticket_work_sessions": {"ticket_id", "user_id", "started_at", "ended_at"},
     "client_work_activities": {"client_id", "year", "work_date", "category", "minutes", "source_key"},
     "uat_test_attempts": {"work_minutes"},
-    "ticket_worklogs": {"work_category"},
+    "ticket_worklogs": {"work_category", "is_automatic"},
     "delivery_coverage_requests": {"scope_id", "contract_id", "status", "applied_effective_from"},
     "project_delivery_scopes": {"contract_id"},
     "project_wizard_drafts": {"owner_user_id", "version", "checkpoint"},

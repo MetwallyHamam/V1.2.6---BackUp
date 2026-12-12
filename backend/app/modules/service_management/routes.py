@@ -32,11 +32,15 @@ from app.modules.knowledge_base.models import (
     ArticleVersion,
 )
 from app.modules.notifications.models import EventOutbox, Notification
-from app.modules.notifications.ticket_creation import authorized_ticket_addresses, normalized_addresses
+from app.modules.notifications.ticket_creation import (
+    authorized_ticket_addresses,
+    normalized_addresses,
+)
 from app.modules.service_management.attachments import (
     problem_attachment_path,
     save_problem_attachment,
 )
+from app.modules.service_management.change_work import transition_change_work
 from app.modules.service_management.lifecycle import (
     CHANGE_TRANSITIONS,
     GUIDED_CHANGE_TRANSITIONS,
@@ -68,6 +72,12 @@ from app.modules.service_management.models import (
     ProblemTask,
     ProblemTicketLink,
 )
+from app.modules.ticket_flags.help import (
+    apply_development,
+    locked_ticket,
+    open_help_requests,
+    remove_development,
+)
 from app.modules.tickets.models import (
     RootCause,
     Ticket,
@@ -75,11 +85,15 @@ from app.modules.tickets.models import (
     TicketStatusHistory,
     TicketType,
 )
-from app.modules.tickets.service import CHANGE_DEVELOPMENT_SOURCE, complete_sla_clocks, visible_ticket_query
-from app.modules.ticket_flags.help import apply_development, locked_ticket, open_help_requests, remove_development
 from app.modules.tickets.schemas import TicketEscalation
-from app.modules.uat.models import UatCycle, UatCycleTest
+from app.modules.tickets.service import (
+    CHANGE_DEVELOPMENT_SOURCE,
+    complete_sla_clocks,
+    visible_ticket_query,
+)
+from app.modules.tickets.work_sessions import lock_ticket_work, submit_ticket_work
 from app.modules.tickets.workflow import allowed_transition_codes, authorize_transition_actor
+from app.modules.uat.models import UatCycle, UatCycleTest
 
 router = APIRouter(tags=["service management"])
 
@@ -1419,6 +1433,7 @@ def _record_guided_move(db: Session, ticket: Ticket, detail: ChangeRequestDetail
     previous = detail.change_status
     detail.change_status = status_code
     detail.version += 1
+    transition_change_work(db, ticket, detail, previous, actor, server_now())
     _synchronize_change_parent_ticket(db, ticket, status_code, actor, reason)
     db.add(ChangeRequestStatusHistory(change_request_id=detail.id, from_status=previous,
                                      to_status=status_code, reason=reason, changed_by_user_id=actor.id))
@@ -1496,6 +1511,7 @@ def move_guided_change(ticket_id: int, data: GuidedChangeMove, request: Request,
                        db: Session = Depends(get_db), actor: User = Depends(current_user)) -> ChangeRequestDetail:
     from app.modules.tickets.routes import _is_shared_support_assignee, create_department_help
 
+    lock_ticket_work(db, ticket_id)
     ticket, detail, child = _guided_records(db, actor, ticket_id, lock=True)
     _version(detail.version, data.version)
     if data.status not in _guided_targets(db, ticket, detail, child, actor):
@@ -1542,6 +1558,8 @@ def move_guided_change(ticket_id: int, data: GuidedChangeMove, request: Request,
         child.returned_at = server_now()
         child.returned_by_user_id = actor.id
         child.help_request_result = reason
+        lock_ticket_work(db, child.id)
+        submit_ticket_work(db, child.id, actor.id, server_now(), work_category="DEVELOPMENT", stage="development")
         _synchronize_change_parent_ticket(db, child, "COMPLETED", actor, reason)
         db.flush()
         remove_development(db, child, actor.id)
@@ -1561,7 +1579,9 @@ def synchronize_guided_uat_decision(db: Session, cycle: UatCycle, actor: User, d
     prefix = "CR-UAT-"
     if not cycle.code.startswith(prefix) or not cycle.code[len(prefix):].isdigit():
         return
-    ticket = locked_ticket(db, int(cycle.code[len(prefix):]))
+    ticket_id = int(cycle.code[len(prefix):])
+    lock_ticket_work(db, ticket_id)
+    ticket = locked_ticket(db, ticket_id)
     if ticket is None or ticket.client_id != cycle.client_id:
         raise ConflictError("CHANGE_UAT_TICKET_MISSING", "The Change Request for this UAT is unavailable.")
     detail = db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket.id))
@@ -1751,6 +1771,7 @@ def put_change(ticket_id: int, data: ChangeWrite, request: Request, db: Session 
 
 @router.post("/tickets/{ticket_id}/change-request/transition", response_model=ChangeRead)
 def transition_change(ticket_id: int, data: Transition, request: Request, db: Session = Depends(get_db), actor: User = Depends(require_permission("change_request.view"))) -> ChangeRequestDetail:
+    lock_ticket_work(db, ticket_id)
     ticket = _change_ticket(db, actor, ticket_id); row = db.scalar(select(ChangeRequestDetail).where(ChangeRequestDetail.ticket_id == ticket_id))
     if not row: raise NotFoundError("Structured Change Request details were not found.")
     _version(row.version, data.version); validate_transition(CHANGE_TRANSITIONS, row.change_status, data.status, data.reason)
@@ -1798,6 +1819,7 @@ def transition_change(ticket_id: int, data: Transition, request: Request, db: Se
         if not (row.validation_result or "").strip():
             raise ConflictError("CHANGE_VALIDATION_REQUIRED", "Validation results are required before completing the Change.")
     old = row.change_status; row.change_status = data.status; row.version += 1
+    transition_change_work(db, ticket, row, old, actor, server_now())
     _synchronize_change_parent_ticket(db, ticket, data.status, actor, data.reason)
     db.add(ChangeRequestStatusHistory(change_request_id=row.id, from_status=old, to_status=data.status, reason=data.reason, changed_by_user_id=actor.id))
     recipients = {ticket.created_by_user_id}

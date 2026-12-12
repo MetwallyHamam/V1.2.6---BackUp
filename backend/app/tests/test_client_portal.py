@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.clock import server_now
 from app.modules.clients.models import ClientStatus, ClientWorkActivity
 from app.modules.contracts.models import BusinessCalendar, SlaPolicy, SlaTarget
 from app.modules.iam.models import (
@@ -29,9 +30,16 @@ from app.modules.tickets.models import (
     TicketStatusHistory,
     TicketType,
     TicketWorklog,
+    TicketWorkSession,
 )
 from app.modules.tickets.satisfaction_tokens import decrypt_satisfaction_token
-from app.modules.uat.models import DeploymentPlan, DeploymentStep, UatCycle, UatCycleTest, UatTestAttempt
+from app.modules.uat.models import (
+    DeploymentPlan,
+    DeploymentStep,
+    UatCycle,
+    UatCycleTest,
+    UatTestAttempt,
+)
 from app.modules.work_assignments.models import WorkAssignment, WorkAssignmentClient
 
 
@@ -559,10 +567,16 @@ def test_guided_change_development_optional_uat_and_live_update(
     all_changes = client.get("/api/v1/portal/change-requests", headers=portal_headers).json()
     assert [item["id"] for item in all_changes["items"]] == [ticket_id]
 
+    database.add(TicketWorkSession(ticket_id=child_id, user_id=engineer.id, started_at=server_now() - timedelta(minutes=20)))
+    database.commit()
     options = {"reason": "Development finished.", "create_uat": create_uat}
     if create_uat:
         options["client_tester_id"] = tester.id
     assert move("UAT_APPROVAL", **options) == ("UAT_APPROVAL" if create_uat else "WAITING_FOR_DEPLOYMENT")
+    development_log = database.scalars(select(TicketWorklog).where(TicketWorklog.ticket_id == child_id)).one()
+    assert development_log.user_id == engineer.id
+    assert development_log.status == "SUBMITTED" and development_log.work_category == "DEVELOPMENT"
+    assert development_log.duration_minutes == 20
     if create_uat:
         cycle_id = state()["uat_cycle_id"]
         portal_cycle = client.get(f"/api/v1/portal/uat/cycles/{cycle_id}", headers=portal_headers)
@@ -587,7 +601,17 @@ def test_guided_change_development_optional_uat_and_live_update(
     else:
         assert state()["uat_cycle_id"] is None
 
+    timer = client.get(f"/api/v1/tickets/{ticket_id}/work-timer", headers=admin_headers).json()
+    assert timer["running_ticket_id"] is None and timer["can_start"]
+    started = client.post(f"/api/v1/tickets/{ticket_id}/work-timer/start", headers=admin_headers)
+    assert started.status_code == 200, started.text
+    deployment = database.scalars(select(TicketWorkSession).where(TicketWorkSession.ticket_id == ticket_id)).one()
+    deployment.started_at = server_now() - timedelta(minutes=10)
+    database.commit()
     assert move("CLOSED", reason="Deployment verified in production.") == "CLOSED"
+    deployment_log = database.scalars(select(TicketWorklog).where(TicketWorklog.ticket_id == ticket_id)).one()
+    assert deployment_log.status == "SUBMITTED" and deployment_log.work_category == "IMPLEMENTATION"
+    assert deployment_log.duration_minutes == 10
     link = client.post(f"/api/v1/tickets/{ticket_id}/live-update-link", headers=admin_headers)
     assert link.status_code == 200, link.text
     token = parse_qs(urlparse(link.json()["url"]).query)["token"][0]

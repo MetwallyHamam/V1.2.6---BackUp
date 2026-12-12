@@ -24,6 +24,16 @@ from app.db.base import Base, utc_now
 IdType = BigInteger().with_variant(Integer, "sqlite")
 
 
+class ClientSavedView(Base):
+    __tablename__ = "client_saved_views"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_client_saved_views_user_name"),)
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(Unicode(100))
+    filters_json: Mapped[str] = mapped_column(UnicodeText)
+
+
 class ClientWorkActivity(Base):
     __tablename__ = "client_work_activities"
     __table_args__ = (

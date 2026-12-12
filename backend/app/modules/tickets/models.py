@@ -538,6 +538,7 @@ class TicketWorklog(Base):
     work_category: Mapped[str | None] = mapped_column(String(20))
     notes: Mapped[str] = mapped_column(String(2000))
     status: Mapped[str] = mapped_column(String(20), default="DRAFT")
+    is_automatic: Mapped[bool] = mapped_column(Boolean, default=False)
     approved_by_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     rejection_reason: Mapped[str | None] = mapped_column(String(500))
@@ -546,6 +547,22 @@ class TicketWorklog(Base):
         DateTime(timezone=True), default=utc_now, onupdate=utc_now
     )
     version: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class TicketWorkSession(Base):
+    __tablename__ = "ticket_work_sessions"
+    __table_args__ = (
+        Index("ix_ticket_work_sessions_ticket", "ticket_id"),
+        Index(
+            "uq_ticket_work_sessions_running", "user_id", unique=True,
+            sqlite_where=text("ended_at IS NULL"), mssql_where=text("ended_at IS NULL"),
+        ),
+    )
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    ticket_id: Mapped[int] = mapped_column(IdType, ForeignKey("tickets.id", ondelete="CASCADE"))
+    user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class TicketChecklistItem(Base):

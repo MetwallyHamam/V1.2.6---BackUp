@@ -339,9 +339,17 @@ type Worklog = {
   work_category?: string | null;
   notes: string;
   status: string;
+  is_automatic?: boolean;
   approved_by_user_id?: number;
   rejection_reason?: string;
   version: number;
+};
+
+type WorkTimer = {
+  can_start: boolean;
+  running_ticket_id: number | null;
+  started_at: string | null;
+  expires_at: string | null;
 };
 
 function localWorklogDateTime(value?: string) {
@@ -576,6 +584,17 @@ export function TicketDetailPage() {
     queryKey: ["ticket-worklogs", id],
     queryFn: async () =>
       (await api.get<Worklog[]>(`/tickets/${id}/worklogs`)).data,
+  });
+  const workTimer = useQuery({
+    queryKey: ["ticket-work-timer", id],
+    queryFn: async () => (await api.get<WorkTimer>(`/tickets/${id}/work-timer`)).data,
+    enabled: user?.user_type === "EMPLOYEE" && Boolean(id),
+    refetchInterval: 15_000,
+  });
+  const timerRunningHere = workTimer.data?.running_ticket_id === Number(id);
+  const changeWorkTimer = useMutation({
+    mutationFn: (action: "start" | "pause") => api.post(`/tickets/${id}/work-timer/${action}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ticket-work-timer"] }),
   });
   const comments = useQuery({
     queryKey: ["ticket-comments", id],
@@ -963,6 +982,10 @@ export function TicketDetailPage() {
       setResolutionAttachments([]);
       setCreateKnowledgeArticle(false);
       setTransitionError("");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ticket-work-timer"] }),
+        queryClient.invalidateQueries({ queryKey: ["ticket-worklogs", id] }),
+      ]);
       await queryClient.invalidateQueries({ queryKey: ["ticket", id] });
       await queryClient.invalidateQueries({
         queryKey: ["ticket-timeline", id],
@@ -979,6 +1002,7 @@ export function TicketDetailPage() {
     onSuccess: async () => {
       setAssignmentDialog(false);
       setAssignmentError("");
+      await queryClient.invalidateQueries({ queryKey: ["ticket-work-timer"] });
       await queryClient.invalidateQueries({ queryKey: ["ticket", id] });
       await queryClient.invalidateQueries({
         queryKey: ["ticket-timeline", id],
@@ -1891,9 +1915,28 @@ export function TicketDetailPage() {
               </Button>
             )}
           </Stack>
+          {(workTimer.data?.can_start || timerRunningHere) && (
+            <Stack direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }} sx={{ my: 1 }}>
+              <Typography variant="body2" color="text.secondary">
+                {timerRunningHere && workTimer.data?.started_at
+                  ? `Tracking since ${new Date(workTimer.data.started_at).toLocaleTimeString(i18n.language)}. Sessions stop counting after two hours.`
+                  : "Start tracking when you begin work. Resolution submits tracked time for approval."}
+              </Typography>
+              <Button size="small" variant="outlined" disabled={changeWorkTimer.isPending}
+                onClick={() => changeWorkTimer.mutate(timerRunningHere ? "pause" : "start")}>
+                {timerRunningHere ? "Pause timer" : workTimer.data?.running_ticket_id ? "Switch timer to this ticket" : "Start timer"}
+              </Button>
+            </Stack>
+          )}
+          {changeWorkTimer.isError && <Alert severity="error">{apiErrorMessage(changeWorkTimer.error, "Could not update the work timer.")}</Alert>}
+          {decideWorklog.isError && <Alert severity="error" action={
+            <Button color="inherit" onClick={() => { decideWorklog.reset(); void worklogs.refetch(); }}>Refresh worklogs</Button>
+          }>{apiErrorMessage(decideWorklog.error, "Could not review the worklog.")}</Alert>}
           {worklogs.data?.length === 0 && (
             <Typography color="text.secondary">
-              {t("ticketDetail.noWorklogs")}
+              {user?.user_type === "EMPLOYEE" && ["RESOLVED", "CLOSED"].includes(currentStatus?.code ?? "")
+                ? "No time was recorded. Use Log work to enter the time you spent."
+                : t("ticketDetail.noWorklogs")}
             </Typography>
           )}
           {worklogs.data?.map((item) => (
@@ -1921,20 +1964,21 @@ export function TicketDetailPage() {
                     defaultValue: item.status,
                   })}
                 />
-                {item.user_id === user?.id && item.status === "DRAFT" && (
-                  <>
+                {item.is_automatic && <Chip size="small" variant="outlined" label="Tracked automatically" />}
+                {item.user_id === user?.id && (item.status === "DRAFT" || (item.is_automatic && item.status === "SUBMITTED")) && (
                     <Button size="small" onClick={() => {
                       createWorklog.reset();
                       setEditingWorklog(item);
                       setWorklogDialog(true);
-                    }}>Edit draft</Button>
+                    }}>{item.status === "DRAFT" ? "Edit draft" : "Edit submitted time"}</Button>
+                )}
+                {item.user_id === user?.id && item.status === "DRAFT" && (
                     <Button
                     size="small"
                     onClick={() => submitWorklog.mutate(item.id)}
                   >
                     {t("ticketDetail.submit")}
                     </Button>
-                  </>
                 )}
                 {(hasPermission("ticket.resolve.any") ||
                   hasPermission("configuration.manage")) &&
@@ -3755,14 +3799,16 @@ export function TicketDetailPage() {
             );
             createWorklog.mutate({
               task_id: values.task_id ? Number(values.task_id) : null,
-              started_at: new Date(String(values.started_at)).toISOString(),
-              ended_at: new Date(String(values.ended_at)).toISOString(),
+              ...(!editingWorklog || values.started_at !== localWorklogDateTime(editingWorklog.started_at)
+                ? { started_at: new Date(String(values.started_at)).toISOString() } : {}),
+              ...(!editingWorklog || values.ended_at !== localWorklogDateTime(editingWorklog.ended_at)
+                ? { ended_at: new Date(String(values.ended_at)).toISOString() } : {}),
               work_category: values.work_category || null,
               notes: String(values.notes).trim(),
             });
           }}
         >
-          <DialogTitle>{editingWorklog ? "Edit worklog draft" : t("ticketDetail.recordWork")}</DialogTitle>
+          <DialogTitle>{editingWorklog?.status === "SUBMITTED" ? "Edit submitted worklog" : editingWorklog ? "Edit worklog draft" : t("ticketDetail.recordWork")}</DialogTitle>
           <DialogContent>
             <TextField
               select

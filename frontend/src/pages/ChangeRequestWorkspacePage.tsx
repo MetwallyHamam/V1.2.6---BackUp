@@ -163,6 +163,19 @@ export function ChangeRequestWorkspacePage() {
     enabled: Number.isFinite(ticketId),
     retry: false,
   });
+  const timer = useQuery({
+    queryKey: ["ticket-work-timer", id],
+    enabled: Boolean(change.data) && user?.user_type === "EMPLOYEE",
+    queryFn: async ({ signal }) => (await api.get<{
+      can_start: boolean; running_ticket_id: number | null; started_at: string | null;
+    }>(`/tickets/${ticketId}/work-timer`, { signal })).data,
+    refetchInterval: 15_000,
+  });
+  const timerRunningHere = timer.data?.running_ticket_id === ticketId;
+  const changeTimer = useMutation({
+    mutationFn: (action: "start" | "pause") => api.post(`/tickets/${ticketId}/work-timer/${action}`),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["ticket-work-timer"] }),
+  });
   const approvals = useQuery({
     queryKey: ["change-request-approvals", ticketId],
     queryFn: async () =>
@@ -173,6 +186,8 @@ export function ChangeRequestWorkspacePage() {
   const pendingApproval = approvals.data?.find((item) => item.decision === "PENDING");
   const refresh = async () => {
     await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["ticket-work-timer"] }),
+      queryClient.invalidateQueries({ queryKey: ["ticket-worklogs", id] }),
       queryClient.invalidateQueries({ queryKey: ["change-request", ticketId] }),
       queryClient.invalidateQueries({
         queryKey: ["change-request-history", ticketId],
@@ -438,6 +453,14 @@ export function ChangeRequestWorkspacePage() {
             </Button>
           )}
           {guided && <GuidedChangeWorkflow ticketId={ticketId} compact />}
+          {(timer.data?.can_start || timerRunningHere) && (
+            <Button variant="outlined" disabled={changeTimer.isPending}
+              onClick={() => changeTimer.mutate(timerRunningHere ? "pause" : "start")}>
+              {timerRunningHere ? "Pause work timer"
+                : row.change_status === "WAITING_FOR_DEPLOYMENT" ? "Start deployment timer"
+                  : timer.data?.running_ticket_id ? "Switch work timer here" : "Start work timer"}
+            </Button>
+          )}
           {!guided && !!availableTransitions.length && (
             <Button
               variant="contained"
@@ -489,6 +512,10 @@ export function ChangeRequestWorkspacePage() {
               />
             </Stack>
           </Paper>
+          {timerRunningHere && timer.data?.started_at && <Alert severity="info">
+            Tracking since {new Date(timer.data.started_at).toLocaleTimeString()}. Moving to the next stage submits the recorded time for review.
+          </Alert>}
+          {changeTimer.isError && <Alert severity="error">{apiErrorMessage(changeTimer.error)}</Alert>}
           {!guided && <ChangeRequestApprovalsPanel
             ticketId={ticketId}
             changeVersion={row.version}

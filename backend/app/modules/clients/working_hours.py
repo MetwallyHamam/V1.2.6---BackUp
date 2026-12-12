@@ -17,6 +17,9 @@ from app.modules.work_assignments.models import WorkAssignment, WorkAssignmentCl
 
 MONTHLY_ALLOCATION_PREFIX = "monthly-allocation:"
 ALLOCATION_TICKET_SEPARATOR = ":ticket:"
+HISTORICAL_WORKLOG_PREFIXES = (
+    "Historical estimate from ", "Historical comparison estimate", "Historical draft estimate adjusted.",
+)
 WORKING_HOUR_SOURCES = {
     "TICKET_WORKLOGS": "Approved ticket and change request worklogs",
     "OPERATIONS": "Completed client operations",
@@ -89,6 +92,28 @@ def working_hours_for_period(
     if detail_category is not None or include_entries:
         result["entries"] = sorted(entries, key=lambda entry: entry["work_date"] or date.min, reverse=True)
     return result
+
+
+def pending_historical_worklogs(
+    db: Session, client_id: int, date_from: date, date_to: date,
+) -> dict[str, int]:
+    start = datetime.combine(date_from, time.min, server_timezone())
+    end = datetime.combine(date_to + timedelta(days=1), time.min, server_timezone())
+    rows = db.execute(select(
+        TicketWorklog.started_at, TicketWorklog.ended_at, TicketWorklog.duration_minutes,
+    ).select_from(TicketWorklog).join(Ticket, Ticket.id == TicketWorklog.ticket_id).where(
+        Ticket.client_id == client_id, TicketWorklog.status.in_(("DRAFT", "SUBMITTED")),
+        TicketWorklog.started_at < end, TicketWorklog.ended_at > start,
+        or_(*(TicketWorklog.notes.startswith(prefix) for prefix in HISTORICAL_WORKLOG_PREFIXES)),
+    ))
+    total = count = 0
+    for started, finished, minutes in rows:
+        if as_server_time(started) < start or as_server_time(finished) > end:
+            minutes = min(minutes, minutes_in_period(started, finished, start, end))
+        if minutes > 0:
+            count += 1
+            total += minutes
+    return {"minutes": total, "worklogs": count}
 
 
 def client_working_hours(db: Session, client_id: int, year: int, *,

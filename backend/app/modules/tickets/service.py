@@ -82,11 +82,20 @@ from app.modules.tickets.schemas import (
     TicketFilterRule,
     TicketTransition,
 )
+from app.modules.tickets.work_sessions import (
+    CHANGE_DEVELOPMENT_SOURCE as CHANGE_DEVELOPMENT_SOURCE,
+)
+from app.modules.tickets.work_sessions import (
+    lock_ticket_work,
+    pause_ticket_work,
+    start_ticket_work,
+    submit_ticket_work,
+    supports_work_timer,
+)
 from app.modules.tickets.workflow import validate_transition
 from app.modules.uat.models import UatDefectLink
 
 SLA_EXEMPT_TICKET_TYPE_CODES = {"CHANGE_REQUEST"}
-CHANGE_DEVELOPMENT_SOURCE = "CR_DEVELOPMENT"
 
 
 def ticket_type_uses_sla(ticket_type: TicketType | None) -> bool:
@@ -1978,13 +1987,14 @@ def transition_ticket(
     additional_permissions: set[str] | None = None,
     source: str = "UI",
 ) -> Ticket:
+    lock_ticket_work(db, ticket.id)
     refresh_pending_contract_entitlement(db, ticket, actor)
     if ticket.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(
             "TICKET_AWAITING_ENTITLEMENT_APPROVAL",
             "This ticket cannot progress until its contract exception is approved.",
         )
-    if ticket.version != data.version:
+    if ticket.version != data.version or db.scalar(select(Ticket.version).where(Ticket.id == ticket.id)) != data.version:
         raise ConflictError("CONCURRENT_UPDATE", "The ticket was updated by another user.")
     current = db.get(TicketStatus, ticket.status_id)
     target = db.scalar(select(TicketStatus).where(TicketStatus.code == data.to_status_code))
@@ -2094,6 +2104,17 @@ def transition_ticket(
                 )
             )
     now = server_now()
+    if target.code in {"RESOLVED", "CLOSED"}:
+        submit_ticket_work(
+            db, ticket.id, actor.id, now,
+            work_category="DEVELOPMENT" if ticket.source_channel == CHANGE_DEVELOPMENT_SOURCE else None,
+        )
+    elif target.code != "IN_PROGRESS":
+        pause_ticket_work(db, ticket.id, now)
+    elif current.code != "IN_PROGRESS" and ticket_type and supports_work_timer(ticket_type.code, ticket.source_channel) and (
+        actor.user_type == "EMPLOYEE" and ticket.assigned_user_id == actor.id
+    ):
+        start_ticket_work(db, ticket.id, actor.id, now)
     previous_id = ticket.status_id
     ticket.status_id = target.id
     ticket.version += 1
@@ -2644,6 +2665,8 @@ def synchronize_escalation_parent(
             source="ESCALATION_CHILD",
         )
     )
+    lock_ticket_work(db, parent.id)
+    submit_ticket_work(db, parent.id, attributed_user_id, now)
     parent.status_id = closed.id
     parent.resolution_summary = (
         child.resolution_summary or f"Completed through escalation child {child.ticket_number}."
@@ -2815,6 +2838,8 @@ def synchronize_escalation_children(
             to_status_code="CLOSED",
             source="ESCALATION_PARENT",
         )
+        lock_ticket_work(db, child.id)
+        submit_ticket_work(db, child.id, closing_actor.id, now)
         child.status_id = closed.id
         child.closed_at = now
         child.last_activity_at = now

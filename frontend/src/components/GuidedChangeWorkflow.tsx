@@ -60,6 +60,8 @@ export function GuidedChangeWorkflow({ ticketId, fromDevelopment = false, compac
         cache.invalidateQueries({ queryKey: ["change-request-history", ticketId] }),
         cache.invalidateQueries({ queryKey: ["change-requests"] }),
         cache.invalidateQueries({ queryKey: ["ticket"] }),
+        cache.invalidateQueries({ queryKey: ["ticket-work-timer"] }),
+        cache.invalidateQueries({ queryKey: ["ticket-worklogs"] }),
       ]);
     },
   });
