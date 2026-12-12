@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -55,6 +56,8 @@ class ContractRead(BaseModel):
     start_date: date
     end_date: date
     acceptance_date: date | None
+    delivery_date: date | None = None
+    project_manager_user_id: int | None = None
     source_template_id: int | None
     source_template_version: int | None
     renewal_notice_date: date | None
@@ -133,6 +136,13 @@ class ContractTemplateCoverageWrite(BaseModel):
     notes: str | None = Field(default=None, max_length=1000)
 
 
+class ContractTemplateVisit(BaseModel):
+    visit_type_id: int = Field(gt=0)
+    allowed_visits: int = Field(ge=1, le=1000)
+    recurrence: Literal["MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL", "CUSTOM"] = "ANNUAL"
+    default_duration_minutes: int = Field(default=120, ge=15, le=1440)
+
+
 class ContractTemplateWrite(BaseModel):
     code: str | None = Field(default=None, pattern="^[A-Z0-9_-]+$", min_length=2, max_length=50)
     name: str = Field(min_length=2, max_length=150)
@@ -142,6 +152,10 @@ class ContractTemplateWrite(BaseModel):
     calendar_id: int
     sla_policy_id: int | None = None
     default_duration_months: int = Field(default=12, ge=1, le=120)
+    default_acceptance_date: date | None = None
+    default_delivery_date: date | None = None
+    project_manager_user_id: int | None = Field(default=None, gt=0)
+    visit_defaults: list[ContractTemplateVisit] | None = Field(default=None, max_length=30)
     has_sla: bool = True
     ticket_catalog_visibility: str = Field(default="CONTRACT_ONLY", pattern="^(CONTRACT_ONLY|ALL_WITH_COVERAGE_STATUS)$")
     require_product_on_ticket: bool = True
@@ -183,7 +197,8 @@ class ContractTemplateTypeRead(ContractTemplateTypeWrite):
 class ContractFromTemplateWrite(BaseModel):
     template_id: int
     expected_template_version: int
-    acceptance_date: date
+    acceptance_date: date | None = None
+    delivery_date: date | None = None
     start_date: date | None = None
     duration_months: int | None = Field(default=None, ge=1, le=120)
     name: str | None = Field(default=None, min_length=2, max_length=200)
@@ -206,6 +221,10 @@ class ContractTemplatePreview(BaseModel):
     start_date: date
     end_date: date
     duration_months: int
+    default_acceptance_date: date | None = None
+    default_delivery_date: date | None = None
+    project_manager_user_id: int | None = None
+    visit_defaults: list[ContractTemplateVisit] | None = None
     contract_type_id: int | None
     calendar_id: int
     sla_policy_id: int | None

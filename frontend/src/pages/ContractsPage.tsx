@@ -63,6 +63,8 @@ type Contract = {
   name: string;
   status: string;
   start_date: string;
+  acceptance_date?: string | null;
+  delivery_date?: string | null;
   end_date: string;
   renewal_notice_date?: string;
   timezone: string;
@@ -1695,6 +1697,12 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                     {new Date(selected.end_date).toLocaleDateString(locale)} ·{" "}
                     <span dir="ltr">{selected.timezone}</span>
                   </Typography>
+                  {selected.acceptance_date && <Typography color="text.secondary">
+                    Acceptance date · {selected.acceptance_date}
+                  </Typography>}
+                  {selected.delivery_date && <Typography color="text.secondary">
+                    Delivery date · {selected.delivery_date}
+                  </Typography>}
                   <Typography sx={{ mt: 1 }}>
                     {selected.support_summary ||
                       t("contractsPage.noCoverageSummary")}

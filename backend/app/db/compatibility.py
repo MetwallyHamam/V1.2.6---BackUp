@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0313_investigation_activity"
+EXPECTED_DATABASE_REVISION = "0314_contract_template_defaults"
 REQUIRED_COLUMNS = {
     "client_work_activities": {"client_id", "year", "work_date", "category", "minutes", "source_key"},
     "uat_test_attempts": {"work_minutes"},
@@ -558,6 +558,8 @@ REQUIRED_COLUMNS = {
         "require_module_on_ticket",
         "require_service_on_ticket",
         "acceptance_date",
+        "delivery_date",
+        "project_manager_user_id",
         "source_template_id",
         "source_template_version",
         "onboarding_idempotency_key",
@@ -568,6 +570,10 @@ REQUIRED_COLUMNS = {
         "template_type",
         "calendar_id",
         "default_duration_months",
+        "default_acceptance_date",
+        "default_delivery_date",
+        "project_manager_user_id",
+        "visit_defaults",
         "is_default",
         "version",
         "require_product_on_ticket",

@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -89,6 +90,8 @@ class Contract(Base):
     start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date] = mapped_column(Date)
     acceptance_date: Mapped[date | None] = mapped_column(Date)
+    delivery_date: Mapped[date | None] = mapped_column(Date)
+    project_manager_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
     source_template_id: Mapped[int | None] = mapped_column(
         IdType, ForeignKey("contract_templates.id")
     )
@@ -185,6 +188,10 @@ class ContractTemplate(Base):
     calendar_id: Mapped[int] = mapped_column(IdType, ForeignKey("business_calendars.id"))
     sla_policy_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("sla_policies.id", use_alter=True))
     default_duration_months: Mapped[int] = mapped_column(Integer, default=12)
+    default_acceptance_date: Mapped[date | None] = mapped_column(Date)
+    default_delivery_date: Mapped[date | None] = mapped_column(Date)
+    project_manager_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    visit_defaults: Mapped[list[dict] | None] = mapped_column(JSON)
     has_sla: Mapped[bool] = mapped_column(Boolean, default=True)
     ticket_catalog_visibility: Mapped[str] = mapped_column(String(30), default="CONTRACT_ONLY")
     require_product_on_ticket: Mapped[bool] = mapped_column(Boolean, default=True)

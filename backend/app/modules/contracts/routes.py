@@ -93,6 +93,7 @@ from app.modules.contracts.schemas import (
     ContractTemplateTypeRead,
     ContractTemplateTypeWrite,
     ContractTemplateWrite,
+    ContractTemplateVisit,
     ContractTypeClientPage,
     ContractTypeDefaultsPreview,
     ContractTypeRead,
@@ -523,6 +524,10 @@ def template_preview(
         start_date=start,
         end_date=add_calendar_months(start, months) - timedelta(days=1),
         duration_months=months,
+        default_acceptance_date=item.default_acceptance_date,
+        default_delivery_date=item.default_delivery_date,
+        project_manager_user_id=item.project_manager_user_id,
+        visit_defaults=item.visit_defaults,
         contract_type_id=item.contract_type_id,
         calendar_id=item.calendar_id,
         sla_policy_id=item.sla_policy_id,
@@ -585,6 +590,7 @@ def validate_template(db: Session, data: ContractTemplateWrite) -> None:
     if data.contract_type_id and not db.get(ContractType, data.contract_type_id):
         raise NotFoundError("Contract type does not exist.")
     validate_contract_approval_group(db, data.approval_group_id)
+    validate_template_delivery_defaults(db, data.project_manager_user_id, data.visit_defaults)
     if data.has_sla and data.sla_policy_id and not sla_policy_ready(db, lock_sla_policy(db, data.sla_policy_id)):
         raise ConflictError("SLA_POLICY_NOT_READY", "The SLA policy needs active published targets.")
     for row in data.coverages:
@@ -599,6 +605,24 @@ def validate_template(db: Session, data: ContractTemplateWrite) -> None:
                 "INVALID_TEMPLATE_MODULE",
                 "Each template module must belong to its selected active product.",
             )
+        if row.service_id:
+            service = db.get(ServiceCatalogItem, row.service_id)
+            if service is None or not service.is_active:
+                raise ConflictError("INVALID_TEMPLATE_SERVICE", "Template services must be active.")
+
+
+def validate_template_delivery_defaults(db: Session, manager_id: int | None, visits: list | None) -> None:
+    if manager_id is not None:
+        manager = db.get(User, manager_id)
+        if manager is None or not manager.is_active or manager.user_type != "EMPLOYEE":
+            raise ConflictError("INVALID_PROJECT_MANAGER", "Select an active employee as project manager.")
+    visit_ids = [visit.visit_type_id for visit in visits or []]
+    if len(visit_ids) != len(set(visit_ids)):
+        raise ConflictError("DUPLICATE_TEMPLATE_VISIT_TYPE", "Each visit type can be configured once per template.")
+    if visit_ids and set(db.scalars(select(VisitType.id).where(
+        VisitType.id.in_(visit_ids), VisitType.is_active.in_([True]),
+    ))) != set(visit_ids):
+        raise ConflictError("INVALID_TEMPLATE_VISIT_TYPE", "Select active visit types.")
 
 
 @router.get("/contract-template-types", response_model=list[ContractTemplateTypeRead])
@@ -708,6 +732,16 @@ def list_contract_templates(
     )
 
 
+@router.get("/contract-templates/project-managers")
+def contract_template_project_managers(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("contract.template.manage")),
+) -> list[dict[str, object]]:
+    return [{"id": user.id, "name": user.full_name} for user in db.scalars(select(User).where(
+        User.is_active.in_([True]), User.user_type == "EMPLOYEE",
+    ).order_by(User.full_name, User.id))]
+
+
 @router.post("/contract-templates", response_model=ContractTemplateRead, status_code=201)
 def create_contract_template(
     data: ContractTemplateWrite,
@@ -715,6 +749,8 @@ def create_contract_template(
     actor: User = Depends(require_permission("contract.template.manage")),
 ) -> ContractTemplate:
     validate_template(db, data)
+    if data.visit_defaults and "visit.entitlement.manage" not in effective_permissions(db, actor).permissions:
+        raise AuthorizationError("Managing reusable visit allowances requires visit entitlement management permission.")
     values = data.model_dump(exclude={"coverages"})
     if data.is_default:
         db.query(ContractTemplate).update({ContractTemplate.is_default: False})
@@ -762,12 +798,20 @@ def update_contract_template(
     if not item:
         raise NotFoundError("Contract template does not exist.")
     validate_template(db, data)
+    if "visit_defaults" in data.model_fields_set and (data.visit_defaults or item.visit_defaults) and (
+        "visit.entitlement.manage" not in effective_permissions(db, actor).permissions
+    ):
+        raise AuthorizationError("Managing reusable visit allowances requires visit entitlement management permission.")
     old = {key: getattr(item, key) for key in data.model_dump(exclude={"coverages"})}
     if data.is_default:
         db.query(ContractTemplate).filter(ContractTemplate.id != item.id).update(
             {ContractTemplate.is_default: False}
         )
-    for key, value in data.model_dump(exclude={"coverages", "code"}).items():
+    fields = data.model_dump(exclude={"coverages", "code"})
+    for key in ("default_acceptance_date", "default_delivery_date", "project_manager_user_id", "visit_defaults"):
+        if key not in data.model_fields_set:
+            fields.pop(key, None)
+    for key, value in fields.items():
         setattr(item, key, value)
     replace_template_coverages(item, data.coverages)
     item.version += 1
@@ -808,6 +852,10 @@ def clone_contract_template(
         calendar_id=source.calendar_id,
         sla_policy_id=source.sla_policy_id,
         default_duration_months=source.default_duration_months,
+        default_acceptance_date=source.default_acceptance_date,
+        default_delivery_date=source.default_delivery_date,
+        project_manager_user_id=source.project_manager_user_id,
+        visit_defaults=source.visit_defaults,
         has_sla=source.has_sla,
         ticket_catalog_visibility=source.ticket_catalog_visibility,
         require_product_on_ticket=source.require_product_on_ticket,
@@ -2309,8 +2357,20 @@ def create_contract_from_template_record(
         select(Contract).where(Contract.onboarding_idempotency_key == data.idempotency_key)
     )
     if previous:
+        if previous.client_id != client.id or previous.source_template_id != item.id:
+            raise ConflictError("CONTRACT_TEMPLATE_REQUEST_CONFLICT", "This request key already belongs to a different assignment.")
         return previous
-    start = data.start_date or data.acceptance_date
+    acceptance = data.acceptance_date or item.default_acceptance_date
+    start = data.start_date or acceptance
+    if start is None:
+        raise ConflictError("CONTRACT_START_REQUIRED", "Enter an acceptance or contract start date.")
+    months = data.duration_months or item.default_duration_months
+    if start.year + (start.month - 1 + months) // 12 > 9999:
+        raise ConflictError("INVALID_CONTRACT_DATES", "The selected duration exceeds the supported date range.")
+    visits = [ContractTemplateVisit.model_validate(row) for row in item.visit_defaults or []]
+    validate_template_delivery_defaults(db, item.project_manager_user_id, visits)
+    if visits and "visit.entitlement.manage" not in effective_permissions(db, actor).permissions:
+        raise AuthorizationError("Creating contractual visit allowances requires visit entitlement management permission.")
     preview = template_preview(item, start, data.duration_months, data.name)
     contract = Contract(
         contract_number=data.contract_number or "PENDING",
@@ -2320,7 +2380,9 @@ def create_contract_from_template_record(
         status="ACTIVE",
         start_date=start,
         end_date=preview.end_date,
-        acceptance_date=data.acceptance_date,
+        acceptance_date=acceptance,
+        delivery_date=data.delivery_date or item.default_delivery_date,
+        project_manager_user_id=item.project_manager_user_id,
         timezone=client.timezone,
         calendar_id=item.calendar_id,
         sla_policy_id=item.sla_policy_id,
@@ -2394,6 +2456,16 @@ def create_contract_from_template_record(
             )
         )
     validate_warranty_service_activation(db, contract)
+    if visits:
+        from app.modules.visits.routes import _create_entitlement
+        from app.modules.visits.schemas import EntitlementCreate
+
+        for visit in visits:
+            _create_entitlement(EntitlementCreate(
+                contract_id=contract.id, client_id=client.id,
+                service_period_start=contract.start_date, service_period_end=contract.end_date,
+                **visit.model_dump(),
+            ), db, actor)
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -2539,7 +2611,7 @@ def create_client_contract_from_template(
         previous = db.scalar(
             select(Contract).where(Contract.onboarding_idempotency_key == data.idempotency_key)
         )
-        if previous:
+        if previous and previous.client_id == client.id and previous.source_template_id == item.id:
             return previous
         raise ConflictError(
             "DUPLICATE_CONTRACT", "The generated or selected contract number is already in use."
@@ -2571,6 +2643,7 @@ def save_contract_as_template(
         default_duration_months=max(
             1, round((contract.end_date - contract.start_date).days / 30.44)
         ),
+        project_manager_user_id=contract.project_manager_user_id,
         has_sla=contract.has_sla,
         ticket_catalog_visibility=contract.ticket_catalog_visibility,
         require_product_on_ticket=contract.require_product_on_ticket,
@@ -3802,6 +3875,7 @@ def create_warranty_service_draft(
         require_module_on_ticket=warranty.require_module_on_ticket,
         require_service_on_ticket=warranty.require_service_on_ticket,
     ), db, actor)
+    successor.project_manager_user_id = warranty.project_manager_user_id
     mappings = {
         source.id: create_contract_coverage_record(db, successor, request, actor).id
         for source, request in zip(source_rules, coverage_requests, strict=True)

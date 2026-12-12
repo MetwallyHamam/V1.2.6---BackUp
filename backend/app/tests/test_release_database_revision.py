@@ -102,7 +102,7 @@ def test_inquiry_and_development_flag_migration(database) -> None:
 def test_release_compatibility_matches_current_migration_head() -> None:
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
     assert scripts.get_current_head() == EXPECTED_DATABASE_REVISION
-    assert EXPECTED_DATABASE_REVISION == "0313_investigation_activity"
+    assert EXPECTED_DATABASE_REVISION == "0314_contract_template_defaults"
     assert "status" in REQUIRED_COLUMNS["delivery_coverage_requests"]
     assert "contract_id" in REQUIRED_COLUMNS["project_delivery_scopes"]
     assert "row_version" in REQUIRED_COLUMNS["company_projects"]

@@ -61,7 +61,7 @@ type CleanupFilter = 'ALL' | 'MISSING_REGION' | 'MISSING_ACCESS' | 'MISSING_BOTH
 type Country = {id:number;code:string;name:string;name_ar?:string;default_timezone?:string;is_active:boolean}
 type City = {id:number;country_id:number;code:string;name:string;name_ar?:string;is_active:boolean}
 type Department = { id: number; code: string; name: string; name_ar?: string; is_active: boolean }
-type ContractTemplate = { id: number; name: string; template_type: string; version: number; default_duration_months: number; is_default: boolean; is_active: boolean }
+type ContractTemplate = { id: number; name: string; template_type: string; version: number; default_duration_months: number; default_acceptance_date?: string | null; default_delivery_date?: string | null; visit_defaults?: unknown[] | null; is_default: boolean; is_active: boolean }
 type AccessDraft = { access_type: string; label: string; server_or_address: string; username: string; password: string; notes: string }
 const blankAccess = (): AccessDraft => ({ access_type: 'SERVER', label: '', server_or_address: '', username: '', password: '', notes: '' })
 
@@ -277,6 +277,7 @@ export function ClientsPage() {
         template_id: template.id,
         expected_template_version: template.version,
         acceptance_date: String(data.acceptance_date),
+        delivery_date: data.delivery_date || null,
         start_date: String(data.acceptance_date),
         duration_months: Number(data.duration_months || template.default_duration_months),
         name: String(data.name).trim(),
@@ -547,8 +548,9 @@ export function ClientsPage() {
                   {contractTemplates.data?.map(template => <MenuItem key={template.id} value={template.id}>{template.name}{template.is_default ? ` (${t('clients.default')})` : ''}</MenuItem>)}
                 </TextField>
                 <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                  <TextField name="acceptance_date" type="date" required label={t('clients.acceptanceDate')} defaultValue={serverDateInput()} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
-                  <TextField name="duration_months" type="number" required label={t('clients.durationMonths')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_duration_months ?? 12} inputProps={{ min: 1, max: 120 }} fullWidth />
+                  <TextField key={`acceptance-${selectedTemplateId}`} name="acceptance_date" type="date" required label={t('clients.acceptanceDate')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_acceptance_date ?? serverDateInput()} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
+                  <TextField key={`delivery-${selectedTemplateId}`} name="delivery_date" type="date" label="Delivery date" defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_delivery_date ?? ''} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
+                  <TextField key={`duration-${selectedTemplateId}`} name="duration_months" type="number" required label={t('clients.durationMonths')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_duration_months ?? 12} inputProps={{ min: 1, max: 120 }} fullWidth />
                 </Stack>
                 <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>{t('clients.contractNameHint')}</Typography>
               </>}
@@ -581,18 +583,19 @@ export function ClientsPage() {
           const data = Object.fromEntries(new FormData(event.currentTarget))
           const template = contractTemplates.data?.find(item => item.id === Number(data.template_id))
           if (!contractClient || !template) return
-          createExistingContract.mutate({ clientId: contractClient.id, body: { template_id: template.id, expected_template_version: template.version, acceptance_date: data.acceptance_date, start_date: data.acceptance_date, duration_months: Number(data.duration_months), name: String(data.name).trim() || contractClient.name, change_overrides: {}, idempotency_key: crypto.randomUUID() } })
+          createExistingContract.mutate({ clientId: contractClient.id, body: { template_id: template.id, expected_template_version: template.version, acceptance_date: data.acceptance_date, delivery_date: data.delivery_date || null, start_date: data.acceptance_date, duration_months: Number(data.duration_months), name: String(data.name).trim() || contractClient.name, change_overrides: {}, idempotency_key: crypto.randomUUID() } })
         }}>
           <DialogTitle>{t('clients.anotherContract', { name: contractClient?.name })}</DialogTitle>
           <DialogContent>
-            {createExistingContract.isError && <Alert severity="error" sx={{ mb: 2 }}>{t('clients.contractFailed')}</Alert>}
+            {createExistingContract.isError && <Alert severity="error" sx={{ mb: 2 }}>{apiErrorMessage(createExistingContract.error, t('clients.contractFailed'))}</Alert>}
             <TextField name="template_id" select required fullWidth margin="normal" label={t('clients.contractTemplate')} value={selectedTemplateId} onChange={event => setSelectedTemplateId(event.target.value)}>
               {contractTemplates.data?.map(template => <MenuItem key={template.id} value={template.id}>{template.name}{template.is_default ? ` (${t('clients.default')})` : ''}</MenuItem>)}
             </TextField>
             <TextField name="name" label={t('clients.contractName')} fullWidth margin="normal" defaultValue={contractClient?.name ?? ''} />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ mt: 1 }}>
-              <TextField name="acceptance_date" type="date" required label={t('clients.acceptanceDate')} defaultValue={serverDateInput()} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
-              <TextField name="duration_months" type="number" required label={t('clients.durationMonths')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_duration_months ?? 12} inputProps={{ min: 1, max: 120 }} fullWidth />
+              <TextField key={`acceptance-${selectedTemplateId}`} name="acceptance_date" type="date" required label={t('clients.acceptanceDate')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_acceptance_date ?? serverDateInput()} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
+              <TextField key={`delivery-${selectedTemplateId}`} name="delivery_date" type="date" label="Delivery date" defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_delivery_date ?? ''} slotProps={{ inputLabel: { shrink: true } }} fullWidth />
+                  <TextField key={`duration-${selectedTemplateId}`} name="duration_months" type="number" required label={t('clients.durationMonths')} defaultValue={contractTemplates.data?.find(item => item.id === Number(selectedTemplateId))?.default_duration_months ?? 12} inputProps={{ min: 1, max: 120 }} fullWidth />
             </Stack>
             <Alert severity="info" sx={{ mt: 2 }}>{t('clients.separateContract')}</Alert>
           </DialogContent>

@@ -4,11 +4,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.clients.models import Client, ClientDepartmentLink, ClientStatus
-from app.modules.contracts.models import BusinessCalendar, Contract, ContractTemplate
+from app.modules.clients.models import Client, ClientDepartmentLink, ClientStatus, Product, ProductModule, ServiceCatalogItem
+from app.modules.contracts.models import BusinessCalendar, Contract, ContractCoverage, ContractTemplate
 from app.modules.dashboards.models import SavedView
-from app.modules.iam.models import Department
+from app.modules.iam.models import Department, User
 from app.modules.project_handovers.models import HandoverSourceTemplate
+from app.modules.visits.models import ClientVisitEntitlement, VisitType
 
 
 def setup_catalog(database: Session) -> tuple[ClientStatus, Department, BusinessCalendar]:
@@ -57,6 +58,29 @@ def test_atomic_onboarding_generates_codes_and_snapshots_template(
 ) -> None:
     status, department, calendar = setup_catalog(database)
     template = create_template(client, admin_headers, calendar.id)
+    manager = database.scalar(select(User).where(User.username == "admin"))
+    visit_type = VisitType(code="TEMPLATE_VISIT", name="Template visit")
+    product = Product(code="TEMPLATE_PRODUCT", name="Template product")
+    service = ServiceCatalogItem(code="TEMPLATE_SERVICE", name="Template service")
+    database.add_all([visit_type, product, service])
+    database.flush()
+    module = ProductModule(product_id=product.id, code="TEMPLATE_MODULE", name="Template module")
+    database.add(module)
+    database.commit()
+    settings = {
+        **template, "project_manager_user_id": manager.id, "default_acceptance_date": "2026-08-22",
+        "default_delivery_date": "2026-08-20",
+        "visit_defaults": [{"visit_type_id": visit_type.id, "allowed_visits": 4, "recurrence": "QUARTERLY"}],
+        "coverages": [{"product_id": product.id, "product_module_id": module.id, "service_id": service.id}],
+    }
+    template_url = f"/api/v1/contract-templates/{template['id']}"
+    invalid = client.patch(template_url, headers=admin_headers, json={
+        **settings, "coverages": [{"product_module_id": module.id}],
+    })
+    assert invalid.status_code == 409, invalid.text
+    update = client.patch(template_url, headers=admin_headers, json=settings)
+    assert update.status_code == 200, update.text
+    template = update.json()
     accepted = date(2026, 8, 22)
     response = client.post(
         "/api/v1/clients/onboard",
@@ -73,7 +97,6 @@ def test_atomic_onboarding_generates_codes_and_snapshots_template(
             "contract": {
                 "template_id": template["id"],
                 "expected_template_version": template["version"],
-                "acceptance_date": accepted.isoformat(),
                 "idempotency_key": "onboard-template-client-001",
                 "change_overrides": {},
             },
@@ -92,6 +115,17 @@ def test_atomic_onboarding_generates_codes_and_snapshots_template(
     assert contract.end_date == date(2027, 8, 21)
     assert contract.source_template_id == template["id"]
     assert contract.source_template_version == template["version"]
+    assert contract.project_manager_user_id == manager.id
+    assert contract.delivery_date == date(2026, 8, 20)
+    coverage = database.scalars(select(ContractCoverage).where(ContractCoverage.contract_id == contract.id)).one()
+    assert (coverage.product_id, coverage.product_module_id, coverage.service_id) == (product.id, module.id, service.id)
+    entitlement = database.scalars(select(ClientVisitEntitlement).where(
+        ClientVisitEntitlement.contract_id == contract.id,
+    )).one()
+    assert (entitlement.visit_type_id, entitlement.allowed_visits, entitlement.recurrence) == (
+        visit_type.id, 4, "QUARTERLY",
+    )
+    assert (entitlement.service_period_start, entitlement.service_period_end) == (contract.start_date, contract.end_date)
 
     update = client.patch(
         f"/api/v1/contract-templates/{template['id']}",

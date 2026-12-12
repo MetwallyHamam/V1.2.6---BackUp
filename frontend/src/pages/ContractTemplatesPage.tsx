@@ -14,10 +14,10 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 
@@ -35,6 +35,12 @@ type Coverage = {
   is_covered: boolean;
   notes?: string;
 };
+type VisitDefault = {
+  visit_type_id: number;
+  allowed_visits: number;
+  recurrence: string;
+  default_duration_minutes: number;
+};
 type Template = {
   id: number;
   code: string;
@@ -45,6 +51,10 @@ type Template = {
   calendar_id: number;
   sla_policy_id?: number;
   default_duration_months: number;
+  default_acceptance_date?: string | null;
+  default_delivery_date?: string | null;
+  project_manager_user_id?: number | null;
+  visit_defaults?: VisitDefault[] | null;
   has_sla: boolean;
   ticket_catalog_visibility: string;
   require_product_on_ticket: boolean;
@@ -76,6 +86,7 @@ export function ContractTemplatesPage({
     [open, setOpen] = useState(false),
     [editing, setEditing] = useState<Template | null>(null),
     [coverage, setCoverage] = useState<Coverage[]>([]),
+    [visits, setVisits] = useState<VisitDefault[]>([]),
     [error, setError] = useState(""),
     [dirty, setDirty] = useState(false);
   const rows = useQuery({
@@ -131,6 +142,25 @@ export function ContractTemplatesPage({
         name: getLocalizedName(x, i18n.language),
       })),
   });
+  const selectedProducts = [...new Set(coverage.flatMap(row => row.product_id ? [row.product_id] : []))];
+  const moduleQueries = useQueries({
+    queries: selectedProducts.map(id => ({
+      queryKey: ["contract-template-modules", id],
+      queryFn: async ({ signal }: { signal: AbortSignal }) => (await api.get<Catalog[]>(`/products/${id}/modules`, { signal })).data,
+      enabled: open,
+    })),
+  });
+  const modulesByProduct = new Map(selectedProducts.map((id, index) => [id, moduleQueries[index]]));
+  const managers = useQuery({
+    queryKey: ["contract-template-project-managers"],
+    queryFn: async () => (await api.get<Catalog[]>("/contract-templates/project-managers")).data,
+    enabled: open,
+  });
+  const visitTypes = useQuery({
+    queryKey: ["contract-template-visit-types"],
+    queryFn: async () => (await api.get<Catalog[]>("/visits/types")).data,
+    enabled: open && hasPermission("visit.entitlement.view") && hasPermission("visit.entitlement.manage"),
+  });
   const save = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
       editing
@@ -144,7 +174,7 @@ export function ContractTemplatesPage({
       setError("");
       await qc.invalidateQueries({ queryKey: ["contract-templates"] });
     },
-    onError: () => setError("saveFailed"),
+    onError: error => setError(apiErrorMessage(error, t("contractTemplates.saveFailed"))),
   });
   const makeDefault = useMutation({
     mutationFn: async (id: number) =>
@@ -173,6 +203,7 @@ export function ContractTemplatesPage({
   function show(row?: Template) {
     setEditing(row ?? null);
     setCoverage(row?.coverages ?? []);
+    setVisits(row?.visit_defaults ?? []);
     setError("");
     setDirty(false);
     setOpen(true);
@@ -188,6 +219,10 @@ export function ContractTemplatesPage({
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const v = Object.fromEntries(new FormData(event.currentTarget));
+    if (visits.some(visit => !visit.visit_type_id)) {
+      setError("Choose a visit type for each allowance.");
+      return;
+    }
     save.mutate({
       code: editing?.code ?? null,
       name: v.name,
@@ -197,6 +232,10 @@ export function ContractTemplatesPage({
       calendar_id: Number(v.calendar_id),
       sla_policy_id: v.sla_policy_id ? Number(v.sla_policy_id) : null,
       default_duration_months: Number(v.default_duration_months),
+      default_acceptance_date: v.default_acceptance_date || null,
+      default_delivery_date: v.default_delivery_date || null,
+      ...(managers.isSuccess ? { project_manager_user_id: v.project_manager_user_id ? Number(v.project_manager_user_id) : null } : {}),
+      ...(hasPermission("visit.entitlement.manage") ? { visit_defaults: visits } : {}),
       has_sla: v.has_sla === "on",
       ticket_catalog_visibility: "CONTRACT_ONLY",
       require_product_on_ticket: v.require_product_on_ticket === "on",
@@ -220,6 +259,10 @@ export function ContractTemplatesPage({
       is_active: v.is_active === "on",
       coverages: coverage,
     });
+  }
+  function updateVisit(index: number, fields: Partial<VisitDefault>) {
+    setDirty(true);
+    setVisits(current => current.map((visit, i) => i === index ? { ...visit, ...fields } : visit));
   }
   return (
     <Stack spacing={2}>
@@ -317,7 +360,7 @@ export function ContractTemplatesPage({
           </DialogTitle>
           <DialogContent>
             {error && (
-              <Alert severity="error">{t(`contractTemplates.${error}`)}</Alert>
+              <Alert severity="error">{error}</Alert>
             )}
             <Stack spacing={1.5} mt={1}>
               {editing && (
@@ -439,7 +482,7 @@ export function ContractTemplatesPage({
                 />
               </Stack>
               <Stack direction={{ xs: "column", md: "row" }} gap={1}>
-                <TextField select name="coverage_validation_level" label={t("contractsPage.coverageValidationLevel")} defaultValue={editing?.coverage_validation_level??"PRODUCT"} fullWidth>
+                <TextField select name="coverage_validation_level" label={t("contractsPage.coverageValidationLevel")} defaultValue={editing?.coverage_validation_level ?? "FULL"} fullWidth>
                   <MenuItem value="CONTRACT">{t("contractsPage.validationContract")}</MenuItem>
                   <MenuItem value="PRODUCT">{t("contractsPage.validationProduct")}</MenuItem>
                   <MenuItem value="PRODUCT_MODULE">{t("contractsPage.validationProductModule")}</MenuItem>
@@ -530,6 +573,24 @@ export function ContractTemplatesPage({
               <Typography variant="h6">
                 {t("contractTemplates.coverage")}
               </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Add a coverage row for each product, module, or service combination.
+              </Typography>
+              <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+                <TextField name="default_acceptance_date" type="date" label="Default acceptance date" fullWidth
+                  defaultValue={editing?.default_acceptance_date ?? ""} slotProps={{ inputLabel: { shrink: true } }} />
+                <TextField name="default_delivery_date" type="date" label="Default delivery date" fullWidth
+                  defaultValue={editing?.default_delivery_date ?? ""} slotProps={{ inputLabel: { shrink: true } }} />
+                <TextField name="project_manager_user_id" select label="Project manager" fullWidth
+                  disabled={!managers.isSuccess} defaultValue={editing?.project_manager_user_id ?? ""}>
+                  <MenuItem value="">Unassigned</MenuItem>
+                  {editing?.project_manager_user_id && !managers.data?.some(item => item.id === editing.project_manager_user_id) &&
+                    <MenuItem value={editing.project_manager_user_id} disabled>Existing manager</MenuItem>}
+                  {managers.data?.map(item => <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
+                </TextField>
+              </Stack>
+              {(managers.isError || visitTypes.isError || moduleQueries.some(query => query.isError)) &&
+                <Alert severity="warning">Some template options could not be loaded.</Alert>}
               {coverage.map((row, i) => (
                 <Stack key={i} direction={{ xs: "column", md: "row" }} gap={1}>
                   <TextField
@@ -561,6 +622,19 @@ export function ContractTemplatesPage({
                       </MenuItem>
                     ))}
                   </TextField>
+                  <TextField select label="Module" fullWidth value={row.product_module_id ?? ""}
+                    disabled={!row.product_id || !modulesByProduct.get(row.product_id)?.isSuccess}
+                    onChange={e => {
+                      setDirty(true);
+                      setCoverage(current => current.map((item, index) => index === i
+                        ? { ...item, product_module_id: Number(e.target.value) || undefined } : item));
+                    }}>
+                    <MenuItem value="">All modules</MenuItem>
+                    {row.product_module_id && !modulesByProduct.get(row.product_id ?? 0)?.data?.some(item => item.id === row.product_module_id) &&
+                      <MenuItem value={row.product_module_id} disabled>Existing module</MenuItem>}
+                    {modulesByProduct.get(row.product_id ?? 0)?.data?.map(item =>
+                      <MenuItem key={item.id} value={item.id}>{getLocalizedName(item, i18n.language)}</MenuItem>)}
+                  </TextField>
                   <TextField
                     select
                     label={t("contractTemplates.service")}
@@ -583,7 +657,7 @@ export function ContractTemplatesPage({
                     <MenuItem value="">
                       {t("contractTemplates.anyService")}
                     </MenuItem>
-                    {services.data?.map((x) => (
+                    {services.data?.filter(x => x.is_active !== false).map((x) => (
                       <MenuItem key={x.id} value={x.id}>
                         {x.name}
                       </MenuItem>
@@ -600,6 +674,38 @@ export function ContractTemplatesPage({
                   </Button>
                 </Stack>
               ))}
+              {hasPermission("visit.entitlement.manage") && <>
+                <Typography variant="h6">Visit allowances</Typography>
+                {visits.map((visit, index) => (
+                  <Stack key={index} direction={{ xs: "column", md: "row" }} gap={1}>
+                    <TextField select label="Visit type" fullWidth value={visit.visit_type_id || ""}
+                      onChange={event => updateVisit(index, { visit_type_id: Number(event.target.value) })}>
+                      <MenuItem value="" disabled>Choose a visit type</MenuItem>
+                      {visitTypes.data?.filter(item => item.is_active !== false).map(item =>
+                        <MenuItem key={item.id} value={item.id}>{item.name}</MenuItem>)}
+                    </TextField>
+                    <TextField type="number" label="Allowed visits" fullWidth required value={visit.allowed_visits}
+                      slotProps={{ htmlInput: { min: 1, max: 1000 } }}
+                      onChange={event => updateVisit(index, { allowed_visits: Number(event.target.value) })} />
+                    <TextField select label="Recurrence" fullWidth value={visit.recurrence}
+                      onChange={event => updateVisit(index, { recurrence: event.target.value })}>
+                      {["MONTHLY", "QUARTERLY", "SEMIANNUAL", "ANNUAL", "CUSTOM"].map(value =>
+                        <MenuItem key={value} value={value}>{value}</MenuItem>)}
+                    </TextField>
+                    <TextField type="number" label="Minutes per visit" fullWidth required value={visit.default_duration_minutes}
+                      slotProps={{ htmlInput: { min: 15, max: 1440 } }}
+                      onChange={event => updateVisit(index, { default_duration_minutes: Number(event.target.value) })} />
+                    <Button color="error" onClick={() => {
+                      setDirty(true);
+                      setVisits(current => current.filter((_, i) => i !== index));
+                    }}>Remove visit</Button>
+                  </Stack>
+                ))}
+                <Button sx={{ alignSelf: "flex-start" }} disabled={!visitTypes.isSuccess || visits.length >= 30} onClick={() => {
+                  setDirty(true);
+                  setVisits(current => [...current, { visit_type_id: 0, allowed_visits: 1, recurrence: "ANNUAL", default_duration_minutes: 120 }]);
+                }}>Add visit allowance</Button>
+              </>}
               <Button
                 onClick={() => {
                   setDirty(true);
