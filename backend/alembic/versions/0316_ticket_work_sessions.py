@@ -38,4 +38,4 @@ def downgrade() -> None:
         raise RuntimeError("Preserve tracked work sessions and automatic worklogs before downgrading.")
     op.drop_table("ticket_work_sessions")
     with op.batch_alter_table("ticket_worklogs") as batch:
-        batch.drop_column("is_automatic")
+        batch.drop_column("is_automatic", mssql_drop_default=True)
