@@ -854,6 +854,43 @@
     "searchHint": "ابحث برقم التذكرة أو موضوعها."
   },
   "projectHandovers": {
+    "deleteHandover": "حذف التسليم",
+    "deleteConfirmation": "هل تريد حذف {{project}} ({{name}})؟ سيُحذف التسليم والتعليقات والمرفقات نهائيًا.",
+    "deleteFailed": "تعذر حذف التسليم.",
+    "deleted": "تم حذف تسليم المشروع.",
+    "list": {
+      "project": "المشروع / العميل",
+      "search": "البحث في المشروعات",
+      "allStatuses": "كل الحالات",
+      "allClients": "كل العملاء",
+      "dateFilters": "تصفية حسب التاريخ",
+      "activeDateFilters": "تصفية حسب التاريخ ({{count}})",
+      "clearFilters": "مسح عوامل التصفية",
+      "editNamed": "تعديل المشروع {{project}}",
+      "attention": {
+        "filter": "يحتاج إلى متابعة",
+        "temporaryClient": "عميل مؤقت",
+        "onHold": "معلق",
+        "pendingPoints": "بنود تسليم مفتوحة",
+        "missingDates": "تاريخ التسليم أو القبول مفقود",
+        "warrantyExpired": "الضمان منتهٍ",
+        "warrantySoon": "الضمان ينتهي خلال 30 يومًا"
+      },
+      "dates": {
+        "delivery": "التسليم",
+        "acceptance": "القبول",
+        "warrantyEnd": "انتهاء الضمان",
+        "creation": "الإنشاء"
+      },
+      "from": "{{date}} من",
+      "to": "{{date}} إلى",
+      "invalidRange": "يجب أن يكون تاريخ النهاية في تاريخ البداية أو بعده.",
+      "results": "عدد المشروعات: {{count}}",
+      "noMatches": "لا توجد مشروعات تطابق عوامل التصفية.",
+      "rowsPerPage": "الصفوف في الصفحة",
+      "pageRange": "{{from}}–{{to}} من {{count}}",
+      "pages": { "first": "الصفحة الأولى", "previous": "الصفحة السابقة", "next": "الصفحة التالية", "last": "الصفحة الأخيرة" }
+    },
     "uploadFailed": "تعذر إرفاق المستند.",
     "scopeDeliverySummary": "تم تسليم {{delivered}} من {{total}} عناصر النطاق",
     "selectProduct": "اختر منتجاً",
@@ -2228,6 +2265,9 @@
     }
   },
   "clients": {
+    "exportClients": "تصدير العملاء المطابقين",
+    "exportSelected": "تصدير العملاء المحددين",
+    "exportFailed": "تعذر تصدير بيانات العملاء.",
     "filters": "عوامل التصفية",
     "resetFilters": "إعادة ضبط التصفية",
     "profileCleanup": "اكتمال ملف العميل",

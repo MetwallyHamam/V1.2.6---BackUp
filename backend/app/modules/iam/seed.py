@@ -340,6 +340,7 @@ PERMISSIONS = [
     "project_handover.view",
     "project_handover.manage",
     "project_handover.edit_pending",
+    "project_handover.delete",
     "project_handover.client.lookup",
     "project_handover.client.create",
     "project_handover.contact.create",
@@ -948,7 +949,7 @@ def seed(db: Session) -> None:
                 code=code,
                 module=code.split(".")[0],
                 description=TICKET_REPORT_ACTIONS.get(code, code.replace(".", " ").title()),
-                is_high_risk=code in TICKET_REPORT_ACTIONS or code in {"user.manage", "profile.manage", "configuration.manage", "data_migration.manage", "permission.grant.in_context"},
+                is_high_risk=code in TICKET_REPORT_ACTIONS or code in {"user.manage", "profile.manage", "configuration.manage", "data_migration.manage", "permission.grant.in_context", "project_handover.delete"},
             )
             db.add(permission)
             db.flush()

@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.modules.clients.models import Client, ClientDepartmentLink, ClientStatus, Product, ProductModule, ServiceCatalogItem
 from app.modules.contracts.models import BusinessCalendar, Contract, ContractCoverage, ContractTemplate
 from app.modules.dashboards.models import SavedView
-from app.modules.iam.models import Department, User
+from app.modules.iam.models import AuditLog, Department, Permission, Profile, ProfilePermission, User
 from app.modules.project_handovers.models import HandoverSourceTemplate
 from app.modules.visits.models import ClientVisitEntitlement, VisitType
 
@@ -312,19 +312,51 @@ def test_delivery_project_number_is_generated_automatically(
         },
     )
     assert finalized.status_code == 200, finalized.text
+    corrected = client.patch(
+        f"/api/v1/project-handovers/{handover.json()['id']}",
+        headers=admin_headers,
+        json={
+            "project_name": "Corrected Delivery",
+            "client_id": created_client.json()["id"],
+            "notes": "Corrected delivery notes",
+        },
+    )
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["project_name"] == "Corrected Delivery"
+    assert corrected.json()["notes"] == "Corrected delivery notes"
+    assert corrected.json()["current_status"] == "DELIVERED"
     locked = client.patch(
         f"/api/v1/project-handovers/{handover.json()['id']}",
         headers=admin_headers,
         json={
-            "project_name": "Forbidden Final Edit",
+            "project_name": "Forbidden Reopen",
             "client_id": created_client.json()["id"],
             "recipient_user_ids": [],
-            "current_status": "DELIVERED",
+            "current_status": "DRAFT",
             "products": [],
         },
     )
     assert locked.status_code == 409
     assert locked.json()["error"]["code"] == "HANDOVER_FINALIZED"
+
+    path = f"/api/v1/project-handovers/{handover.json()['id']}"
+    permission_id = database.scalar(select(Permission.id).where(Permission.code == "project_handover.delete"))
+    profile_id = database.scalar(select(Profile.id).where(Profile.code == "ADMINISTRATOR"))
+    database.delete(database.get(ProfilePermission, (profile_id, permission_id)))
+    database.commit()
+    assert client.delete(path, headers=admin_headers).status_code == 403
+    assert client.get(path, headers=admin_headers).status_code == 200
+
+    database.add(ProfilePermission(profile_id=profile_id, permission_id=permission_id))
+    database.commit()
+    assert client.delete(path, headers=admin_headers).status_code == 204
+    assert client.get(path, headers=admin_headers).status_code == 404
+    assert database.get(Client, created_client.json()["id"]) is not None
+    assert database.scalar(select(AuditLog.id).where(
+        AuditLog.entity_type == "ProjectHandover",
+        AuditLog.entity_id == str(handover.json()["id"]),
+        AuditLog.action == "project_handover.deleted",
+    )) is not None
 
 
 def test_project_handover_keeps_multiple_template_versions(

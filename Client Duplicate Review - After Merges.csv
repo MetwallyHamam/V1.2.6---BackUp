@@ -1,0 +1,22 @@
+﻿Group,Match type,Name similarity,Client ID,Client code,Client name,Active,Account,Organization,Parent client ID,Country,Tickets,Contracts,Project handovers,Company projects,Branches,Total linked records,Linked records by table,Department setup links,Profile details present,Suggested keeper ID,Review
+1,Same normalized name,1.0,366,55,Seha Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,353,0,0,0,0,383,tickets: 353 | contacts: 17 | contact_client_links: 8 | client_access_credentials: 2 | client_locations: 2 | contract_client_links: 1,,No,,Confirm these are the same client
+1,Same normalized name,1.0,428,55-2,Seha Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,429,55-3,Seha Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,431,55-4,Seha Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,432,55-5,Seha Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,433,55-6,Seha Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,438,55-7,Seha Scan,No,,,,,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,439,55-8,Seha Scan,No,,,,,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+1,Same normalized name,1.0,445,55-9,Seha Scan,No,,,,,0,0,0,0,0,1,contacts: 1,,Yes,,Confirm these are the same client
+2,Same normalized name,1.0,435,CLI-000435,Project X,Yes,MILLENSYS EG SUPPORT,Implementation Department,,,0,0,0,0,1,1,branches: 1,,No,,Confirm these are the same client
+2,Same normalized name,1.0,436,CLI-000436,Project X,Yes,MILLENSYS EG SUPPORT,Support Department,,,0,0,0,0,1,1,branches: 1,,No,,Confirm these are the same client
+3,Similar name,0.96,263,440,Tiba Hospital,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,2,0,0,0,1,8,client_access_credentials: 2 | tickets: 2 | branches: 1 | client_locations: 1 | contacts: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+3,Similar name,0.96,174,34,Taiba Hospital,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,2,client_locations: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+4,Similar name,0.952,110,273,Al Hayat Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,55,0,0,0,0,67,tickets: 55 | contacts: 9 | client_access_credentials: 1 | client_locations: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+4,Similar name,0.952,311,49,Alhaya Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,1,0,0,6,contacts: 3 | client_locations: 1 | contract_client_links: 1 | project_handovers: 1,,No,,Confirm these are the same client
+5,Similar name,0.941,381,65,Mega Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,464,0,0,0,6,494,tickets: 464 | client_access_credentials: 12 | contacts: 10 | branches: 6 | client_locations: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+5,Similar name,0.941,156,322,Omega Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,7,0,0,0,2,18,tickets: 7 | client_access_credentials: 6 | branches: 2 | client_locations: 1 | contacts: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+6,Similar name,0.903,337,516,Sakhaa Hospital,Yes,MILLENSYS EG SUPPORT,Support Department,,,30,0,0,0,1,37,tickets: 30 | client_access_credentials: 2 | contacts: 2 | branches: 1 | contact_client_links: 1 | contract_client_links: 1,,No,,Confirm these are the same client
+6,Similar name,0.903,290,470,Sakhaa hospital -imp-,No,MILLENSYS EG SUPPORT,Support Department,,,0,0,0,0,0,1,contacts: 1,,No,,Confirm these are the same client
+7,Similar name,0.9,336,514,Al Barq Scan,Yes,MILLENSYS EG SUPPORT,Support Department,,EG,111,0,1,0,0,124,tickets: 111 | contacts: 6 | client_access_credentials: 2 | client_locations: 2 | contact_client_links: 1 | contract_client_links: 1 | project_handovers: 1,,No,,Confirm these are the same client
+7,Similar name,0.9,205,370,El-Barq Scan,No,MILLENSYS EG SUPPORT,Support Department,,EG,0,0,0,0,0,1,contacts: 1,,No,,Confirm these are the same client

@@ -854,6 +854,45 @@
     "searchHint": "Search by ticket number or subject."
   },
   "projectHandovers": {
+    "deleteHandover": "Delete handover",
+    "deleteConfirmation": "Delete {{project}} ({{name}})? This permanently removes the handover, comments, and attachments.",
+    "deleteFailed": "The handover could not be deleted.",
+    "deleted": "Project handover deleted.",
+    "list": {
+      "project": "Project / client",
+      "search": "Search projects",
+      "allStatuses": "All statuses",
+      "allClients": "All clients",
+      "dateFilters": "Date filters",
+      "activeDateFilters_one": "{{count}} date filter",
+      "activeDateFilters_other": "{{count}} date filters",
+      "clearFilters": "Clear filters",
+      "editNamed": "Edit project {{project}}",
+      "attention": {
+        "filter": "Needs attention",
+        "temporaryClient": "Temporary client",
+        "onHold": "On hold",
+        "pendingPoints": "Open handover items",
+        "missingDates": "Missing delivery or acceptance date",
+        "warrantyExpired": "Warranty expired",
+        "warrantySoon": "Warranty expires within 30 days"
+      },
+      "dates": {
+        "delivery": "Delivery",
+        "acceptance": "Acceptance",
+        "warrantyEnd": "Warranty expiry",
+        "creation": "Created"
+      },
+      "from": "{{date}} from",
+      "to": "{{date}} to",
+      "invalidRange": "The end date must be on or after the start date.",
+      "results_one": "{{count}} project",
+      "results_other": "{{count}} projects",
+      "noMatches": "No projects match these filters.",
+      "rowsPerPage": "Rows per page",
+      "pageRange": "{{from}}–{{to}} of {{count}}",
+      "pages": { "first": "First page", "previous": "Previous page", "next": "Next page", "last": "Last page" }
+    },
     "uploadFailed": "The document could not be attached.",
     "scopeDeliverySummary": "{{delivered}} of {{total}} scope items delivered",
     "selectProduct": "Select a product",
@@ -2214,6 +2253,9 @@
     }
   },
   "clients": {
+    "exportClients": "Export filtered clients",
+    "exportSelected": "Export selected clients",
+    "exportFailed": "Could not export clients.",
     "filters": "Filters",
     "resetFilters": "Reset filters",
     "profileCleanup": "Profile completeness",

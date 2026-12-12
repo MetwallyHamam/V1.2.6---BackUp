@@ -66,6 +66,7 @@ from app.modules.projects.handover_routes import router as project_support_hando
 from app.modules.projects.routes import router as projects_router
 from app.modules.projects.template_routes import router as project_templates_router
 from app.modules.reports.client_profile import router as client_profile_reports_router
+from app.modules.reports.organization_profile import router as organization_profile_reports_router
 from app.modules.reports.dynamic_routes import router as dynamic_reports_router
 from app.modules.reports.operational import router as operational_reports_router
 from app.modules.reports.routes import router as reports_router
@@ -408,6 +409,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(dynamic_reports_router, prefix="/api/v1")
     app.include_router(operational_reports_router, prefix="/api/v1")
     app.include_router(client_profile_reports_router, prefix="/api/v1")
+    app.include_router(organization_profile_reports_router, prefix="/api/v1")
     app.include_router(integrations_router, prefix="/api/v1")
     app.include_router(vendor_integrations_router, prefix="/api/v1")
     app.include_router(internal_operations_router, prefix="/api/v1")

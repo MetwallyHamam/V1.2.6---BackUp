@@ -1,6 +1,8 @@
 import json
+import logging
+from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import Select, delete, func, or_, select
 from sqlalchemy.orm import Session
@@ -39,6 +41,7 @@ from app.modules.projects.access import authorized_project_ids, require_project_
 from app.modules.projects.models import CompanyProject, ProjectDeliveryScope
 
 router = APIRouter(prefix="/project-handovers", tags=["project-handovers"])
+logger = logging.getLogger(__name__)
 
 
 def _has(db: Session, user: User, permission: str) -> bool:
@@ -392,17 +395,23 @@ def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: U
 
 
 @router.patch("/{handover_id}", response_model=HandoverRead)
-def update_pending_handover(
+def update_handover(
     handover_id: int,
     data: HandoverUpdate,
     db: Session = Depends(get_db),
-    user: User = Depends(require_permission("project_handover.edit_pending")),
+    user: User = Depends(require_any_permission("project_handover.edit_pending", "project_handover.manage")),
 ) -> HandoverRead:
     row = db.get(ProjectHandover, handover_id)
     if not row:
         raise NotFoundError()
-    if row.current_status not in {"DRAFT", "READY", "ON_HOLD"}:
-        raise ConflictError("HANDOVER_FINALIZED", "Delivered or accepted projects cannot be modified.")
+    finalized = row.current_status in {"DELIVERED", "ACCEPTED"}
+    if finalized:
+        if not manageable(db, user):
+            raise AuthorizationError()
+        if "current_status" in data.model_fields_set and data.current_status != row.current_status:
+            raise ConflictError("HANDOVER_FINALIZED", "The status of a finalized handover cannot be changed.")
+    elif not _has(db, user, "project_handover.edit_pending"):
+        raise AuthorizationError()
     client = db.get(Client, data.client_id)
     if not client or not client.is_active:
         raise NotFoundError("Client not found or inactive.")
@@ -424,12 +433,14 @@ def update_pending_handover(
     if not data.project_manager_user_id and not manager_id and data.project_manager_name:
         manager = ProjectManager(full_name=data.project_manager_name, email=data.project_manager_email, phone_number=data.project_manager_phone, is_active=True)
         db.add(manager); db.flush(); manager_id = manager.id
-    old_values = {"project_name": row.project_name, "client_id": row.client_id, "current_status": row.current_status, "pending_points": row.pending_points}
-    old_values["company_project_id"] = row.company_project_id
     product_values, point_values = validated_scope(db, data)
     template_values = validated_templates(db, data)
     values = data.model_dump(exclude={"project_number", "recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id", "customizations"})
     values.pop("company_project_number")
+    if finalized:
+        values["current_status"] = row.current_status
+    old_values = {field: getattr(row, field) for field in values}
+    old_values["company_project_id"] = row.company_project_id
     row.company_project_id = linked_project_id
     for field, value in values.items():
         setattr(row, field, value)
@@ -450,9 +461,53 @@ def update_pending_handover(
     db.add_all(HandoverSourceTemplate(handover_id=row.id, **values) for values in template_values)
     db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.add_all(HandoverPendingPoint(handover_id=row.id, **values) for values in point_values)
-    db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.updated", old_values_json=json.dumps(old_values, default=str), new_values_json=json.dumps(data.model_dump(), default=str)))
+    new_values = data.model_dump()
+    new_values["current_status"] = row.current_status
+    db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.updated", old_values_json=json.dumps(old_values, default=str), new_values_json=json.dumps(new_values, default=str)))
     db.commit(); db.refresh(row)
     return serialize(db, row, user)
+
+
+@router.delete("/{handover_id}", status_code=204)
+def delete_handover(
+    handover_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_permission("project_handover.delete")),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    row = db.get(ProjectHandover, handover_id)
+    if not row:
+        raise NotFoundError()
+    if not can_access(db, user, row):
+        raise AuthorizationError()
+    filenames = db.scalars(select(HandoverDocument.stored_filename).where(
+        HandoverDocument.handover_id == row.id,
+    )).all()
+    db.add(AuditLog(
+        actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id),
+        action="project_handover.deleted",
+        old_values_json=json.dumps({
+            "project_number": row.project_number,
+            "project_name": row.project_name,
+            "client_id": row.client_id,
+            "company_project_id": row.company_project_id,
+            "current_status": row.current_status,
+        }),
+    ))
+    db.delete(row)
+    db.commit()
+    if filenames:
+        root = (Path(settings.attachment_storage_path).expanduser().resolve() / "internal-operations").resolve()
+        directory = (root / str(handover_id)).resolve()
+        if directory.parent == root:
+            for filename in filenames:
+                target = (directory / filename).resolve()
+                if target.parent == directory:
+                    try:
+                        target.unlink(missing_ok=True)
+                    except OSError:
+                        logger.exception("Failed to remove an attachment for deleted handover %s", handover_id)
+    return Response(status_code=204)
 
 
 @router.get("/{handover_id}", response_model=HandoverRead)
@@ -479,7 +534,6 @@ async def upload_doc(handover_id:int,upload:UploadFile=File(...),db:Session=Depe
 
 @router.get("/{handover_id}/documents/{document_id}/download")
 def download_doc(handover_id:int,document_id:int,db:Session=Depends(get_db),user:User=Depends(require_permission("project_handover.view")),settings:Settings=Depends(get_settings))->FileResponse:
-    from pathlib import Path
     row=db.get(ProjectHandover,handover_id);doc=db.get(HandoverDocument,document_id)
     if not row or not doc or doc.handover_id!=handover_id or not can_access(db,user,row): raise NotFoundError()
     path=Path(settings.attachment_storage_path).resolve()/"internal-operations"/str(handover_id)/doc.stored_filename

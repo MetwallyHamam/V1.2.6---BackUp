@@ -1,5 +1,5 @@
 import { getAllOptionPages } from "../api/optionPages";
-import { Add, Edit } from "@mui/icons-material";
+import { Add, DeleteOutline, Edit } from "@mui/icons-material";
 import {
   Alert,
   Autocomplete,
@@ -14,8 +14,6 @@ import {
   Divider,
   FormControlLabel,
   LinearProgress,
-  List,
-  ListItemButton,
   MenuItem,
   Paper,
   Stack,
@@ -34,8 +32,10 @@ import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { ProjectPageHeader } from "../components/ProjectPageHeader";
+import { ProjectHandoverList } from "./ProjectHandoverList";
 import { QuickCreateClientDialog } from "./QuickCreateClientDialog";
 import { serverDateInput } from '../utils/serverTime'
+import { estimatedWarrantyEnd, isFinalizedHandover } from "./projectHandoverDates";
 
 type Option = {
   id: number;
@@ -44,16 +44,6 @@ type Option = {
   full_name?: string;
 };
 type ClientOption = Option & { code?: string };
-
-function estimatedWarrantyEnd(startDate: string, months: number): string | null {
-  if (!startDate || !Number.isInteger(months) || months < 1 || months > 120) return null;
-  const end = new Date(`${startDate}T00:00:00Z`);
-  if (Number.isNaN(end.getTime())) return null;
-  const startDay = end.getUTCDate();
-  end.setUTCMonth(end.getUTCMonth() + months + 1, 0);
-  end.setUTCDate(Math.min(startDay, end.getUTCDate()) - 1);
-  return end.getUTCFullYear() <= 9999 ? end.toISOString().split("T")[0] : null;
-}
 
 type Line = {
   product_id: string;
@@ -81,7 +71,7 @@ const customizationKinds = ["ui", "reports", "integrations", "other"] as const;
 type Customizations = Partial<Record<(typeof customizationKinds)[number], string | null>>;
 const wizardSteps = ["project", "people", "scope", "customizations", "readiness", "review"] as const;
 
-type Handover = {
+export type Handover = {
   company_project_number?: string | null;
   id: number;
   project_number: string;
@@ -90,6 +80,7 @@ type Handover = {
   client_name: string;
   delivered_by_name: string;
   current_status: string;
+  created_at: string;
   project_manager_user_id?: number;
   project_manager_id?: number;
   customizations?: Customizations | null;
@@ -207,6 +198,7 @@ export function ProjectHandoversPage() {
   const [templateLoading, setTemplateLoading] = useState(false);
   const [editing, setEditing] = useState<Handover | null>(null);
   const [selected, setSelected] = useState<Handover | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Handover | null>(null);
   const [clientDialog, setClientDialog] = useState(false);
   const [client, setClient] = useState<ClientOption | null>(null);
   const [clientSearchInput, setClientSearchInput] = useState("");
@@ -290,6 +282,16 @@ export function ProjectHandoversPage() {
       setEditing(null);
       setSelected(row);
       await qc.invalidateQueries({ queryKey: ["project-handovers"] });
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.delete(`/project-handovers/${id}`),
+    onSuccess: async (_, id) => {
+      setDeleteTarget(null);
+      setSelected(null);
+      qc.setQueryData<Handover[]>(["project-handovers"], rows => rows?.filter(row => row.id !== id));
+      await qc.invalidateQueries({ queryKey: ["project-handovers"] });
+      setNotice(t("projectHandovers.deleted"));
     },
   });
   const addComment = useMutation({
@@ -458,6 +460,7 @@ export function ProjectHandoversPage() {
       params: { client_id: client?.id, project_number: linkedProjectNumber }, signal,
     })).data,
   });
+  const editingFinalized = editing != null && isFinalizedHandover(editing.current_status);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -527,7 +530,7 @@ export function ProjectHandoversPage() {
             : null,
           service_id: x.service_id ? Number(x.service_id) : null,
         })),
-      current_status: form.get("current_status"),
+      current_status: editingFinalized ? editing.current_status : form.get("current_status"),
       notes: form.get("notes") || null,
       products: deliveryScopes
         .map((x) => ({
@@ -549,9 +552,9 @@ export function ProjectHandoversPage() {
     if (editing) update.mutate(payload);
     else create.mutate(payload);
   };
-  const canEdit = (row: Handover) =>
-    hasPermission("project_handover.edit_pending") &&
-    ["DRAFT", "READY", "ON_HOLD"].includes(row.current_status);
+  const canEdit = (row: Handover) => isFinalizedHandover(row.current_status)
+    ? hasPermission("project_handover.manage")
+    : hasPermission("project_handover.edit_pending") && ["DRAFT", "READY", "ON_HOLD"].includes(row.current_status);
   return (
     <Stack spacing={2.5}>
       <QuickCreateClientDialog
@@ -584,27 +587,9 @@ export function ProjectHandoversPage() {
       {handovers.isPending && <LinearProgress aria-label={t("projectHandovers.loading")} />}
       {handovers.isSuccess && !handovers.data.length && <Alert severity="info">{t("projectHandovers.empty")}</Alert>}
       {!!handovers.data?.length && (
-        <Paper variant="outlined">
-          <List disablePadding aria-label={t("projectHandovers.title")}>
-            {handovers.data.map((row, index) => (
-              <ListItemButton key={row.id} divider={index < (handovers.data?.length ?? 0) - 1}
-                onClick={() => { setFailedDocuments([]); setSelected(row); }}
-                sx={{ px: { xs: 2, sm: 3 }, py: 1.5, gap: 2, alignItems: "flex-start" }}>
-                <Box flexGrow={1} minWidth={0}>
-                  <Typography variant="caption" color="text.secondary">{row.project_number}</Typography>
-                  <Typography variant="subtitle1" fontWeight={700}>{row.project_name}</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {row.client_name} · {t("projectHandovers.scopeDeliverySummary", {
-                      delivered: row.products.filter((item) => item.delivery_status === "DELIVERED").length,
-                      total: row.products.length,
-                    })}
-                  </Typography>
-                </Box>
-                <Chip size="small" label={statusLabel(row.current_status)} sx={{ mt: 0.5 }} />
-              </ListItemButton>
-            ))}
-          </List>
-        </Paper>
+        <ProjectHandoverList handovers={handovers.data ?? []}
+          canEdit={canEdit} onEdit={startEdit}
+          onOpen={row => { setFailedDocuments([]); setSelected(row); }} />
       )}
       <Dialog
         open={!!selected}
@@ -735,6 +720,14 @@ export function ProjectHandoversPage() {
           )}
         </DialogContent>
         <DialogActions>
+          {selected && hasPermission("project_handover.delete") && (
+            <Button color="error" startIcon={<DeleteOutline />} onClick={() => {
+              remove.reset();
+              setDeleteTarget(selected);
+            }}>
+              {t("projectHandovers.deleteHandover")}
+            </Button>
+          )}
           {selected && canEdit(selected) && (
             <Button
               startIcon={<Edit />}
@@ -746,6 +739,28 @@ export function ProjectHandoversPage() {
           )}
           <Button onClick={() => setSelected(null)}>
             {t("projectHandovers.close")}
+          </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={!!deleteTarget} onClose={() => { if (!remove.isPending) setDeleteTarget(null); }}
+        aria-labelledby="delete-handover-title">
+        <DialogTitle id="delete-handover-title">{t("projectHandovers.deleteHandover")}</DialogTitle>
+        <DialogContent>
+          <Typography>{t("projectHandovers.deleteConfirmation", {
+            project: deleteTarget?.project_number,
+            name: deleteTarget?.project_name,
+          })}</Typography>
+          {remove.isError && <Alert severity="error" sx={{ mt: 2 }}>
+            {apiErrorMessage(remove.error, t("projectHandovers.deleteFailed"))}
+          </Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button autoFocus disabled={remove.isPending} onClick={() => setDeleteTarget(null)}>
+            {t("projectHandovers.cancel")}
+          </Button>
+          <Button color="error" variant="contained" disabled={!deleteTarget || remove.isPending}
+            onClick={() => { if (deleteTarget) remove.mutate(deleteTarget.id); }}>
+            {t("projectHandovers.deleteHandover")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -924,7 +939,7 @@ export function ProjectHandoversPage() {
                 >
                   <TextField
                     select
-                    required
+                    required={!editing || editing.products.length > 0}
                     fullWidth
                     label={t("projectHandovers.product", { defaultValue: "Product" })}
                     value={line.product_id}
@@ -1112,6 +1127,7 @@ export function ProjectHandoversPage() {
                   name="current_status"
                   label={t("projectHandovers.currentStatus")}
                   defaultValue={editing?.current_status ?? "DRAFT"}
+                  disabled={editingFinalized}
                 >
                   {["DRAFT", "READY", "DELIVERED", "ACCEPTED", "ON_HOLD"].map(
                     (x) => (
@@ -1223,7 +1239,7 @@ export function ProjectHandoversPage() {
                   <Box>
                     <Typography variant="subtitle1" fontWeight={700}>{String(review.get("project_name"))}</Typography>
                     <Typography variant="body2" color="text.secondary">
-                      {client?.name} · {statusLabel(String(review.get("current_status")))}
+                      {client?.name} · {statusLabel(editingFinalized ? editing.current_status : String(review.get("current_status")))}
                     </Typography>
                   </Box>
                   <Stack spacing={1}>

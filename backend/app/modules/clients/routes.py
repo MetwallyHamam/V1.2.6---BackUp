@@ -6,6 +6,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Query, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
@@ -19,6 +20,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.base import Base
 from app.db.session import get_db
+from app.modules.reports.spreadsheet import XLSX_MEDIA_TYPE, spreadsheet
 from app.modules.clients.activity import clients_without_activity
 from app.modules.clients.credentials import decrypt_password, encrypt_password
 from app.modules.clients.hierarchy import (
@@ -562,6 +564,75 @@ def search_clients_page(
         db.scalars(select(Client).where(*filters).order_by(Client.name, Client.id).offset(offset).limit(limit))
     )
     return ClientPageRead(items=items, total=total, limit=limit, offset=offset)
+
+
+class ClientDirectoryExport(BaseModel):
+    filters: ClientViewFilters
+    client_ids: list[int] | None = Field(default=None, max_length=1500)
+
+
+@router.post("/export.xlsx")
+def export_client_directory(
+    data: ClientDirectoryExport,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("report.export")),
+) -> StreamingResponse:
+    access = effective_permissions(db, actor)
+    if "client.view" not in access.permissions or actor.user_type != "EMPLOYEE" or access.branch_scope_ids:
+        raise AuthorizationError()
+    filters = data.filters.model_dump(exclude={"cleanup"})
+    allowed = set(access.client_scope_ids)
+    chosen = set(data.client_ids) if data.client_ids is not None else None
+    clients = {}
+    offset = 0
+    while True:
+        page = search_clients_page(
+            **filters, active_only=True, missing_region=data.filters.cleanup in {"MISSING_REGION", "MISSING_BOTH"},
+            missing_access=data.filters.cleanup in {"MISSING_ACCESS", "MISSING_BOTH"},
+            limit=200, offset=offset, db=db, _=actor,
+        )
+        clients.update((row.id, row) for row in page.items
+                       if (not allowed or row.id in allowed) and (chosen is None or row.id in chosen))
+        offset += len(page.items)
+        if offset >= page.total or not page.items:
+            break
+    if not clients:
+        raise ConflictError("EMPTY_CLIENT_EXPORT", "No clients match this export.")
+    locations = []
+    branches = []
+    ids = list(clients)
+    for offset in range(0, len(ids), 900):
+        batch = ids[offset:offset + 900]
+        locations.extend(db.scalars(select(ClientLocation).where(ClientLocation.client_id.in_(batch))))
+        branches.extend(db.scalars(select(Branch).where(Branch.client_id.in_(batch))))
+    statuses = dict(db.execute(select(ClientStatus.id, ClientStatus.name)).all())
+    organizations = dict(db.execute(select(Organization.id, Organization.name)).all())
+    countries = dict(db.execute(select(Country.id, Country.name)).all())
+    cities = dict(db.execute(select(City.id, City.name)).all())
+    location_codes = {row.id: row.code for row in locations}
+    output = spreadsheet([
+        ("Clients", ("Client ID", "Client code", "Client name", "Client status", "Account status", "Organization",
+                     "Parent client ID", "Country", "City", "Region", "Timezone", "Phone", "Email", "Address",
+                     "Support start date", "Contract service status", "Owning department ID"),
+         ((row.id, row.code, row.name, statuses.get(row.status_id), "Active" if row.is_active else "Inactive",
+           organizations.get(row.organization_id), row.parent_client_id, countries.get(row.country_id, row.country),
+           cities.get(row.city_id), row.zone, row.timezone, row.phone_number, row.email, row.address,
+           row.support_started_at, row.contract_service_status, row.owner_department_id) for row in clients.values())),
+        ("Branches", ("Client code", "Client name", "Branch code", "Branch name", "Country", "Region",
+                      "Timezone", "Location code", "Phone", "Email", "Address", "Account status"),
+         ((clients[row.client_id].code, clients[row.client_id].name, row.code, row.name, row.country, row.zone,
+           row.timezone, location_codes.get(row.location_id), row.phone_number, row.email, row.address,
+           "Active" if row.is_active else "Inactive")
+          for row in sorted(branches, key=lambda item: (clients[item.client_id].name, item.name, item.id)))),
+        ("Locations", ("Client code", "Client name", "Location code", "Location name", "Country", "Region",
+                       "Timezone", "Address", "Account status"),
+         ((clients[row.client_id].code, clients[row.client_id].name, row.code, row.name, countries.get(row.country_id),
+           row.zone, row.timezone, row.address, "Active" if row.is_active else "Inactive")
+          for row in sorted(locations, key=lambda item: (clients[item.client_id].name, item.name, item.id)))),
+    ])
+    return StreamingResponse(output, media_type=XLSX_MEDIA_TYPE, headers={
+        "Content-Disposition": f'attachment; filename="Clients-{server_today()}.xlsx"',
+    })
 
 
 @router.post("/bulk-assign-country", response_model=ClientBulkCountryAssignResult)

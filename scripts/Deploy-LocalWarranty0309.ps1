@@ -64,7 +64,8 @@ function Invoke-Migration([string]$action, [string]$revision) {
     try {
         & '.\.venv\Scripts\python.exe' -m alembic $action $revision
         if ($LASTEXITCODE -ne 0) { throw "Alembic $action failed." }
-    } finally { Pop-Location }
+    }
+    finally { Pop-Location }
 }
 
 foreach ($path in @($release, $backend, $frontend, $runtime, "$backend\alembic\versions")) {
@@ -89,7 +90,8 @@ if revision != "0308_client_working_hours":
     raise SystemExit("Unexpected local database revision.")
 '@ | & '.\.venv\Scripts\python.exe' -
     if ($LASTEXITCODE -ne 0) { throw 'Local migration connection check failed.' }
-} finally { Pop-Location }
+}
+finally { Pop-Location }
 
 $entry = [regex]::Match((Get-Content -LiteralPath "$frontendBuild\index.html" -Raw), '/SupportHub/assets/index-[^"]+\.js').Value
 if (!$entry -or !(Test-Path -LiteralPath "$runtimeBuild\SupportHubBackend.exe")) { throw 'Missing release builds.' }
@@ -124,22 +126,24 @@ try {
     $asset = Invoke-WebRequest -Uri "http://localhost$entry" -TimeoutSec 25
     if ($asset.StatusCode -ne 200 -or $asset.RawContentLength -le 0) { throw 'Frontend entry asset failed.' }
     foreach ($path in @(
-        'contracts/unassigned-delivery-scopes',
-        'contracts/client-coverage?client_id=1',
-        'project-handovers/options/warranty-terms?client_id=1&project_number=smoke'
-    )) {
+            'contracts/unassigned-delivery-scopes',
+            'contracts/client-coverage?client_id=1',
+            'project-handovers/options/warranty-terms?client_id=1&project_number=smoke'
+        )) {
         $response = Invoke-WebRequest -Uri "$api/$path" -SkipHttpErrorCheck -TimeoutSec 25
         if ($response.StatusCode -ne 401) { throw "Expected authentication on $path, got $($response.StatusCode)." }
     }
     if (!(Test-Path -LiteralPath $migrationTarget)) {
         Copy-Item -LiteralPath $migrationSource -Destination $migrationTarget
     }
-} catch {
+}
+catch {
     $failure = $_
     foreach ($pool in $pools) { Set-Pool 'stop' $pool }
     try {
         if ($upgraded) { Invoke-Migration 'downgrade' $sourceRevision }
-    } catch {
+    }
+    catch {
         # The migration refuses to discard saved links. Keep the new compatible
         # runtime available for forward recovery if a user already created one.
         foreach ($pool in $pools) { Set-Pool 'start' $pool }

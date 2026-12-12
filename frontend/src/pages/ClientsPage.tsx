@@ -1,5 +1,5 @@
 import { getAllOptionPages } from "../api/optionPages";
-import { Add, Assessment, Business, DeleteOutline, Edit, FilterAlt, NoteAdd, Refresh, Search, VpnKey } from '@mui/icons-material'
+import { Add, Assessment, Business, DeleteOutline, Download, Edit, FilterAlt, NoteAdd, Refresh, Search, VpnKey } from '@mui/icons-material'
 import {
   Alert,
   Autocomplete,
@@ -26,6 +26,8 @@ import {
   TableHead,
   TableRow,
   TablePagination,
+  Tab,
+  Tabs,
   TextField,
   Typography,
 } from '@mui/material'
@@ -41,6 +43,7 @@ import { useAuth } from '../auth/AuthContext'
 import { InactiveClientsKpi } from '../components/InactiveClientsKpi'
 import { getLocalizedName } from '../i18n/localizedMasterData'
 import { serverDateInput } from '../utils/serverTime'
+import { OrganizationProfileTab } from './OrganizationProfileTab'
 
 type Client = {
   id: number
@@ -92,6 +95,25 @@ export function updateClientPageSelection(current:number[],pageIds:number[],chec
 }
 
 export function ClientsPage() {
+  const { hasPermission } = useAuth()
+  const { t } = useTranslation()
+  const [activeTab, setActiveTab] = useState(0)
+  if (!hasPermission('client.profile.view')) return <ClientDirectory />
+  return (
+    <Box>
+      <Tabs value={activeTab} onChange={(_, value) => setActiveTab(value)} aria-label={t('clients.title')} sx={{ mb: 2 }}>
+        <Tab label={t('clients.title')} id="client-directory-tab" aria-controls="client-directory-panel" />
+        <Tab label={t('clients.organizationProfileTab', { defaultValue: 'Organization Profile' })} id="organization-profile-tab" aria-controls="organization-profile-panel" />
+      </Tabs>
+      <Box role="tabpanel" id={activeTab ? 'organization-profile-panel' : 'client-directory-panel'}
+        aria-labelledby={activeTab ? 'organization-profile-tab' : 'client-directory-tab'}>
+        {activeTab ? <OrganizationProfileTab /> : <ClientDirectory />}
+      </Box>
+    </Box>
+  )
+}
+
+function ClientDirectory() {
   const { i18n, t } = useTranslation()
   const language = i18n.resolvedLanguage === 'ar' ? 'ar' : 'en'
   const queryClient = useQueryClient()
@@ -238,11 +260,18 @@ export function ClientsPage() {
   const [sharedDepartments, setSharedDepartments] = useState<Department[]>([])
   const [parentClient, setParentClient] = useState<Client | null>(null)
   const [parentClientSearch, setParentClientSearch] = useState('')
+  const clientQueryParams = {
+    search: search || undefined, account_status: accountStatus, active_only: false,
+    status_id: clientStatusId || undefined, country_id: countryId || undefined, city_id: cityId || undefined,
+    contract_status: contractStatus || undefined, no_activity_from: activityFrom || undefined, no_activity_to: activityTo || undefined,
+    missing_region: cleanupFilter === 'MISSING_REGION' || cleanupFilter === 'MISSING_BOTH' || undefined,
+    missing_access: cleanupFilter === 'MISSING_ACCESS' || cleanupFilter === 'MISSING_BOTH' || undefined,
+  }
   const clients = useQuery({
     enabled: validActivityPeriod,
     queryKey: ['clients-page', search, accountStatus, clientStatusId, countryId, cityId, cleanupFilter, contractStatus, activityFrom, activityTo, page],
     queryFn: async () =>
-      (await api.get<ClientPage>('/clients/search-page', { params: { search: search || undefined, account_status: accountStatus, active_only: false, status_id: clientStatusId || undefined, country_id: countryId || undefined, city_id: cityId || undefined, contract_status: contractStatus || undefined, no_activity_from: activityFrom || undefined, no_activity_to: activityTo || undefined, missing_region: cleanupFilter === 'MISSING_REGION' || cleanupFilter === 'MISSING_BOTH' || undefined, missing_access: cleanupFilter === 'MISSING_ACCESS' || cleanupFilter === 'MISSING_BOTH' || undefined, limit: 20, offset: page * 20 } })).data,
+      (await api.get<ClientPage>('/clients/search-page', { params: { ...clientQueryParams, limit: 20, offset: page * 20 } })).data,
   })
   const parentClients = useQuery({
     queryKey: ['clients', 'parent-options', parentClientSearch.trim()],
@@ -259,6 +288,21 @@ export function ClientsPage() {
   })
   const cities=useQuery({queryKey:['cities'],queryFn:async()=>(await api.get<City[]>('/cities')).data})
   const departments = useQuery({ queryKey: ['departments'], queryFn: async () => (await api.get<Department[]>('/departments', { params: { active_only: true } })).data })
+  const canExportClients = hasPermission('report.export')
+  const exportClients = useMutation({
+    mutationFn: async (selectedOnly: boolean) => {
+      const { data } = await api.post('/clients/export.xlsx', {
+        filters: { ...currentFilters, account_status: accountStatus },
+        client_ids: selectedOnly ? selectedClientIds : null,
+      }, { responseType: 'blob' })
+      const url = URL.createObjectURL(data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `Clients-${selectedOnly ? 'selected-' : ''}${serverDateInput()}.xlsx`
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000)
+    },
+  })
   const contractTemplates = useQuery({ queryKey: ['contract-templates'], queryFn: async () => (await api.get<ContractTemplate[]>('/contract-templates', { params: { active_only: true } })).data, enabled: dialogOpen || Boolean(contractClient) })
   useEffect(() => { setSelectedClientIds([]) }, [accountStatus, cleanupFilter, clientStatusId, countryId, cityId, contractStatus, activityFrom, activityTo, search])
   useEffect(() => {
@@ -404,10 +448,13 @@ export function ClientsPage() {
           </Stack>
           <Typography color="text.secondary">{t('clients.subtitle')}</Typography>
         </Box>
-        {(canManageClients || canCreateProjectClient) && (
+        {(canManageClients || canCreateProjectClient || canExportClients) && (
           <Stack direction={{ xs: 'column', sm: 'row' }} gap={1}>
+            {canExportClients && <Button variant="outlined" startIcon={<Download />}
+              disabled={!validActivityPeriod || !clients.data?.total || exportClients.isPending}
+              onClick={() => exportClients.mutate(false)}>{t('clients.exportClients')}</Button>}
             {canManageClients && <Button variant="outlined" onClick={() => setCountryOpen(true)}>{t('clients.countryMaster')}</Button>}
-            <Button variant="contained" startIcon={<Add />} onClick={() => {
+            {(canManageClients || canCreateProjectClient) && <Button variant="contained" startIcon={<Add />} onClick={() => {
               if (canManageClients) {
                 setOrganizationAccountId('')
                 setOrganizationId('')
@@ -427,7 +474,7 @@ export function ClientsPage() {
                 setDialogOpen(true)
               }
               else { createProjectClient.reset(); setProjectClientOpen(true) }
-            }}>{t('clients.addClient')}</Button>
+            }}>{t('clients.addClient')}</Button>}
           </Stack>
         )}
       </Stack>
@@ -571,10 +618,13 @@ export function ClientsPage() {
         <Box sx={{ flexGrow: 1 }}><Typography fontWeight={900}>{t('clients.selectedCount', { count: selectedClientIds.length })}</Typography><Typography variant="caption" color="text.secondary">{selectionSpansPages ? t('clients.selectionAcrossPages', { pageCount: selectedOnPage }) : t('clients.selectionCurrentPage', { count: selectedOnPage })}</Typography></Box>
         <Autocomplete size="small" options={(countries.data ?? []).filter(item => item.is_active)} value={bulkCountry} onChange={(_, value) => setBulkCountry(value)} getOptionLabel={option => getLocalizedName(option, language)} renderInput={params => <TextField {...params} label={t('clients.assignCountry')} />} sx={{ minWidth: 240 }} />
         <Button variant="contained" disabled={!bulkCountry || assignCountry.isPending} onClick={() => assignCountry.mutate()}>{t('clients.applyCountry')}</Button>
+        {canExportClients && <Button variant="outlined" startIcon={<Download />} disabled={exportClients.isPending}
+          onClick={() => exportClients.mutate(true)}>{t('clients.exportSelected')}</Button>}
         <Button onClick={() => setSelectedClientIds([])}>{t('clients.clearSelection')}</Button>
       </Stack>{assignCountry.isError && <Alert severity="error" sx={{ mt: 1 }}>{t('clients.bulkCountryFailed')}</Alert>}</Paper>}
 
       {clients.isLoading && <CircularProgress aria-label={t('clients.loading')} />}
+      {exportClients.isError && <Alert severity="error" sx={{ mb: 2 }}>{apiErrorMessage(exportClients.error, t('clients.exportFailed'))}</Alert>}
       {deleteError && <Alert severity="error" sx={{ mb: 2 }}>{deleteError}</Alert>}
       {clients.isError && <Alert severity="error">{t('clients.loadFailed')}</Alert>}
       {clients.data?.items.length === 0 && (

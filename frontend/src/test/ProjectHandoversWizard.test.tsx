@@ -4,7 +4,7 @@ import { expect, test, vi } from "vitest";
 import "../i18n/config";
 import { ProjectHandoversPage } from "../pages/ProjectHandoversPage";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), patch: vi.fn() }));
 vi.mock("../api/client", () => ({ api, apiErrorMessage: () => "Save failed" }));
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => true }) }));
 vi.mock("../pages/QuickCreateClientDialog", () => ({ QuickCreateClientDialog: () => null }));
@@ -13,6 +13,41 @@ async function choose(label: string, option: string) {
   fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
   fireEvent.click(await screen.findByRole("option", { name: option }));
 }
+
+test("changes the client from a delivered handover's row edit action", async () => {
+  const handover = {
+    id: 52, project_number: "PRJ-52", project_name: "Imported Delivery",
+    client_id: 1, client_name: "MILLENSYS TEST", current_status: "DELIVERED",
+    created_at: "2026-12-12T12:00:00Z", recipients: [], products: [],
+    structured_pending_points: [], source_templates: [], comments: [],
+  };
+  const responses: Record<string, unknown> = {
+    "/project-handovers": [handover],
+    "/project-handovers/options/clients": [{ id: 1, name: "MILLENSYS TEST" }, { id: 2, name: "Gold Clinic" }],
+    "/project-handovers/options/engineers": [],
+    "/project-handovers/options/project-managers": [],
+    "/project-handovers/options/products": [],
+    "/project-handovers/options/scope-catalog": { modules: [], services: [], templates: [] },
+  };
+  api.get.mockImplementation(async (path: string) => ({ data: responses[path] }));
+  api.patch.mockResolvedValue({ data: { ...handover, client_id: 2, client_name: "Gold Clinic" } });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ProjectHandoversPage />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Edit project PRJ-52" }));
+  const edit = screen.getByRole("dialog", { name: "Edit project handover" });
+  fireEvent.mouseDown(within(edit).getByRole("combobox", { name: /client|customer/i }));
+  fireEvent.click(await screen.findByRole("option", { name: "Gold Clinic" }));
+  for (let step = 0; step < 5; step++) {
+    fireEvent.click(within(edit).getByRole("button", { name: "Next" }));
+  }
+  fireEvent.click(within(edit).getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.patch).toHaveBeenCalledWith("/project-handovers/52", expect.objectContaining({
+    client_id: 2, current_status: "DELIVERED",
+  })));
+});
 
 test("delivers multiple modules with separate pending-point scope and preserved customization details", async () => {
   const responses: Record<string, unknown> = {
