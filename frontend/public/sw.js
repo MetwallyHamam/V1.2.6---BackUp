@@ -1,5 +1,6 @@
-const CACHE = "support-assistant-shell-v3";
 const BASE = new URL(self.registration.scope).pathname;
+const CACHE = `support-assistant-shell-v4:${BASE}`;
+const LEGACY_CACHE = "support-assistant-shell-v3";
 const ASSISTANT = `${BASE}support-assistant-app`;
 const SHELL = [ASSISTANT, `${BASE}manifest.webmanifest`, `${BASE}support-hub-login.webp`];
 
@@ -25,24 +26,26 @@ self.addEventListener("install", event => {
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.delete(LEGACY_CACHE).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.includes("/backend/api/")) return;
+  if (url.origin !== self.location.origin || !url.pathname.startsWith(BASE) ||
+      request.headers.has("Authorization") || url.pathname.toLowerCase().startsWith(`${BASE.toLowerCase()}backend/`)) return;
   if (request.mode === "navigate") {
     if (!url.pathname.startsWith(ASSISTANT)) return;
     event.respondWith(fetch(request).then(response => {
       const copy = response.clone();
       void caches.open(CACHE).then(cache => cache.put(request, copy));
       return response;
-    }).catch(() => caches.match(request).then(cached => cached || caches.match(ASSISTANT)).then(response => response || Response.error())));
+    }).catch(() => caches.open(CACHE).then(async cache => (await cache.match(request)) || cache.match(ASSISTANT)).then(response => response || Response.error())));
     return;
   }
-  event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(response => {
+  if (!SHELL.includes(url.pathname) && !url.pathname.startsWith(`${BASE}assets/`)) return;
+  event.respondWith(caches.open(CACHE).then(cache => cache.match(request)).then(cached => cached || fetch(request).then(response => {
     if (response.ok) {
       const copy = response.clone();
       void caches.open(CACHE).then(cache => cache.put(request, copy));

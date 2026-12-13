@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../auth/AuthContext";
-import { LoginPage, loginDestination } from "../pages/LoginPage";
+import { LoginPage, implementationLoginDestination, loginDestination } from "../pages/LoginPage";
 import "../i18n/config";
 
 test("renders login page", () => {
@@ -48,4 +48,20 @@ test("client portal login never restores an employee page", () => {
       "/tickets/42",
     ),
   ).toBe("/portal");
+});
+
+test("renders the Implementation sign-in page with a link to the MIHUB sign-in", () => {
+  render(<MemoryRouter><AuthProvider><LoginPage implementation /></AuthProvider></MemoryRouter>);
+  expect(screen.getByRole("heading", { name: "Implementation sign-in" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "MIHUB sign-in" })).toHaveAttribute("href", "/login");
+});
+
+test("keeps Implementation login inside its authorized entry and password flow", () => {
+  const user = { user_type: "EMPLOYEE", require_password_change: false, permissions: ["workspace.implementation.access"] };
+  expect(implementationLoginDestination(user, { from: { pathname: "/tickets/42" } })).toBe("/implementation");
+  expect(implementationLoginDestination(user, { from: { pathname: "/implementation-workspace", search: "?view=capacity" } }))
+    .toBe("/implementation-workspace?view=capacity");
+  expect(implementationLoginDestination({ ...user, require_password_change: true }, null)).toBe("/implementation/change-password");
+  expect(implementationLoginDestination({ ...user, permissions: [] }, null)).toBe("/unauthorized");
+  expect(implementationLoginDestination({ ...user, user_type: "CLIENT_PORTAL" }, null)).toBe("/portal");
 });

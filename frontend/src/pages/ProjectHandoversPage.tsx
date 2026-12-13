@@ -80,6 +80,8 @@ export type Handover = {
   client_name: string;
   delivered_by_name: string;
   current_status: string;
+  review_revision?: string | null;
+  can_review?: boolean;
   created_at: string;
   project_manager_user_id?: number;
   project_manager_id?: number;
@@ -104,6 +106,7 @@ export type Handover = {
   }>;
   recipients: Array<{ user_id: number; name: string; accepted: boolean }>;
   products: Array<{
+    id?: number;
     product_id: number;
     product: string;
     product_module_id?: number;
@@ -183,6 +186,7 @@ export function ProjectHandoversPage() {
   const deliveryLabel = (v: string) =>
     t(`projectHandovers.deliveryStatuses.${v}`, { defaultValue: v });
   const { hasPermission } = useAuth();
+  const canSubmit = hasPermission("project_handover.manage") || hasPermission("project_handover.submit");
   const qc = useQueryClient();
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("sm"));
@@ -198,6 +202,9 @@ export function ProjectHandoversPage() {
   const [templateLoading, setTemplateLoading] = useState(false);
   const [editing, setEditing] = useState<Handover | null>(null);
   const [selected, setSelected] = useState<Handover | null>(null);
+  const [reviewing, setReviewing] = useState<Handover | null>(null);
+  const [reviewDecisions, setReviewDecisions] = useState<Record<number, "DELIVERED" | "PENDING" | "HOLD">>({});
+  const [reviewNotes, setReviewNotes] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Handover | null>(null);
   const [clientDialog, setClientDialog] = useState(false);
   const [client, setClient] = useState<ClientOption | null>(null);
@@ -229,6 +236,7 @@ export function ProjectHandoversPage() {
   const clientSearchPending = clientSearch !== clientSearchInput.trim();
   const products = useQuery({
     queryKey: ["project-handover-products", language],
+    enabled: canSubmit || hasPermission("project_handover.edit_pending"),
     queryFn: async () =>
       (await api.get<Option[]>("/project-handovers/options/products")).data.map(
         (x) => ({ ...x, name: getLocalizedName(x, language) }),
@@ -247,6 +255,7 @@ export function ProjectHandoversPage() {
   });
   const scopeCatalog = useQuery({
     queryKey: ["project-handover-scope-catalog"],
+    enabled: canSubmit || hasPermission("project_handover.edit_pending"),
     queryFn: async () =>
       (await api.get<ScopeCatalog>("/project-handovers/options/scope-catalog"))
         .data,
@@ -280,6 +289,20 @@ export function ProjectHandoversPage() {
     onSuccess: async (row) => {
       setOpen(false);
       setEditing(null);
+      setSelected(row);
+      await qc.invalidateQueries({ queryKey: ["project-handovers"] });
+    },
+  });
+  const deliveryReview = useMutation({
+    mutationFn: async (decision: "CONFIRM" | "RETURN") => {
+      if (!reviewing) throw new Error(t("projectHandovers.reviewFlow.failed"));
+      return (await api.post<Handover>(`/project-handovers/${reviewing.id}/review`, {
+        revision: reviewing.review_revision, decision, notes: reviewNotes.trim() || null,
+        products: Object.entries(reviewDecisions).map(([id, status]) => ({ product_line_id: Number(id), status })),
+      })).data;
+    },
+    onSuccess: async row => {
+      setReviewing(null);
       setSelected(row);
       await qc.invalidateQueries({ queryKey: ["project-handovers"] });
     },
@@ -474,7 +497,7 @@ export function ProjectHandoversPage() {
         setStepError(t("projectHandovers.projectRequired"));
         return;
       }
-      if (step === 2) {
+      if (step === 2 && !editingFinalized) {
         if (deliveryScopes.length > 100 || new Set(deliveryScopes.map(scopeKey)).size !== deliveryScopes.length) {
           setStepError(t("projectHandovers.uniqueScopes"));
           return;
@@ -532,7 +555,7 @@ export function ProjectHandoversPage() {
         })),
       current_status: editingFinalized ? editing.current_status : form.get("current_status"),
       notes: form.get("notes") || null,
-      products: deliveryScopes
+      products: editingFinalized ? editing.products : deliveryScopes
         .map((x) => ({
           ...x,
           product_id: Number(x.product_id),
@@ -574,9 +597,9 @@ export function ProjectHandoversPage() {
       <ProjectPageHeader
         title={t("projectHandovers.title")}
         description={t("projectHandovers.subtitle")}
-        actions={hasPermission("project_handover.manage") && (
+        actions={canSubmit && (
           <Button variant="contained" startIcon={<Add />} onClick={startCreate}>
-            {t("projectHandovers.deliverProject")}
+            {t("projectHandovers.reviewFlow.newHandover")}
           </Button>
         )}
       />
@@ -652,10 +675,12 @@ export function ProjectHandoversPage() {
                 <Paper key={i} variant="outlined" sx={{ p: 1.5 }}>
                   {x.product}
                   {x.module ? ` / ${x.module}` : ""} —{" "}
-                  <Chip size="small" label={deliveryLabel(x.delivery_status)} />{" "}
+                  <Chip size="small" label={x.delivery_status === "DELIVERED" && !isFinalizedHandover(selected.current_status)
+                    ? t("projectHandovers.reviewFlow.reportedDelivered") : deliveryLabel(x.delivery_status)} />{" "}
                   {x.delivery_percent != null && `${x.delivery_percent}%`}
                 </Paper>
               ))}
+              {selected.notes && <Typography sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{selected.notes}</Typography>}
               <Typography variant="h6">
                 {t("projectHandovers.deliveryAttachments")}
               </Typography>
@@ -720,6 +745,14 @@ export function ProjectHandoversPage() {
           )}
         </DialogContent>
         <DialogActions>
+          {selected?.can_review && selected.review_revision && (
+            <Button variant="contained" onClick={() => {
+              deliveryReview.reset();
+              setReviewing(selected);
+              setReviewDecisions({});
+              setReviewNotes("");
+            }}>{t("projectHandovers.reviewFlow.open")}</Button>
+          )}
           {selected && hasPermission("project_handover.delete") && (
             <Button color="error" startIcon={<DeleteOutline />} onClick={() => {
               remove.reset();
@@ -740,6 +773,46 @@ export function ProjectHandoversPage() {
           <Button onClick={() => setSelected(null)}>
             {t("projectHandovers.close")}
           </Button>
+        </DialogActions>
+      </Dialog>
+      <Dialog open={!!reviewing} fullWidth maxWidth="md" aria-labelledby="handover-review-title"
+        onClose={() => { if (!deliveryReview.isPending) setReviewing(null); }}>
+        <DialogTitle id="handover-review-title">{t("projectHandovers.reviewFlow.open")}</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2}>
+            <Typography variant="subtitle2">{reviewing?.project_name} · {reviewing?.client_name}</Typography>
+            {reviewing?.products.map(product => product.id != null && (
+              <Stack key={product.id} direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }}>
+                <Box flexGrow={1}>
+                  <Typography>{[product.product, product.module, product.service].filter(Boolean).join(" / ")}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    {t("projectHandovers.reviewFlow.reported", { status: deliveryLabel(product.delivery_status) })}
+                    {product.delivery_date ? ` · ${product.delivery_date}` : ""}
+                  </Typography>
+                </Box>
+                <TextField select size="small" label={t("projectHandovers.reviewFlow.productDecision")}
+                  value={reviewDecisions[product.id] ?? ""} sx={{ minWidth: 190 }}
+                  onChange={event => setReviewDecisions(previous => ({
+                    ...previous, [product.id!]: event.target.value as "DELIVERED" | "PENDING" | "HOLD",
+                  }))}>
+                  <MenuItem value="DELIVERED">{t("projectHandovers.reviewFlow.confirmedProduct")}</MenuItem>
+                  <MenuItem value="PENDING">{t("projectHandovers.reviewFlow.notDelivered")}</MenuItem>
+                  <MenuItem value="HOLD">{deliveryLabel("HOLD")}</MenuItem>
+                </TextField>
+              </Stack>
+            ))}
+            <TextField multiline minRows={2} label={t("projectHandovers.reviewFlow.notes")} value={reviewNotes}
+              onChange={event => setReviewNotes(event.target.value)} slotProps={{ htmlInput: { maxLength: 2000 } }} />
+            {deliveryReview.isError && <Alert severity="error">{apiErrorMessage(deliveryReview.error, t("projectHandovers.reviewFlow.failed"))}</Alert>}
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ flexWrap: "wrap" }}>
+          <Button disabled={deliveryReview.isPending} onClick={() => setReviewing(null)}>{t("projectHandovers.cancel")}</Button>
+          <Button disabled={deliveryReview.isPending || !reviewNotes.trim() || Object.keys(reviewDecisions).length !== reviewing?.products.length}
+            onClick={() => deliveryReview.mutate("RETURN")}>{t("projectHandovers.reviewFlow.return")}</Button>
+          <Button variant="contained" disabled={deliveryReview.isPending || !reviewing?.products.length ||
+            !reviewing.products.every(product => product.id != null && reviewDecisions[product.id] === "DELIVERED")}
+            onClick={() => deliveryReview.mutate("CONFIRM")}>{t("projectHandovers.reviewFlow.confirm")}</Button>
         </DialogActions>
       </Dialog>
       <Dialog open={!!deleteTarget} onClose={() => { if (!remove.isPending) setDeleteTarget(null); }}
@@ -899,6 +972,16 @@ export function ProjectHandoversPage() {
               )}
               </Stack>
               <Stack spacing={2} data-delivery-step="2" sx={{ display: step === 2 ? "flex" : "none" }}>
+              {editingFinalized ? (
+                <Stack gap={0.75}>
+                  <Alert severity="info">{t("projectHandovers.reviewFlow.confirmedScope")}</Alert>
+                  {editing.products.map((product, index) => (
+                    <Typography key={product.id ?? index} variant="body2">
+                      {[product.product, product.module, product.service, deliveryLabel(product.delivery_status)].filter(Boolean).join(" · ")}
+                    </Typography>
+                  ))}
+                </Stack>
+              ) : <>
               <TextField
                 select
                 label={t("projectHandovers.contractTemplate", { defaultValue: "Contract templates" })}
@@ -1089,6 +1172,7 @@ export function ProjectHandoversPage() {
               <Button onClick={() => setLines((v) => [...v, blankLine()])}>
                 {t("projectHandovers.addProductModule")}
               </Button>
+              </>}
               </Stack>
               <Stack spacing={2} data-delivery-step="3" sx={{ display: step === 3 ? "flex" : "none" }}>
                 {customizationKinds.map((kind) => (
@@ -1126,10 +1210,10 @@ export function ProjectHandoversPage() {
                   select
                   name="current_status"
                   label={t("projectHandovers.currentStatus")}
-                  defaultValue={editing?.current_status ?? "DRAFT"}
+                  defaultValue={editing?.current_status ?? "READY"}
                   disabled={editingFinalized}
                 >
-                  {["DRAFT", "READY", "DELIVERED", "ACCEPTED", "ON_HOLD"].map(
+                  {(editingFinalized ? [editing.current_status] : ["DRAFT", "READY", "ON_HOLD"]).map(
                     (x) => (
                       <MenuItem key={x} value={x}>
                         {statusLabel(x)}
@@ -1239,7 +1323,7 @@ export function ProjectHandoversPage() {
                   <Box>
                     <Typography variant="subtitle1" fontWeight={700}>{String(review.get("project_name"))}</Typography>
                     <Typography variant="body2" color="text.secondary">
-                      {client?.name} · {statusLabel(editingFinalized ? editing.current_status : String(review.get("current_status")))}
+                      {client?.name} · {statusLabel(editingFinalized ? editing.current_status : String(review.get("current_status") ?? "READY"))}
                     </Typography>
                   </Box>
                   <Stack spacing={1}>
@@ -1335,7 +1419,7 @@ export function ProjectHandoversPage() {
               {isReview
                 ? t(editing ? "projectHandovers.saveChanges"
                   : review?.get("current_status") === "DRAFT" ? "projectHandovers.saveDraft"
-                  : ["DELIVERED", "ACCEPTED"].includes(String(review?.get("current_status"))) ? "projectHandovers.deliverProject"
+                  : review?.get("current_status") === "READY" ? "projectHandovers.reviewFlow.submit"
                   : "projectHandovers.saveHandover")
                 : t("projectHandovers.next")}
             </Button>

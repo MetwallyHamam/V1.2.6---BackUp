@@ -75,7 +75,7 @@ import {
   useNavigate,
 } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
-import { authorizedWorkspaces, deliveryWorkspaceLanding, implementationWorkspacePath, implementationWorkspacePermission, isAllowedDeliveryRoute, projectMyWorkPath, projectWorkspacePath, projectWorkspacePermission, rememberWorkspace } from "../auth/projectWorkspaceAccess";
+import { authorizedWorkspaces, deliveryWorkspaceLanding, implementationLoginPath, implementationWorkspacePath, implementationWorkspacePermission, isAllowedDeliveryRoute, isImplementationEntryRoute, projectMyWorkPath, projectWorkspacePath, projectWorkspacePermission, rememberWorkspace } from "../auth/projectWorkspaceAccess";
 import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from "../auth/adminWorkspaceAccess";
 import type { ThemePreset } from "../auth/AuthContext";
 import { api } from "../api/client";
@@ -1198,7 +1198,7 @@ function SupportHubLayout() {
               marginInlineEnd: { md: 1.5 },
             }}
           >
-            Millensys Support Hub
+            MIHUB
           </Typography>
           {!mobile && (
             <>
@@ -1465,7 +1465,8 @@ function SupportHubLayout() {
               onClick={() => {
                 setProfileAnchor(null);
                 logout();
-                navigate("/login", {
+                navigate(isImplementationEntryRoute(location.pathname) || deliveryLanding === implementationWorkspacePath
+                  ? implementationLoginPath : "/login", {
                   replace: true,
                   state: { manualLogout: true },
                 });

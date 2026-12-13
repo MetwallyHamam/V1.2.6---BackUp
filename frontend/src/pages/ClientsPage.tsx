@@ -24,6 +24,7 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TableSortLabel,
   TableRow,
   TablePagination,
   Tab,
@@ -94,6 +95,16 @@ export function updateClientPageSelection(current:number[],pageIds:number[],chec
     : current.filter(id => !pageIds.includes(id))
 }
 
+const clientSortColumns = [
+  ['code', 'clients.code'],
+  ['name', 'clients.client'],
+  ['status', 'clients.status'],
+  ['region', 'clients.region'],
+  ['timezone', 'clients.timezone'],
+  ['contact', 'clients.contact'],
+  ['account', 'clients.account'],
+] as const
+
 export function ClientsPage() {
   const { hasPermission } = useAuth()
   const { t } = useTranslation()
@@ -142,6 +153,9 @@ function ClientDirectory() {
     && /^\d{4}-\d{2}-\d{2}$/.test(activityTo) && activityFrom >= '1900-01-01'
     && activityFrom <= activityTo && activityTo <= today,
   )
+  const requestedSort = searchParams.get('sort_by')
+  const sortBy = clientSortColumns.find(([key]) => key === requestedSort)?.[0] ?? 'name'
+  const sortDirection = searchParams.get('sort_direction') === 'desc' ? 'desc' : 'asc'
   const requestedPage = Number(searchParams.get('page'))
   const page = Number.isSafeInteger(requestedPage) ? Math.max(0, requestedPage - 1) : 0
   function updateClientFilters(fields: Record<string, string>, keepEmpty = false) {
@@ -269,9 +283,9 @@ function ClientDirectory() {
   }
   const clients = useQuery({
     enabled: validActivityPeriod,
-    queryKey: ['clients-page', search, accountStatus, clientStatusId, countryId, cityId, cleanupFilter, contractStatus, activityFrom, activityTo, page],
+    queryKey: ['clients-page', clientQueryParams, sortBy, sortDirection, language, page],
     queryFn: async () =>
-      (await api.get<ClientPage>('/clients/search-page', { params: { ...clientQueryParams, limit: 20, offset: page * 20 } })).data,
+      (await api.get<ClientPage>('/clients/search-page', { params: { ...clientQueryParams, sort_by: sortBy, sort_direction: sortDirection, sort_language: language, limit: 20, offset: page * 20 } })).data,
   })
   const parentClients = useQuery({
     queryKey: ['clients', 'parent-options', parentClientSearch.trim()],
@@ -639,9 +653,21 @@ function ClientDirectory() {
           <TableHead>
             <TableRow>
               {hasPermission('client.manage') && <TableCell padding="checkbox"><Checkbox aria-label={t('clients.selectPage')} checked={allCurrentPageSelected} indeterminate={selectedOnPage > 0 && !allCurrentPageSelected} onChange={event => setSelectedClientIds(current => updateClientPageSelection(current, currentPageIds, event.target.checked))} /></TableCell>}
-              <TableCell>{t('clients.code')}</TableCell><TableCell>{t('clients.client')}</TableCell>
-              <TableCell>{t('clients.status')}</TableCell><TableCell>{t('clients.region')}</TableCell><TableCell>{t('clients.timezone')}</TableCell>
-              <TableCell>{t('clients.contact')}</TableCell><TableCell>{t('clients.account')}</TableCell><TableCell>{t('clients.actions')}</TableCell>
+              {clientSortColumns.map(([key, label]) => (
+                <TableCell key={key} sortDirection={sortBy === key ? sortDirection : false}>
+                  <TableSortLabel
+                    active={sortBy === key}
+                    direction={sortBy === key ? sortDirection : 'asc'}
+                    onClick={() => updateClientFilters({
+                      sort_by: key,
+                      sort_direction: sortBy === key && sortDirection === 'asc' ? 'desc' : 'asc',
+                    })}
+                  >
+                    {t(label)}
+                  </TableSortLabel>
+                </TableCell>
+              ))}
+              <TableCell>{t('clients.actions')}</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>

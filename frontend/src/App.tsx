@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { api } from "./api/client";
+import { useAuth } from "./auth/AuthContext";
 import { AppLayout } from "./layouts/AppLayout";
 import { ProjectManagementPage } from "./pages/ProjectManagementPage";
 import { ProjectSchedulePage } from "./pages/ProjectSchedulePage";
@@ -10,7 +11,8 @@ import { ProjectRevisionQueue, ProjectWorkPackagesPage } from "./pages/ProjectWo
 import { ProjectRegisterPage } from "./pages/ProjectRegisterPage";
 import { ImplementationWorkspacePage } from "./pages/ImplementationWorkspacePage";
 import { SupportHandoverInboxPage } from "./pages/SupportHandoverInboxPage";
-import { implementationWorkspacePath, implementationWorkspacePermission, projectMyWorkPath, projectWorkspacePath, projectWorkspacePermission } from "./auth/projectWorkspaceAccess";
+import { implementationEntryPath, implementationLanding, implementationLoginPath, implementationPasswordPath,
+  implementationWorkspacePath, implementationWorkspacePermission, projectMyWorkPath, projectWorkspacePath, projectWorkspacePermission } from "./auth/projectWorkspaceAccess";
 import {
   ProjectWorkspaceCollaboration,
   ProjectWorkspaceHandover,
@@ -408,6 +410,11 @@ const PublicTicketReportPage = lazy(() =>
   })),
 );
 
+function ImplementationEntry() {
+  const { user, hasPermission } = useAuth();
+  return <Navigate to={implementationLanding(user?.user_type, hasPermission)} replace />;
+}
+
 export function App() {
   const serverClock = useQuery({
     queryKey: ["server-clock"],
@@ -430,6 +437,7 @@ export function App() {
     >
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path={implementationLoginPath} element={<LoginPage implementation />} />
         <Route path="/support-assistant-app/login" element={<LoginPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
@@ -453,6 +461,8 @@ export function App() {
         />
         <Route element={<ProtectedRoute />}>
           <Route path="change-password" element={<ChangePasswordPage />} />
+          <Route path={implementationEntryPath} element={<ImplementationEntry />} />
+          <Route path={implementationPasswordPath} element={<ChangePasswordPage />} />
           <Route path="support-assistant-app/change-password" element={<ChangePasswordPage />} />
           <Route path="support-assistant-app/unauthorized" element={<UnauthorizedPage />} />
           <Route element={<PermissionRoute anyOf={["support_assistant.call_center.access"]} />}>

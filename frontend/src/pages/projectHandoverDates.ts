@@ -53,7 +53,7 @@ export function handoverDates(row: HandoverDateSource): Record<HandoverDateKind,
   );
   const created = new Date(row.created_at);
   return {
-    delivery: latestDelivery ?? imported.delivery ?? (
+    delivery: row.current_status && !isFinalizedHandover(row.current_status) ? null : latestDelivery ?? imported.delivery ?? (
       isFinalizedHandover(row.current_status) ? imported.spreadsheetCreation ?? null : null
     ),
     acceptance: row.acceptance_date || null,

@@ -1,6 +1,9 @@
 export const projectWorkspacePath = "/project-workspace";
 export const projectMyWorkPath = "/project-my-work";
 export const implementationWorkspacePath = "/implementation-workspace";
+export const implementationEntryPath = "/implementation";
+export const implementationLoginPath = "/implementation/login";
+export const implementationPasswordPath = "/implementation/change-password";
 export const projectWorkspacePermission = "workspace.project_management.access";
 export const implementationWorkspacePermission = "workspace.implementation.access";
 export const supportWorkspacePermission = "workspace.support.access";
@@ -46,6 +49,19 @@ export function deliveryWorkspaceLanding(userType: string | undefined, hasPermis
   return null;
 }
 
+export function implementationLanding(userType: string | undefined, hasPermission: (permission: string) => boolean) {
+  if (userType === "CLIENT_PORTAL") return "/portal";
+  if (userType !== "EMPLOYEE" || !hasPermission(implementationWorkspacePermission)) return "/unauthorized";
+  if (hasPermission("project.assignment.respond")) return "/implementation-intake?view=queue";
+  if (hasPermission("implementation.task.assign")) return `${implementationWorkspacePath}?view=delivery`;
+  return implementationWorkspacePath;
+}
+
+export function isImplementationEntryRoute(pathname: string) {
+  return [implementationEntryPath, implementationLoginPath, implementationPasswordPath, implementationWorkspacePath,
+    "/implementation-intake", "/implementation-analytics"].includes(pathname.replace(/\/$/, ""));
+}
+
 const projectWorkspaceRoutes = [
   projectWorkspacePath,
   projectMyWorkPath,
@@ -69,7 +85,7 @@ export function isAllowedDeliveryRoute(pathname: string, hasPermission: (permiss
   }
   if (hasPermission(projectWorkspacePermission) && isProjectWorkspaceRoute(pathname)) return true;
   return hasPermission(implementationWorkspacePermission) && [
-    implementationWorkspacePath, "/implementation-intake", "/implementation-analytics",
+    implementationEntryPath, implementationPasswordPath, implementationWorkspacePath, "/implementation-intake", "/implementation-analytics",
     "/projects", "/notifications", "/change-password", "/unauthorized",
   ].some((route) => pathname === route || pathname.startsWith(`${route}/`));
 }

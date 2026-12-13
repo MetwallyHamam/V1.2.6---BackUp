@@ -1,11 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-  deliveryWorkspaceLanding, implementationWorkspacePermission, isAllowedDeliveryRoute,
+  deliveryWorkspaceLanding, implementationLanding, implementationWorkspacePermission, isAllowedDeliveryRoute,
   projectWorkspacePermission, supportWorkspacePermission,
   preferredWorkspace, rememberWorkspace,
 } from "../auth/projectWorkspaceAccess";
 
 describe("Project Workspace access", () => {
+  it("lands Implementation profiles on their authorized work surface", () => {
+    const permissions = new Set([implementationWorkspacePermission]);
+    const has = (permission: string) => permissions.has(permission);
+    expect(implementationLanding("EMPLOYEE", has)).toBe("/implementation-workspace");
+    expect(isAllowedDeliveryRoute("/implementation/change-password", has)).toBe(true);
+    permissions.add("implementation.task.assign");
+    expect(implementationLanding("EMPLOYEE", has)).toBe("/implementation-workspace?view=delivery");
+    permissions.add("project.assignment.respond");
+    expect(implementationLanding("EMPLOYEE", has)).toBe("/implementation-intake?view=queue");
+    permissions.delete(implementationWorkspacePermission);
+    expect(implementationLanding("EMPLOYEE", has)).toBe("/unauthorized");
+    expect(implementationLanding("CLIENT_PORTAL", has)).toBe("/portal");
+  });
   it("uses explicit workspace grants instead of shared task or ticket permissions", () => {
     const permissions = new Set([projectWorkspacePermission, "implementation.task.view", "ticket.view.own"]);
     const has = (permission: string) => permissions.has(permission);

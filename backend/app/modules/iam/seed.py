@@ -340,6 +340,8 @@ PERMISSIONS = [
     "project_handover.view",
     "project_handover.manage",
     "project_handover.edit_pending",
+    "project_handover.submit",
+    "project_handover.review",
     "project_handover.delete",
     "project_handover.client.lookup",
     "project_handover.client.create",
@@ -735,6 +737,8 @@ PROFILE_MAP = {
         "handover.view",
     },
     "SUPPORT_HANDOVER_REVIEWER": {
+        "project_handover.view",
+        "project_handover.review",
         "project.portfolio.view",
         "cross_department.history.view",
         "handover.view",
@@ -880,6 +884,9 @@ for _profile_code in (
         {"client_access.view", "client_access.manage", "client_access.reveal"}
     )
 
+for code in ("IMPLEMENTATION_MANAGER", "IMPLEMENTATION_TEAM_LEADER", "IMPLEMENTATION_ENGINEER"):
+    PROFILE_MAP[code].update({"project_handover.view", "project_handover.submit",
+                              "project_handover.edit_pending", "project_handover.client.lookup"})
 PROFILE_MAP["IMPLEMENTATION"] = PROFILE_MAP["IMPLEMENTATION_MANAGER"] | PROFILE_MAP["IMPLEMENTATION_ENGINEER"]
 
 NAMES = {

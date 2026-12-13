@@ -1,5 +1,6 @@
 import json
 import logging
+from hashlib import sha256
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
@@ -32,6 +33,7 @@ from app.modules.project_handovers.schemas import (
     HandoverCreate,
     HandoverCustomizations,
     HandoverRead,
+    HandoverReview,
     HandoverUpdate,
     HandoverWarrantyTerm,
     ProjectManagerRead,
@@ -109,9 +111,14 @@ def delivery_clients(
     limit: int = Query(default=100, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("project_handover.client.lookup")),
+    actor: User = Depends(require_permission("project_handover.client.lookup")),
 ) -> list[dict[str, object]]:
     statement = select(Client).where(Client.is_active.in_([True]))
+    access = effective_permissions(db, actor)
+    if access.branch_scope_ids:
+        raise AuthorizationError()
+    if access.client_scope_ids:
+        statement = statement.where(Client.id.in_(access.client_scope_ids))
     if term := (search or "").strip():
         statement = statement.where(or_(Client.code.icontains(term, autoescape=True), Client.name.icontains(term, autoescape=True)))
     return [{"id": row.id, "code": row.code, "name": row.name} for row in db.scalars(statement.order_by(Client.name, Client.id).offset(offset).limit(limit))]
@@ -297,10 +304,53 @@ def can_access(db: Session, user: User, row: ProjectHandover) -> bool:
     return manageable(db, user) or row.delivered_by_user_id == user.id or db.scalar(select(HandoverRecipient.id).where(HandoverRecipient.handover_id == row.id, HandoverRecipient.user_id == user.id)) is not None
 
 
+def reviewer_scope(db: Session, user: User):
+    access = effective_permissions(db, user)
+    if user.user_type == "EMPLOYEE" and "project_handover.review" in access.permissions and not access.branch_scope_ids:
+        return set(access.client_scope_ids)
+    return None
+
+
+def reviewer_has_scope(db: Session, user: User, row: ProjectHandover) -> bool:
+    scope = reviewer_scope(db, user)
+    return scope is not None and (not scope or row.client_id in scope)
+
+
+def last_submitter(db: Session, row: ProjectHandover) -> int:
+    actor_id = db.scalar(select(AuditLog.actor_user_id).where(
+        AuditLog.entity_type == "ProjectHandover", AuditLog.entity_id == str(row.id),
+        AuditLog.action.in_(["project_handover.submitted", "project_handover.updated"]),
+    ).order_by(AuditLog.id.desc()).limit(1))
+    return actor_id or row.delivered_by_user_id
+
+
+def review_revision(row: ProjectHandover, products: list[HandoverProduct]) -> str:
+    return sha256(f"{row.id}:{row.updated_at.isoformat()}:{sorted(product.id for product in products)}".encode()).hexdigest()
+
+
+def require_submission_scope(db: Session, user: User, client_id: int) -> None:
+    access = effective_permissions(db, user)
+    if access.branch_scope_ids or (access.client_scope_ids and client_id not in access.client_scope_ids):
+        raise AuthorizationError()
+
+
+def handover_for_update(db: Session, handover_id: int) -> ProjectHandover:
+    row = db.scalar(select(ProjectHandover).where(ProjectHandover.id == handover_id).with_for_update().with_hint(
+        ProjectHandover, "WITH (UPDLOCK, ROWLOCK)", dialect_name="mssql",
+    ))
+    if row is None:
+        raise NotFoundError()
+    return row
+
+
 def serialize(db: Session, row: ProjectHandover, user: User) -> HandoverRead:
     client = db.get(Client, row.client_id); deliverer = db.get(User, row.delivered_by_user_id)
     recipients = list(db.scalars(select(HandoverRecipient).where(HandoverRecipient.handover_id == row.id)))
     products = list(db.scalars(select(HandoverProduct).where(HandoverProduct.handover_id == row.id)))
+    can_review = (
+        row.current_status == "READY" and reviewer_has_scope(db, user, row)
+        and user.id not in {row.delivered_by_user_id, last_submitter(db, row)}
+    )
     points = list(db.scalars(select(HandoverPendingPoint).where(HandoverPendingPoint.handover_id == row.id)))
     source_templates = list(db.scalars(select(HandoverSourceTemplate).where(HandoverSourceTemplate.handover_id == row.id).order_by(HandoverSourceTemplate.id)))
     documents=list(db.scalars(select(HandoverDocument).where(HandoverDocument.handover_id==row.id)))
@@ -328,6 +378,7 @@ def serialize(db: Session, row: ProjectHandover, user: User) -> HandoverRead:
         customizations=HandoverCustomizations.model_validate_json(row.customizations_json) if row.customizations_json else None,
         warranty_months=row.warranty_months, warranty_start_date=row.warranty_start_date, acceptance_date=row.acceptance_date,
         pending_points=row.pending_points, current_status=row.current_status, notes=row.notes, created_at=row.created_at,
+        can_review=can_review, review_revision=review_revision(row, products) if can_review else None,
         recipients=[{"user_id": x.user_id, "name": users.get(x.user_id, "Unknown"), "accepted": x.accepted} for x in recipients],
         products=[{"id": x.id, "product_id": x.product_id, "product": product_names.get(x.product_id, "Unknown"), "product_module_id": x.product_module_id, "module": module_names.get(x.product_module_id) if x.product_module_id else None, "service_id": x.service_id, "service": service_names.get(x.service_id) if x.service_id else None, "delivery_status": x.delivery_status, "delivered_version": x.delivered_version, "delivery_percent": float(x.delivery_percent) if x.delivery_percent is not None else None, "delivery_date": x.delivery_date, "notes": x.notes} for x in products],
         structured_pending_points=[{"id": x.id, "product_id": x.product_id, "product": product_names.get(x.product_id, "Unknown"), "product_module_id": x.product_module_id, "module": module_names.get(x.product_module_id) if x.product_module_id else None, "service_id": x.service_id, "service": service_names.get(x.service_id) if x.service_id else None, "description": x.description, "status": x.status} for x in points],
@@ -341,7 +392,12 @@ def list_handovers(db: Session = Depends(get_db), user: User = Depends(require_p
     query = select(ProjectHandover).order_by(ProjectHandover.created_at.desc())
     if not manageable(db, user):
         assigned = select(HandoverRecipient.handover_id).where(HandoverRecipient.user_id == user.id)
-        query = query.where(or_(ProjectHandover.delivered_by_user_id == user.id, ProjectHandover.id.in_(assigned)))
+        access = [ProjectHandover.delivered_by_user_id == user.id, ProjectHandover.id.in_(assigned)]
+        review_clients = reviewer_scope(db, user)
+        if review_clients is None:
+            query = query.where(or_(*access))
+        elif review_clients:
+            query = query.where(or_(*access, ProjectHandover.client_id.in_(review_clients)))
     return [serialize(db, row, user) for row in db.scalars(query).all()]
 
 
@@ -358,7 +414,10 @@ def create_project_manager(data: ProjectManagerWrite, db: Session = Depends(get_
 
 
 @router.post("", response_model=HandoverRead, status_code=201)
-def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("project_handover.manage"))) -> HandoverRead:
+def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: User = Depends(require_any_permission("project_handover.manage", "project_handover.submit"))) -> HandoverRead:
+    if data.current_status in {"DELIVERED", "ACCEPTED"}:
+        raise ConflictError("HANDOVER_REVIEW_REQUIRED", "Submit the handover for authorized delivery review first.")
+    require_submission_scope(db, user, data.client_id)
     if data.project_number and db.scalar(select(ProjectHandover.id).where(ProjectHandover.project_number == data.project_number)):
         raise ConflictError("DUPLICATE_PROJECT_NUMBER", "That project number already exists.")
     client = db.get(Client, data.client_id)
@@ -390,7 +449,8 @@ def create_handover(data: HandoverCreate, db: Session = Depends(get_db), user: U
     db.add_all(HandoverSourceTemplate(handover_id=row.id, **values) for values in template_values)
     db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.add_all(HandoverPendingPoint(handover_id=row.id, **values) for values in point_values)
-    db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.created", new_values_json=json.dumps(data.model_dump(), default=str)))
+    action = "project_handover.submitted" if row.current_status == "READY" else "project_handover.created"
+    db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action=action, new_values_json=json.dumps(data.model_dump(), default=str)))
     db.commit(); db.refresh(row); return serialize(db, row, user)
 
 
@@ -401,17 +461,21 @@ def update_handover(
     db: Session = Depends(get_db),
     user: User = Depends(require_any_permission("project_handover.edit_pending", "project_handover.manage")),
 ) -> HandoverRead:
-    row = db.get(ProjectHandover, handover_id)
-    if not row:
-        raise NotFoundError()
+    row = handover_for_update(db, handover_id)
+    require_submission_scope(db, user, row.client_id)
+    if row.client_id != data.client_id:
+        require_submission_scope(db, user, data.client_id)
     finalized = row.current_status in {"DELIVERED", "ACCEPTED"}
     if finalized:
         if not manageable(db, user):
             raise AuthorizationError()
         if "current_status" in data.model_fields_set and data.current_status != row.current_status:
             raise ConflictError("HANDOVER_FINALIZED", "The status of a finalized handover cannot be changed.")
-    elif not _has(db, user, "project_handover.edit_pending"):
-        raise AuthorizationError()
+    else:
+        if not _has(db, user, "project_handover.edit_pending") or not can_access(db, user, row):
+            raise AuthorizationError()
+        if data.current_status in {"DELIVERED", "ACCEPTED"}:
+            raise ConflictError("HANDOVER_REVIEW_REQUIRED", "Submit the handover for authorized delivery review first.")
     client = db.get(Client, data.client_id)
     if not client or not client.is_active:
         raise NotFoundError("Client not found or inactive.")
@@ -434,14 +498,31 @@ def update_handover(
         manager = ProjectManager(full_name=data.project_manager_name, email=data.project_manager_email, phone_number=data.project_manager_phone, is_active=True)
         db.add(manager); db.flush(); manager_id = manager.id
     product_values, point_values = validated_scope(db, data)
+    if finalized:
+        existing_products = list(db.scalars(select(HandoverProduct).where(HandoverProduct.handover_id == row.id)))
+        confirmed_fields = ("product_id", "product_module_id", "service_id", "delivery_status", "delivered_version",
+                            "delivery_percent", "delivery_date", "notes")
+        saved_products = [{key: getattr(product, key) for key in confirmed_fields} for product in existing_products]
+        def signature(product):
+            fields = dict(product)
+            for key in ("delivered_version", "notes"):
+                fields[key] = fields.get(key) or None
+            if fields["delivery_percent"] is not None:
+                fields["delivery_percent"] = float(fields["delivery_percent"])
+            return tuple(fields[key] for key in confirmed_fields)
+        if "products" in data.model_fields_set and sorted(map(signature, saved_products), key=str) != sorted(
+            map(signature, product_values), key=str
+        ):
+            raise ConflictError("HANDOVER_SCOPE_CONFIRMED", "Confirmed product delivery cannot be changed in the handover editor.")
     template_values = validated_templates(db, data)
     values = data.model_dump(exclude={"project_number", "recipient_user_ids", "products", "structured_pending_points", "source_templates", "project_manager_id", "customizations"})
     values.pop("company_project_number")
-    if finalized:
+    if finalized or "current_status" not in data.model_fields_set:
         values["current_status"] = row.current_status
     old_values = {field: getattr(row, field) for field in values}
     old_values["company_project_id"] = row.company_project_id
     row.company_project_id = linked_project_id
+    row.updated_at = server_now()
     for field, value in values.items():
         setattr(row, field, value)
     row.project_manager_id = manager_id
@@ -454,17 +535,60 @@ def update_handover(
         if recipient.user_id not in engineer_ids:
             db.delete(recipient)
     assigned_ids = {recipient.user_id for recipient in existing_recipients}
-    db.execute(delete(HandoverProduct).where(HandoverProduct.handover_id == row.id))
+    if not finalized:
+        db.execute(delete(HandoverProduct).where(HandoverProduct.handover_id == row.id))
+        db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.execute(delete(HandoverPendingPoint).where(HandoverPendingPoint.handover_id == row.id))
     db.execute(delete(HandoverSourceTemplate).where(HandoverSourceTemplate.handover_id == row.id))
     db.add_all(HandoverRecipient(handover_id=row.id, user_id=engineer_id) for engineer_id in engineer_ids - assigned_ids)
     db.add_all(HandoverSourceTemplate(handover_id=row.id, **values) for values in template_values)
-    db.add_all(HandoverProduct(handover_id=row.id, **values) for values in product_values)
     db.add_all(HandoverPendingPoint(handover_id=row.id, **values) for values in point_values)
     new_values = data.model_dump()
     new_values["current_status"] = row.current_status
     db.add(AuditLog(actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id), action="project_handover.updated", old_values_json=json.dumps(old_values, default=str), new_values_json=json.dumps(new_values, default=str)))
     db.commit(); db.refresh(row)
+    return serialize(db, row, user)
+
+
+@router.post("/{handover_id}/review", response_model=HandoverRead)
+def review_handover(
+    handover_id: int, data: HandoverReview, db: Session = Depends(get_db),
+    user: User = Depends(require_permission("project_handover.review")),
+) -> HandoverRead:
+    row = handover_for_update(db, handover_id)
+    if not reviewer_has_scope(db, user, row) or user.id in {row.delivered_by_user_id, last_submitter(db, row)}:
+        raise AuthorizationError("A separate authorized reviewer must confirm delivery.")
+    products = list(db.scalars(select(HandoverProduct).where(HandoverProduct.handover_id == row.id)))
+    if row.current_status != "READY" or data.revision != review_revision(row, products):
+        raise ConflictError("HANDOVER_REVIEW_STALE", "The submission changed. Open the latest handover and review it again.")
+    decisions = {item.product_line_id: item.status for item in data.products}
+    notes = (data.notes or "").strip()
+    if len(decisions) != len(data.products) or set(decisions) != {product.id for product in products}:
+        raise ConflictError("HANDOVER_REVIEW_INCOMPLETE", "Review every product line exactly once.")
+    confirming = data.decision == "CONFIRM"
+    if confirming and (not products or any(status != "DELIVERED" for status in decisions.values())):
+        raise ConflictError("HANDOVER_DELIVERY_UNCONFIRMED", "Confirm delivery for every product before confirming the project.")
+    today = server_today()
+    if any(product.delivery_date and product.delivery_date > today and decisions[product.id] == "DELIVERED"
+           for product in products):
+        raise ConflictError("HANDOVER_FUTURE_DELIVERY", "Confirmed delivery dates cannot be in the future.")
+    if not confirming and not notes:
+        raise ConflictError("HANDOVER_RETURN_REASON_REQUIRED", "Explain what Implementation needs to correct.")
+    old = {"status": row.current_status, "products": {product.id: product.delivery_status for product in products}}
+    for product in products:
+        product.delivery_status = decisions[product.id]
+        product.delivery_date = (product.delivery_date or today) if product.delivery_status == "DELIVERED" else None
+    row.current_status = "DELIVERED" if confirming else "ON_HOLD"
+    row.updated_at = server_now()
+    if notes:
+        db.add(HandoverComment(handover_id=row.id, author_user_id=user.id, body=notes))
+    db.add(AuditLog(
+        actor_user_id=user.id, entity_type="ProjectHandover", entity_id=str(row.id),
+        action="project_handover.confirmed" if confirming else "project_handover.returned",
+        old_values_json=json.dumps(old), new_values_json=json.dumps({"status": row.current_status, "products": decisions}),
+    ))
+    db.commit()
+    db.refresh(row)
     return serialize(db, row, user)
 
 
@@ -514,19 +638,19 @@ def delete_handover(
 def get_handover(handover_id: int, db: Session = Depends(get_db), user: User = Depends(require_permission("project_handover.view"))) -> HandoverRead:
     row=db.get(ProjectHandover,handover_id)
     if not row: raise NotFoundError()
-    if not can_access(db,user,row): raise AuthorizationError()
+    if not (can_access(db,user,row) or reviewer_has_scope(db, user, row)): raise AuthorizationError()
     return serialize(db,row,user)
 
 
 @router.post("/{handover_id}/comments", response_model=HandoverRead)
-def comment(handover_id: int, data: CommentCreate, db: Session = Depends(get_db), user: User = Depends(require_permission("project_handover.manage"))) -> HandoverRead:
+def comment(handover_id: int, data: CommentCreate, db: Session = Depends(get_db), user: User = Depends(require_any_permission("project_handover.manage", "project_handover.submit"))) -> HandoverRead:
     row=db.get(ProjectHandover,handover_id)
     if not row: raise NotFoundError()
     if not can_access(db,user,row): raise AuthorizationError()
     db.add(HandoverComment(handover_id=row.id,author_user_id=user.id,body=data.body)); db.commit(); return serialize(db,row,user)
 
 @router.post("/{handover_id}/documents",response_model=HandoverRead)
-async def upload_doc(handover_id:int,upload:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(require_permission("project_handover.manage")),settings:Settings=Depends(get_settings))->HandoverRead:
+async def upload_doc(handover_id:int,upload:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(require_any_permission("project_handover.manage", "project_handover.submit")),settings:Settings=Depends(get_settings))->HandoverRead:
     from app.modules.internal_operations.attachments import store_document
     row=db.get(ProjectHandover,handover_id)
     if not row or not can_access(db,user,row): raise NotFoundError()
@@ -535,6 +659,6 @@ async def upload_doc(handover_id:int,upload:UploadFile=File(...),db:Session=Depe
 @router.get("/{handover_id}/documents/{document_id}/download")
 def download_doc(handover_id:int,document_id:int,db:Session=Depends(get_db),user:User=Depends(require_permission("project_handover.view")),settings:Settings=Depends(get_settings))->FileResponse:
     row=db.get(ProjectHandover,handover_id);doc=db.get(HandoverDocument,document_id)
-    if not row or not doc or doc.handover_id!=handover_id or not can_access(db,user,row): raise NotFoundError()
+    if not row or not doc or doc.handover_id!=handover_id or not (can_access(db,user,row) or reviewer_has_scope(db,user,row)): raise NotFoundError()
     path=Path(settings.attachment_storage_path).resolve()/"internal-operations"/str(handover_id)/doc.stored_filename
     return FileResponse(path,media_type=doc.content_type,filename=doc.original_filename)

@@ -20,7 +20,10 @@ import { keyframes } from "@mui/material/styles";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation, useNavigate } from "react-router-dom";
-import { preferredWorkspace } from "../auth/projectWorkspaceAccess";
+import {
+  implementationEntryPath, implementationLoginPath, implementationPasswordPath, implementationWorkspacePermission,
+  isImplementationEntryRoute, preferredWorkspace,
+} from "../auth/projectWorkspaceAccess";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
@@ -95,7 +98,22 @@ export function loginDestination(
   return returnTo ?? safeSaved ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
 }
 
-export function LoginPage() {
+export function implementationLoginDestination(
+  user: { require_password_change: boolean; user_type?: string; permissions: string[] },
+  state: LoginNavigationState | null,
+) {
+  if (user.user_type === "CLIENT_PORTAL") return user.require_password_change ? "/change-password" : "/portal";
+  if (user.require_password_change) return implementationPasswordPath;
+  if (user.user_type !== "EMPLOYEE" || !user.permissions.includes(implementationWorkspacePermission)) return "/unauthorized";
+  const requested = state?.from;
+  if (requested?.pathname && isImplementationEntryRoute(requested.pathname)
+    && requested.pathname !== implementationLoginPath && requested.pathname !== implementationPasswordPath) {
+    return `${requested.pathname}${requested.search ?? ""}${requested.hash ?? ""}`;
+  }
+  return implementationEntryPath;
+}
+
+export function LoginPage({ implementation = false }: { implementation?: boolean }) {
   const { login } = useAuth();
   const { t, i18n } = useTranslation();
   const isRtl = i18n.dir() === "rtl";
@@ -130,6 +148,10 @@ export function LoginPage() {
     try {
       const user = await login(values.login, values.password);
       resetField("password");
+      if (implementation) {
+        navigate(implementationLoginDestination(user, location.state as LoginNavigationState | null), { replace: true });
+        return;
+      }
       if (isSupportAssistantAppPath(location.pathname)) {
         const from = (location.state as LoginNavigationState | null)?.from;
         const destination = from?.pathname && isSupportAssistantAppPath(from.pathname)
@@ -281,7 +303,7 @@ export function LoginPage() {
               variant="caption"
               sx={{ color: "#9fb3ce", letterSpacing: 2.3 }}
             >
-              SUPPORT HUB
+              MIHUB
             </Typography>
           </Box>
         </Stack>
@@ -313,7 +335,7 @@ export function LoginPage() {
             whiteSpace: "nowrap",
           }}
         >
-          {t("auth.heroEyebrow")}
+          {t(implementation ? "auth.implementation.eyebrow" : "auth.heroEyebrow")}
         </Typography>
         <Typography
           component="h1"
@@ -330,7 +352,7 @@ export function LoginPage() {
               : '"Bahnschrift", "Aptos Display", "Segoe UI Variable Display", "Segoe UI", sans-serif',
           }}
         >
-          {t("auth.heroTitleStart")} <Box component="span" sx={{ color: "#2dd4bf" }}>{t("auth.heroTitleAccent")}</Box>
+          {t(implementation ? "auth.implementation.heroTitle" : "auth.heroTitleStart")} <Box component="span" sx={{ color: "#2dd4bf" }}>{t(implementation ? "auth.implementation.heroAccent" : "auth.heroTitleAccent")}</Box>
         </Typography>
         <Typography
           sx={{
@@ -345,7 +367,7 @@ export function LoginPage() {
             wordBreak: "keep-all",
           }}
         >
-          {t("auth.heroDescription")}
+          {t(implementation ? "auth.implementation.heroDescription" : "auth.heroDescription")}
         </Typography>
         </Box>
         <Box
@@ -508,7 +530,7 @@ export function LoginPage() {
           </Box>
           <Box>
             <Typography color="#0a1f46" fontWeight={900} lineHeight={1}>MILLENSYS</Typography>
-            <Typography variant="caption" color="text.secondary" letterSpacing={1.6}>SUPPORT HUB</Typography>
+            <Typography variant="caption" color="text.secondary" letterSpacing={1.6}>MIHUB</Typography>
           </Box>
         </Stack>
         <Typography
@@ -527,13 +549,13 @@ export function LoginPage() {
           {t("auth.secureWorkspace")}
         </Typography>
         <Typography variant="h4" fontWeight={900} color="#0a1f46" gutterBottom>
-          {t("auth.welcomeBack")}
+          {t(implementation ? "auth.implementation.signIn" : "auth.welcomeBack")}
         </Typography>
         <Typography
           color="text.secondary"
           sx={{ mb: 3, "@media (max-height: 700px)": { mb: 1 } }}
         >
-          {t("auth.workspacePrompt")}
+          {t(implementation ? "auth.implementation.prompt" : "auth.workspacePrompt")}
         </Typography>
         {sessionNotice && (
           <Alert severity="warning" sx={{ mb: 2 }}>
@@ -635,6 +657,10 @@ export function LoginPage() {
         <Button fullWidth component={Link} to="/forgot-password" target={isSupportAssistantAppPath(location.pathname) ? "_blank" : undefined} rel="noopener" sx={{ mt: 1, color: "#0a1f46" }}>
           {t("auth.forgotPassword")}
         </Button>
+        {!isSupportAssistantAppPath(location.pathname) && <Button fullWidth component={Link}
+          to={implementation ? "/login" : implementationLoginPath} sx={{ color: "#0a1f46" }}>
+          {t(implementation ? "auth.implementation.supportSignIn" : "auth.implementation.signIn")}
+        </Button>}
         <Divider sx={{ my: 2.25, "@media (max-height: 700px)": { my: 1 } }} />
         <Stack direction="row" alignItems="center" justifyContent="center" gap={1}>
           <VerifiedUserOutlined sx={{ color: "#0d9488", fontSize: 18 }} />
@@ -675,7 +701,7 @@ export function LoginPage() {
             "@media (max-height: 620px)": { fontSize: 17 },
           }}
         >
-          {t("auth.heroTitleStart")} <Box component="span" sx={{ color: "#2dd4bf" }}>{t("auth.heroTitleAccent")}</Box>
+          {t(implementation ? "auth.implementation.heroTitle" : "auth.heroTitleStart")} <Box component="span" sx={{ color: "#2dd4bf" }}>{t(implementation ? "auth.implementation.heroAccent" : "auth.heroTitleAccent")}</Box>
         </Typography>
         <Typography
           sx={{
@@ -688,7 +714,7 @@ export function LoginPage() {
             "@media (max-height: 700px)": { display: "none" },
           }}
         >
-          {t("auth.heroDescription")}
+          {t(implementation ? "auth.implementation.heroDescription" : "auth.heroDescription")}
         </Typography>
       </Box>
     </Box>

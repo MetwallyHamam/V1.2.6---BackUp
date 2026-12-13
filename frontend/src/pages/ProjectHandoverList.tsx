@@ -164,7 +164,8 @@ export function ProjectHandoverList({ handovers, onOpen, canEdit, onEdit }: {
                 <Typography variant="subtitle2" fontWeight={700} sx={{ overflowWrap: "anywhere" }}>{row.project_name}</Typography>
                 <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
                   {row.project_number} · {row.client_name}
-                  {row.products.length > 0 && ` · ${t("projectHandovers.scopeDeliverySummary", {
+                  {row.products.length > 0 && ` · ${t(isFinalizedHandover(row.current_status)
+                    ? "projectHandovers.scopeDeliverySummary" : "projectHandovers.reviewFlow.reportedSummary", {
                     delivered: row.products.filter(item => item.delivery_status === "DELIVERED").length,
                     total: row.products.length,
                   })}`}

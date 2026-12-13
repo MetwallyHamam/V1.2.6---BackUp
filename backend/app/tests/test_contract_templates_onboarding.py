@@ -8,7 +8,7 @@ from app.modules.clients.models import Client, ClientDepartmentLink, ClientStatu
 from app.modules.contracts.models import BusinessCalendar, Contract, ContractCoverage, ContractTemplate
 from app.modules.dashboards.models import SavedView
 from app.modules.iam.models import AuditLog, Department, Permission, Profile, ProfilePermission, User
-from app.modules.project_handovers.models import HandoverSourceTemplate
+from app.modules.project_handovers.models import HandoverSourceTemplate, ProjectHandover
 from app.modules.visits.models import ClientVisitEntitlement, VisitType
 
 
@@ -311,7 +311,11 @@ def test_delivery_project_number_is_generated_automatically(
             "products": [],
         },
     )
-    assert finalized.status_code == 200, finalized.text
+    assert finalized.status_code == 409, finalized.text
+    assert finalized.json()["error"]["code"] == "HANDOVER_REVIEW_REQUIRED"
+    legacy = database.get(ProjectHandover, handover.json()["id"])
+    legacy.current_status = "DELIVERED"
+    database.commit()
     corrected = client.patch(
         f"/api/v1/project-handovers/{handover.json()['id']}",
         headers=admin_headers,

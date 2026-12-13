@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import delete, desc, func, or_, select, update
+from sqlalchemy import case, delete, desc, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -500,6 +500,9 @@ def search_clients_page(
     contract_status: Literal["ACTIVE", "EXPIRED", "NONE", "EXPIRING_SOON"] | None = None,
     no_activity_from: date | None = None,
     no_activity_to: date | None = None,
+    sort_by: Literal["code", "name", "status", "region", "timezone", "contact", "account"] = "name",
+    sort_direction: Literal["asc", "desc"] = "asc",
+    sort_language: Literal["en", "ar"] = "en",
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
@@ -560,9 +563,24 @@ def search_clients_page(
         term = f"%{search.strip()}%"
         filters.append(or_(Client.code.like(term), Client.name.like(term)))
     total = db.scalar(select(func.count(Client.id)).where(*filters)) or 0
-    items = list(
-        db.scalars(select(Client).where(*filters).order_by(Client.name, Client.id).offset(offset).limit(limit))
+    status_name = ClientStatus.name
+    if sort_language == "ar":
+        status_name = func.coalesce(func.nullif(ClientStatus.name_ar, ""), ClientStatus.name)
+    sort_column = {
+        "code": Client.code,
+        "name": Client.name,
+        "status": select(status_name).where(ClientStatus.id == Client.status_id).scalar_subquery(),
+        "region": func.coalesce(func.nullif(Client.country, ""), func.nullif(Client.zone, "")),
+        "timezone": Client.timezone,
+        "contact": func.coalesce(Client.email, Client.phone_number),
+        "account": Client.is_active,
+    }[sort_by]
+    ordered = select(Client).where(*filters).order_by(
+        case((sort_column.is_(None), 1), else_=0),
+        sort_column.desc() if sort_direction == "desc" else sort_column.asc(),
+        Client.id,
     )
+    items = list(db.scalars(ordered.offset(offset).limit(limit)))
     return ClientPageRead(items=items, total=total, limit=limit, offset=offset)
 
 

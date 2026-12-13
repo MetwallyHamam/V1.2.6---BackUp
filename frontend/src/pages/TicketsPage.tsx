@@ -508,6 +508,8 @@ const filterKeys = [
   "department_requests_only",
   "escalations_sent_only",
   "routing_status",
+  "include_change_requests",
+  "shift_handover_only",
   "open_only",
   "unassigned_only",
   "strictly_unassigned_only",
@@ -553,6 +555,8 @@ const hiddenFilterKeys = [
   "my_department_requests",
   "department_requests_only",
   "escalations_sent_only",
+  "include_change_requests",
+  "shift_handover_only",
   "open_only",
   "unassigned_only",
   "due_soon",
@@ -1312,7 +1316,7 @@ export function TicketsPage() {
   const activeFilters = {
     ...Object.fromEntries(
       Object.entries(queueFilters).filter(
-        ([key, value]) => value && key !== "entitlement_status",
+        ([key, value]) => value && key !== "entitlement_status" && key !== "include_change_requests",
       ),
     ),
     ...(approvalTab
@@ -1323,7 +1327,7 @@ export function TicketsPage() {
     ...(handoverTab ? { shift_handover_only: "true" } : {}),
   };
   const ticketListParams = {
-    ...(!filters.ticket_type_id ? { exclude_ticket_type_code: "CHANGE_REQUEST" } : {}),
+    ...(!filters.ticket_type_id && filters.include_change_requests !== "true" ? { exclude_ticket_type_code: "CHANGE_REQUEST" } : {}),
     timezone_offset_minutes: -new Date().getTimezoneOffset(),
   };
   const escalationCountFilters = Object.fromEntries(
@@ -1350,6 +1354,7 @@ export function TicketsPage() {
       "tickets",
       trashTab ? "trash" : "active",
       activeFilters,
+      ticketListParams,
       page,
       pageSize,
       sortBy,

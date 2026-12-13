@@ -53,7 +53,7 @@ class HandoverCreate(BaseModel):
     warranty_start_date: date | None = None
     acceptance_date: date | None = None
     pending_points: str | None = Field(default=None, max_length=10000)
-    current_status: Literal["DRAFT", "READY", "DELIVERED", "ACCEPTED", "ON_HOLD"] = "DRAFT"
+    current_status: Literal["DRAFT", "READY", "DELIVERED", "ACCEPTED", "ON_HOLD"] = "READY"
     notes: str | None = Field(default=None, max_length=10000)
     customizations: HandoverCustomizations | None = None
     products: list[ProductLine] = Field(default_factory=list, max_length=100)
@@ -62,6 +62,18 @@ class HandoverCreate(BaseModel):
 
 class HandoverUpdate(HandoverCreate):
     project_number: None = None
+
+
+class ReviewProduct(BaseModel):
+    product_line_id: int
+    status: Literal["DELIVERED", "PENDING", "HOLD"]
+
+
+class HandoverReview(BaseModel):
+    revision: str = Field(min_length=64, max_length=64)
+    decision: Literal["CONFIRM", "RETURN"]
+    products: list[ReviewProduct] = Field(default_factory=list, max_length=100)
+    notes: str | None = Field(default=None, max_length=2000)
 
 
 class ProjectManagerWrite(BaseModel):
@@ -102,6 +114,8 @@ class HandoverRead(BaseModel):
     acceptance_date: date | None
     pending_points: str | None
     current_status: str
+    review_revision: str | None = None
+    can_review: bool = False
     notes: str | None
     customizations: HandoverCustomizations | None = None
     created_at: datetime

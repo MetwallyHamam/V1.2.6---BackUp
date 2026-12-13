@@ -87,7 +87,7 @@ test("delivers multiple modules with separate pending-point scope and preserved 
     </QueryClientProvider>,
   );
   const next = () => fireEvent.click(screen.getByRole("button", { name: "Next" }));
-  fireEvent.click(screen.getByRole("button", { name: "Deliver project" }));
+  fireEvent.click(screen.getByRole("button", { name: "New handover" }));
   const projectName = screen.getByRole("textbox", { name: /project name/i });
   fireEvent.change(projectName, { target: { value: "Clinic Rollout" } });
   fireEvent.change(screen.getByLabelText("Linked company project number (optional)"), {
@@ -137,15 +137,16 @@ test("delivers multiple modules with separate pending-point scope and preserved 
   next();
   expect(within(wizard).getByText(/Estimated last covered day.*2028-02-28/)).toBeVisible();
   expect(await within(wizard).findByText(/Review the handover dates.*W-21/)).toBeVisible();
-  fireEvent.click(within(wizard).getByRole("button", { name: "Save draft" }));
+  fireEvent.click(within(wizard).getByRole("button", { name: "Submit for review" }));
   expect(api.post).not.toHaveBeenCalled();
   fireEvent.click(within(wizard).getByRole("checkbox", { name: /confirm the acceptance date/i }));
-  fireEvent.click(within(wizard).getByRole("button", { name: "Save draft" }));
+  fireEvent.click(within(wizard).getByRole("button", { name: "Submit for review" }));
 
   await waitFor(() => expect(api.post).toHaveBeenCalledWith(
     "/project-handovers",
     expect.objectContaining({
       project_name: "Clinic Rollout",
+      current_status: "READY",
       client_id: 202,
       project_manager_user_id: 3,
       company_project_number: "CO-001",

@@ -24,6 +24,8 @@ export const permissionRegistry: Record<string, ProtectedCapability> = {
   'action:implementation-task': { permission: 'implementation.task.view', capability: 'View implementation execution', module: 'Project delivery', resource: 'action:implementation.task.view' },
   'action:project-handover-edit': { permission: 'project_handover.edit_pending', capability: 'Edit draft and pending project handovers', module: 'Project delivery', resource: 'action:project_handover.edit_pending' },
   'action:project-handover-delete': { permission: 'project_handover.delete', capability: 'Delete project handovers', module: 'Project delivery', resource: 'action:project_handover.delete' },
+  'action:project-handover-submit': { permission: 'project_handover.submit', capability: 'Submit project handovers for review', module: 'Project delivery', resource: 'action:project_handover.submit' },
+  'action:project-handover-review': { permission: 'project_handover.review', capability: 'Review and confirm project delivery', module: 'Project delivery', resource: 'action:project_handover.review' },
   'action:implementation-history': { permission: 'cross_department.history.view', capability: 'View shared implementation history', module: 'Project collaboration', resource: 'action:cross_department.history.view' },
   'action:assign-team-ticket': { permission: 'ticket.assign.team', capability: 'Assign team tickets', module: 'Tickets', resource: 'action:ticket.assign.team' },
   'action:schedule-visit': { permission: 'visit.schedule', capability: 'Schedule or reschedule field visits', module: 'Visits', resource: 'action:visit.schedule' },

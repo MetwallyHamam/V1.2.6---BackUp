@@ -7,6 +7,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { useAuth } from '../auth/AuthContext'
 import { isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
+import { implementationEntryPath, implementationPasswordPath } from '../auth/projectWorkspaceAccess'
 
 type Form = { currentPassword: string; newPassword: string; confirmPassword: string }
 
@@ -31,7 +32,8 @@ export function ChangePasswordPage() {
     setError('')
     try {
       await changePassword(values.currentPassword, values.newPassword)
-      navigate(isSupportAssistantAppPath(pathname) ? supportAssistantAppPath : user?.user_type === 'CLIENT_PORTAL' ? '/portal' : '/', { replace: true })
+      navigate(isSupportAssistantAppPath(pathname) ? supportAssistantAppPath : user?.user_type === 'CLIENT_PORTAL' ? '/portal'
+        : pathname === implementationPasswordPath ? implementationEntryPath : '/', { replace: true })
     }
     catch { setError(t('auth.change.failed')) }
   }

@@ -246,6 +246,8 @@ type TicketDrilldownFilters = Partial<
   >
 >;
 
+const dashboardOpenStatuses = "NEW,TRIAGED,ASSIGNED,IN_PROGRESS,PENDING_CLIENT,PENDING_INTERNAL,PENDING_VENDOR,REOPENED";
+
 const cards = [
   {
     key: "total_open",
@@ -295,12 +297,12 @@ export function dashboardCardDrilldownFilters(
   key: (typeof cards)[number]["key"],
   userId?: number,
 ): TicketDrilldownFilters {
-  if (key === "total_open") return { open_only: "true" };
+  if (key === "total_open") return { status_code: dashboardOpenStatuses };
   if (key === "my_open")
-    return { assigned_user_id: String(userId ?? ""), open_only: "true" };
+    return { assigned_user_id: String(userId ?? ""), status_code: dashboardOpenStatuses };
   if (key === "unassigned")
-    return { strictly_unassigned_only: "true", open_only: "true" };
-  if (key === "critical") return { priority: "P1", open_only: "true" };
+    return { strictly_unassigned_only: "true", status_code: dashboardOpenStatuses };
+  if (key === "critical") return { priority: "P1", status_code: dashboardOpenStatuses };
   if (key === "breached") return { breached_only: "true" };
   if (key === "shift_handovers") return { shift_handover_only: "true" };
   return { due_soon: "true" };
@@ -960,9 +962,9 @@ export function DashboardPage({
     };
   }
   function openTickets(filters: TicketDrilldownFilters = {}, newTab = false) {
-    const route = `/tickets?${new URLSearchParams({ ...ticketPeriodFilters(), ...filters })}`;
+    const route = `/tickets?${new URLSearchParams({ include_change_requests: "true", ...ticketPeriodFilters(), ...filters })}`;
     if (!newTab) return navigate(route);
-    const tab = window.open(`/SupportHub${route}`, "_blank");
+    const tab = window.open(`${import.meta.env.BASE_URL.replace(/\/$/, "")}${route}`, "_blank");
     if (tab) tab.opener = null;
   }
   function openCard(key: (typeof cards)[number]["key"]) {
@@ -1259,7 +1261,7 @@ export function DashboardPage({
                   key={engineer.user_id}
                   onClick={() =>
                     navigate(
-                      `/tickets?assigned_user_id=${engineer.user_id}&status_code=IN_PROGRESS`,
+                      `/tickets?include_change_requests=true&assigned_user_id=${engineer.user_id}&status_code=IN_PROGRESS`,
                     )
                   }
                   sx={{

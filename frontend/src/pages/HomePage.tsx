@@ -166,7 +166,7 @@ function MixChart({
               <Stack
                 key={row.label}
                 component={Link}
-                to={`/tickets?${filter}=${encodeURIComponent(row.label)}`}
+                to={`/tickets?include_change_requests=true&${filter}=${encodeURIComponent(row.label)}`}
                 direction="row"
                 gap={1}
                 alignItems="center"
@@ -254,6 +254,13 @@ const cards = [
     query: "open_only=true",
   },
   {
+    key: "open_change_requests",
+    label: "Open change requests",
+    icon: <AssignmentInd />,
+    color: "#7c3aed",
+    query: "open_only=true",
+  },
+  {
     key: "pending_approval",
     label: "Waiting for approval",
     icon: <HourglassBottom />,
@@ -305,6 +312,30 @@ export function HomePage() {
     staleTime: 30_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
+  });
+  const ticketTypes = useQuery({
+    queryKey: ["ticket-types"],
+    queryFn: async () =>
+      (await api.get<Array<{ id: number; code: string }>>("/ticket-types")).data,
+  });
+  const changeRequestType = ticketTypes.data?.find((type) => type.code === "CHANGE_REQUEST");
+  const openCounts = useQuery({
+    queryKey: ["support-now-open-counts", changeRequestType?.id],
+    enabled: ticketTypes.isSuccess,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const count = async (scope: Record<string, string | number>) => {
+        const { headers } = await api.get("/tickets", {
+          params: { open_only: true, limit: 1, ...scope },
+        });
+        return Number(headers["x-total-count"]);
+      };
+      const [open, openChangeRequests] = await Promise.all([
+        count({ exclude_ticket_type_code: "CHANGE_REQUEST" }),
+        changeRequestType ? count({ ticket_type_id: changeRequestType.id }) : Promise.resolve(0),
+      ]);
+      return { open, openChangeRequests };
+    },
   });
   const topAgents = useQuery({
     queryKey: ["home-top-support-agents"],
@@ -376,13 +407,16 @@ export function HomePage() {
   ];
   const rankedAgents = selectTopSupportAgents(topAgents.data?.agents ?? []);
   const tiles: DashboardTile[] = [
-    ...cards.map((card) => ({
+    ...cards.filter((card) => card.key !== "open_change_requests" || changeRequestType).map((card) => ({
       code: card.key,
       width: 4,
       content: (
         <Paper
           component={Link}
-          to={`/tickets?${card.key === "created_today" ? `created_from=${data.today}&created_to=${data.today}` : card.query}`}
+          to={`/tickets?${card.key === "open" ? card.query
+            : card.key === "open_change_requests" ? `${card.query}&ticket_type_id=${changeRequestType?.id}`
+            : card.key === "created_today" ? `include_change_requests=true&created_from=${data.today}&created_to=${data.today}`
+            : `include_change_requests=true&${card.query}`}`}
           sx={{
             p: 2,
             pl: 2.25,
@@ -414,7 +448,9 @@ export function HomePage() {
           >
             <Box>
               <Typography variant="h4" fontWeight={900}>
-                {data.tickets[card.key].toLocaleString()}
+                {(card.key === "open" ? openCounts.data?.open
+                  : card.key === "open_change_requests" ? openCounts.data?.openChangeRequests
+                  : data.tickets[card.key])?.toLocaleString() ?? "—"}
               </Typography>
               <Typography
                 color="text.secondary"
@@ -618,7 +654,7 @@ export function HomePage() {
                     <Paper
                       key={engineer.user_id}
                       component={Link}
-                      to={`/tickets?assigned_user_id=${engineer.user_id}&open_only=true`}
+                      to={`/tickets?include_change_requests=true&assigned_user_id=${engineer.user_id}&open_only=true`}
                       variant="outlined"
                       sx={{
                         minWidth: 150,

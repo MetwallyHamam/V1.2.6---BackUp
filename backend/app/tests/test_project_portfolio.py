@@ -16,6 +16,7 @@ from app.modules.contracts.models import (
     BusinessCalendar, Contract, ContractCoverage, ContractRenewalOpportunity, ContractType, SlaPolicy, SlaTarget,
 )
 from app.modules.contracts.service import evaluate_entitlement
+from app.modules.project_handovers.models import ProjectHandover
 from app.modules.iam.models import (
     Department,
     Permission,
@@ -305,10 +306,12 @@ def test_delivery_scope_list_filters_customer_before_pagination(client, admin_he
     database.commit()
     legacy_handover = client.post("/api/v1/project-handovers", headers=admin_headers, json={
         "client_id": customer["id"], "project_name": "Historical Warranty handover",
-        "current_status": "DELIVERED", "warranty_start_date": date.today().isoformat(),
+        "current_status": "DRAFT", "warranty_start_date": date.today().isoformat(),
     })
     assert legacy_handover.status_code == 201, legacy_handover.text
     legacy_id = legacy_handover.json()["id"]
+    database.get(ProjectHandover, legacy_id).current_status = "DELIVERED"
+    database.commit()
     assert legacy_handover.json()["company_project_number"] is None
     batch = ReviewedBatch.model_validate({"handovers": [{
         "handover_id": legacy_id, "project_id": project.id, "warranty_id": planned.id,
