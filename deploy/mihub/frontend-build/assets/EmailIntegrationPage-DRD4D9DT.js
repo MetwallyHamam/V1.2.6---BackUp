@@ -1,0 +1,1 @@
+import{j as t}from"./vendor-ph5XagXG.js";import{O as o}from"./OutlookEmailSettings-FApjq_Pr.js";import{S as r}from"./mui-ML4F13kh.js";import"./query-CH9cnCPR.js";import"./index-Cflh4TYJ.js";function p(){return t.jsx(r,{spacing:2,children:t.jsx(o,{})})}export{p as EmailIntegrationPage};
