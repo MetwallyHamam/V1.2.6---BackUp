@@ -109,6 +109,7 @@
     "customerStructure": "Customer structure",
     "companyOperationsSetup": "Company Operations Setup",
     "knowledgeBase": "Knowledge Base",
+    "portalDocumentation": "Documentation",
     "news": "News Center",
     "internalOperations": "Internal Operations",
     "savedViews": "Saved Views",
@@ -4321,7 +4322,7 @@
       "CLIENT_AND_ALL_DESCENDANTS": "Selected client and all descendants"
     },
     "authorizedBranch": "Authorized branch",
-    "branchRequired": "Create at least one branch for this client before creating a portal user.",
+    "noBranchRestriction": "No branch restriction",
     "profilePreviewLabel": "Permission profile preview:",
     "managedBundle": "Managed permission bundle",
     "risk": "{{level}} risk",

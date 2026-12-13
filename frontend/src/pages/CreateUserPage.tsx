@@ -71,14 +71,14 @@ export function CreateUserPage() {
       {profiles.data?.filter(profile=>userType==='API_USER'?profile.profile_type==='API_INTEGRATION':profile.profile_type!=='API_INTEGRATION').map(profile => <MenuItem key={profile.id} value={profile.id}>{profile.name}</MenuItem>)}
     </TextField>
     {userType === 'CLIENT_PORTAL' && <>
-      <TextField select required label={t('createUser.authorizedClient')} fullWidth margin="normal" defaultValue="" {...register('client_id')}>
+      <TextField select required label={t('createUser.authorizedClient')} fullWidth margin="normal" defaultValue="" {...register('client_id', { onChange: () => setValue('branch_id', 0) })}>
         {clients.data?.map(client => <MenuItem key={client.id} value={client.id}>{client.name}</MenuItem>)}
       </TextField>
       <TextField select required label={t('createUser.clientScope')} fullWidth margin="normal" {...register('client_scope_mode')}>{['CLIENT_ONLY','CLIENT_AND_DIRECT_CHILDREN','CLIENT_AND_ALL_DESCENDANTS'].map(scope=><MenuItem key={scope} value={scope}>{t(`createUser.scopes.${scope}`)}</MenuItem>)}</TextField>
-      <TextField select required label={t('createUser.authorizedBranch')} fullWidth margin="normal" defaultValue="" {...register('branch_id')}>
+      <TextField select label={t('createUser.authorizedBranch')} fullWidth margin="normal" value={watch('branch_id') || ''} disabled={!clientId} {...register('branch_id')}>
+        <MenuItem value="">{t('createUser.noBranchRestriction')}</MenuItem>
         {branches.data?.map(branch => <MenuItem key={branch.id} value={branch.id}>{branch.name}</MenuItem>)}
       </TextField>
-      {!branches.isLoading && clientId > 0 && branches.data?.length === 0 && <Alert severity="warning">{t('createUser.branchRequired')}</Alert>}
     </>}
     {userType === 'API_USER' && <><Alert severity="info" sx={{mt:2}}>API users authenticate only through the integration token endpoint. Client scope is optional for general WhatsApp or email intake accounts.</Alert><TextField select label="Authorized client (optional)" fullWidth margin="normal" defaultValue="" {...register('client_id')}><MenuItem value="">All clients / identify from request</MenuItem>{clients.data?.map(client=><MenuItem key={client.id} value={client.id}>{client.name}</MenuItem>)}</TextField>{clientId>0&&<TextField select label="Client scope" fullWidth margin="normal" {...register('client_scope_mode')}>{['CLIENT_ONLY','CLIENT_AND_DIRECT_CHILDREN','CLIENT_AND_ALL_DESCENDANTS'].map(scope=><MenuItem key={scope} value={scope}>{t(`createUser.scopes.${scope}`)}</MenuItem>)}</TextField>}</>}
     {selected && <Alert severity={selected.risk_level === 'CRITICAL' ? 'warning' : 'info'} sx={{ my: 2 }}><strong>{t('createUser.profilePreviewLabel')}</strong> {selected.name} — {selected.description ?? t('createUser.managedBundle')} ({t('createUser.risk',{level:selected.risk_level})})</Alert>}

@@ -301,16 +301,17 @@ export function SupportWorkspacePage() {
 
 function StandardSupportWorkspace() {
   const location = useLocation();
+  const isAssistantApp = isSupportAssistantAppPath(location.pathname);
   const isIndependentWindow =
     window.name === "support-assistant" ||
-    location.pathname.endsWith("/support-assistant-app") ||
+    isAssistantApp ||
     (typeof window.matchMedia === "function" &&
       window.matchMedia("(display-mode: standalone)").matches);
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("sm"));
   const { t, i18n } = useTranslation();
   const { hasPermission, user } = useAuth();
-  const standaloneCallCenter = isSupportAssistantAppPath(location.pathname) &&
+  const standaloneCallCenter = isAssistantApp &&
     hasPermission("support_assistant.call_center.access");
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -3528,7 +3529,7 @@ function StandardSupportWorkspace() {
           </Stack>
         </Paper>
       )}
-      {isIndependentWindow && <QuickActions externalNavigation intakeOnly={standaloneCallCenter} />}
+      {isAssistantApp && <QuickActions externalNavigation intakeOnly={standaloneCallCenter} />}
       <Menu
         anchorReference="anchorPosition"
         anchorPosition={menu?.position}

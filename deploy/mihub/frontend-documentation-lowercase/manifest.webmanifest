@@ -1,0 +1,20 @@
+{
+  "name": "Millensys Support Assistant",
+  "short_name": "Support Assistant",
+  "description": "Focused operational console connected to Millensys Support Hub.",
+  "id": "/millensys/mihub/support-workspace",
+  "start_url": "/millensys/mihub/support-assistant-app",
+  "scope": "/millensys/mihub/support-assistant-app",
+  "display": "standalone",
+  "background_color": "#f5f7fb",
+  "theme_color": "#1565c0",
+  "icons": [
+    {
+      "src": "/millensys/mihub/support-hub-login.webp",
+      "sizes": "any",
+      "type": "image/webp",
+      "purpose": "any"
+    }
+  ]
+}
+

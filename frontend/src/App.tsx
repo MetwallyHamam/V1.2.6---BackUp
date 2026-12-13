@@ -268,6 +268,11 @@ const PortalDashboardPage = lazy(() =>
     default: module.PortalDashboardPage,
   })),
 );
+const PortalDocumentationPage = lazy(() =>
+  import("./pages/PortalDocumentationPage").then((module) => ({
+    default: module.PortalDocumentationPage,
+  })),
+);
 const PortalClientProfilePage = lazy(() =>
   import("./pages/PortalClientProfilePage").then((module) => ({
     default: module.PortalClientProfilePage,
@@ -795,6 +800,7 @@ export function App() {
             <Route path="complaints" element={<ComplaintsPage />} />
             <Route path="complaints/:id" element={<ComplaintsPage />} />
             <Route path="portal" element={<PortalDashboardPage />} />
+            <Route path="portal/documentation" element={<PortalDocumentationPage />} />
             <Route
               element={
                 <PermissionRoute anyOf={["portal.client_profile.view"]} />

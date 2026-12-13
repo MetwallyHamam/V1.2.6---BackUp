@@ -109,6 +109,7 @@
     "customerStructure": "هيكل العملاء",
     "companyOperationsSetup": "إعداد عمليات الشركة",
     "knowledgeBase": "قاعدة المعرفة",
+    "portalDocumentation": "دليل الاستخدام",
     "news": "مركز الأخبار",
     "internalOperations": "العمليات الداخلية",
     "savedViews": "العروض المحفوظة",
@@ -4346,7 +4347,7 @@
       "CLIENT_AND_ALL_DESCENDANTS": "العميل المحدد وكل العملاء التابعين"
     },
     "authorizedBranch": "الفرع المصرح",
-    "branchRequired": "أنشئ فرعاً واحداً على الأقل لهذا العميل قبل إنشاء مستخدم بوابة.",
+    "noBranchRestriction": "بدون تقييد بفرع",
     "profilePreviewLabel": "معاينة ملف الصلاحيات:",
     "managedBundle": "حزمة صلاحيات مُدارة",
     "risk": "مخاطر {{level}}",

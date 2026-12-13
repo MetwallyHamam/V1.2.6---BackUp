@@ -101,10 +101,8 @@ class UserCreate(BaseModel):
 
     @model_validator(mode="after")
     def validate_portal_scope(self) -> "UserCreate":
-        if self.user_type == "CLIENT_PORTAL" and (
-            not self.client_scope_ids or not self.branch_scope_ids
-        ):
-            raise ValueError("Client Portal users require client and branch scope.")
+        if self.user_type == "CLIENT_PORTAL" and not self.client_scope_ids:
+            raise ValueError("Client Portal users require client scope.")
         return self
 
 

@@ -528,7 +528,35 @@ function SupportHubLayout() {
         {
           label: "My Workspace",
           path: "/my-workspace",
-          icon: <Badge color="error" badgeContent={attention.data?.total ?? 0} max={99}><Widgets /></Badge>,
+          icon: (
+            <Badge
+              color="error"
+              badgeContent={attention.data?.total ?? 0}
+              max={99}
+              sx={{
+                display: "inline-flex",
+                flexShrink: 0,
+                "& .MuiBadge-badge": {
+                  top: -3,
+                  left: "auto",
+                  right: "auto",
+                  insetInlineStart: "calc(100% - 5px)",
+                  minWidth: 15,
+                  height: 15,
+                  px: 0.35,
+                  fontSize: 9,
+                  lineHeight: 1,
+                  fontVariantNumeric: "tabular-nums",
+                  transform: "scale(1)",
+                },
+                "& .MuiBadge-badge.MuiBadge-invisible": {
+                  transform: "scale(0)",
+                },
+              }}
+            >
+              <Widgets />
+            </Badge>
+          ),
           color: "#7b1fa2",
           visible: true,
         },
@@ -1018,6 +1046,13 @@ function SupportHubLayout() {
           path: "/knowledge",
           icon: <MenuBook />,
           color: "#43a047",
+          visible: true,
+        },
+        {
+          label: t("navigation.portalDocumentation"),
+          path: "/portal/documentation",
+          icon: <MenuBook />,
+          color: "#00665e",
           visible: true,
         },
       ],

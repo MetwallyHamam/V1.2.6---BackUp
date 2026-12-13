@@ -1,5 +1,17 @@
 # Release Steps and Development Recovery Log
 
+## 1.66.171 — 2026-12-13
+
+MIHUB release candidate. Makes branch selection optional when creating Client Portal users while retaining required client scope.
+The targeted schema checks and frontend TypeScript passed. The broader release gate has not passed.
+
+
+## 1.66.170 — 2026-12-13
+
+MIHUB release candidate for `https://millensysonline.com/millensys/mihub/` from source commit `df3caa8`.
+The backend Ruff and MyPy gates failed. Verify destination IIS and SQL Server during deployment testing.
+
+
 ## 1.66.169 — 2026-11-21
 
 Status: UAT enhancement source and local IIS deployment verified; distributable package not built or published.
