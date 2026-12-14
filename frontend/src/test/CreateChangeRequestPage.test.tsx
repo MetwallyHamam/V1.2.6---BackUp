@@ -18,7 +18,9 @@ test("portal wizard preserves edits and submits a structured request without an 
           services: [{ id: 9, code: "10027", name: "General - Software Development (CR)", module_ids: [11] }],
         },
   }));
-  api.post.mockResolvedValue({ data: { id: 42 } });
+  api.post.mockResolvedValueOnce({ data: { id: 42 } })
+    .mockRejectedValueOnce(new Error("Upload failed"))
+    .mockResolvedValueOnce({ data: {} });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
@@ -40,6 +42,8 @@ test("portal wizard preserves edits and submits a structured request without an 
   fireEvent.click(screen.getByRole("option", { name: "Reports" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
   expect(screen.queryByLabelText("Estimated effort (minutes)")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Exact screen or menu path"), { target: { value: "Reports / Scheduler" } });
+  fireEvent.change(screen.getByLabelText("Screen URL"), { target: { value: "https://example.com/scheduler" } });
   click("Next");
   expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
   const field = (name: string) => screen.getByRole("textbox", { name: (label) => label.startsWith(name) });
@@ -55,7 +59,14 @@ test("portal wizard preserves edits and submits a structured request without an 
   click("Next");
   click("Next");
   expect(screen.getByText("The report arrives on the first day of each month.")).toBeInTheDocument();
+  expect(screen.getByText("Reports / Scheduler")).toBeInTheDocument();
+  expect(screen.getByText("https://example.com/scheduler")).toBeInTheDocument();
+  const file = new File(["screenshot"], "scheduler.png", { type: "image/png" });
+  fireEvent.change(screen.getByLabelText("Add attachments"), { target: { files: [file] } });
+  expect(screen.getByText("scheduler.png")).toBeInTheDocument();
   click("Create Change Request");
+  expect(await screen.findByText(/The request was created/)).toBeInTheDocument();
+  click("Retry attachments");
 
   expect(await screen.findByText("Request created")).toBeInTheDocument();
   const [url, payload] = api.post.mock.calls[0];
@@ -64,5 +75,11 @@ test("portal wizard preserves edits and submits a structured request without an 
     ticket_type_id: 7, client_id: 4, service_id: 9, product_id: 10, product_module_id: 11,
     change_request: { purpose: "Reduce manual work.", expected_result: "The report arrives on the first day of each month." },
   });
+  expect(payload.change_request.detailed_description).toContain("Screen or menu path: Reports / Scheduler");
+  expect(payload.change_request.detailed_description).toContain("Screen URL: https://example.com/scheduler");
   expect(payload).not.toHaveProperty("estimated_effort_minutes");
+  expect(api.post.mock.calls.map(([endpoint]) => endpoint)).toEqual([
+    "/portal/tickets", "/tickets/42/attachments", "/tickets/42/attachments",
+  ]);
+  expect(api.post.mock.calls[2][1].get("file")).toBe(file);
 });

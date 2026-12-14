@@ -34,6 +34,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -69,6 +70,7 @@ export function QuickActions({
   const navigate = useNavigate();
   const cache = useQueryClient();
   const { hasPermission, user } = useAuth();
+  const { t } = useTranslation();
   const [visitOpen, setVisitOpen] = useState(false);
   const [client, setClient] = useState<ClientOption | null>(null);
   const [error, setError] = useState("");
@@ -195,6 +197,15 @@ export function QuickActions({
           icon: <ConfirmationNumber />,
           color: "#1976d2",
           run: () => setDialogAction("ticket"),
+        }
+      : null,
+    user?.user_type === "CLIENT_PORTAL" && hasPermission("ticket.create")
+      ? {
+          key: "portal-change-request",
+          name: t("portalChangeRequests.create"),
+          icon: <Description />,
+          color: "#7b1fa2",
+          run: () => goTo("/portal/change-requests/create"),
         }
       : null,
     hasPermission("ticket.pre_ticket.create")

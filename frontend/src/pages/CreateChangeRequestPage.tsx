@@ -38,6 +38,10 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
     client: "", product: "", module: "", service: null as string | null, estimate: null as string | null,
   });
   const [extraScope, setExtraScope] = useState(emptyScope);
+  const [screen, setScreen] = useState("");
+  const [screenUrl, setScreenUrl] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [createdTicketId, setCreatedTicketId] = useState<number | null>(null);
   const [details, setDetails] = useState({
     kind: "UPDATE_EXISTING_FEATURE", subject: "", purpose: "", description: "", impact: "",
     result: "", access: "", priority: "MEDIUM" as keyof typeof priorities,
@@ -103,55 +107,87 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
     && (!(needsModule || required("product_module_id")) || scope.module)
     && (!required("service_id") || selectedService)
     && Object.entries(extraScope).every(([key, value]) => !required(key) || value.trim()));
-  const detailsReady = details.subject.trim().length >= 5 && details.purpose.trim().length >= 3
+  const requestedChange = [
+    details.description.trim(),
+    screen.trim() && `Screen or menu path: ${screen.trim()}`,
+    screenUrl.trim() && `Screen URL: ${screenUrl.trim()}`,
+  ].filter(Boolean).join("\n\n");
+  const detailsReady = requestedChange.length <= 20000 && details.subject.trim().length >= 5 && details.purpose.trim().length >= 3
     && details.description.trim().length >= 10 && details.impact.trim().length >= 3;
   const acceptanceReady = details.result.trim().length >= 3;
   const create = useMutation({
-    mutationFn: async () => (await api.post<{ id: number }>(portal ? "/portal/tickets" : "/tickets", {
-      creation_idempotency_key: creationKey,
-      ticket_type_id: types.data?.id,
-      client_id: Number(clientId),
-      product_id: scope.product ? Number(scope.product) : null,
-      product_module_id: scope.module ? Number(scope.module) : null,
-      service_id: selectedService?.id ?? null,
-      ...(!portal ? {
-        requester_contact_id: Number(extraScope.requester_contact_id) || null,
-        branch_id: Number(extraScope.branch_id) || null,
-        category_id: Number(extraScope.category_id) || null,
-        subcategory_id: Number(extraScope.subcategory_id) || null,
-        environment_id: Number(extraScope.environment_id) || null,
-        affected_users: extraScope.affected_users.trim() || null,
-        first_occurred_at: extraScope.first_occurred_at ? new Date(extraScope.first_occurred_at).toISOString() : null,
-      } : {}),
-      ...(!portal && estimate ? { estimated_effort_minutes: Number(estimate) } : {}),
-      ...(portal ? { priority: priorities[details.priority] } : {}),
-      impact: "MEDIUM",
-      urgency: "MEDIUM",
-      subject: details.subject.trim(),
-      description: details.description.trim(),
-      change_request: {
-        guided_workflow: true,
-        request_kind: details.kind,
-        purpose: details.purpose.trim(),
-        detailed_description: details.description.trim(),
-        business_impact: details.impact.trim(),
-        expected_result: details.result.trim(),
-        required_permissions: details.access.trim() || null,
-        requested_priority: details.priority,
-      },
-    })).data,
-    onSuccess: (ticket) => {
+    mutationFn: async () => {
+      const ticket = createdTicketId ? { id: createdTicketId } : (await api.post<{ id: number }>(portal ? "/portal/tickets" : "/tickets", {
+        creation_idempotency_key: creationKey,
+        ticket_type_id: types.data?.id,
+        client_id: Number(clientId),
+        product_id: scope.product ? Number(scope.product) : null,
+        product_module_id: scope.module ? Number(scope.module) : null,
+        service_id: selectedService?.id ?? null,
+        ...(!portal ? {
+          requester_contact_id: Number(extraScope.requester_contact_id) || null,
+          branch_id: Number(extraScope.branch_id) || null,
+          category_id: Number(extraScope.category_id) || null,
+          subcategory_id: Number(extraScope.subcategory_id) || null,
+          environment_id: Number(extraScope.environment_id) || null,
+          affected_users: extraScope.affected_users.trim() || null,
+          first_occurred_at: extraScope.first_occurred_at ? new Date(extraScope.first_occurred_at).toISOString() : null,
+        } : {}),
+        ...(!portal && estimate ? { estimated_effort_minutes: Number(estimate) } : {}),
+        ...(portal ? { priority: priorities[details.priority] } : {}),
+        impact: "MEDIUM",
+        urgency: "MEDIUM",
+        subject: details.subject.trim(),
+        description: requestedChange,
+        change_request: {
+          guided_workflow: true,
+          request_kind: details.kind,
+          purpose: details.purpose.trim(),
+          detailed_description: requestedChange,
+          business_impact: details.impact.trim(),
+          expected_result: details.result.trim(),
+          required_permissions: details.access.trim() || null,
+          requested_priority: details.priority,
+        },
+      })).data;
+      setCreatedTicketId(ticket.id);
+      const failedFiles: File[] = [];
+      for (const file of files) {
+        const body = new FormData();
+        body.append("file", file);
+        try {
+          await api.post(`/tickets/${ticket.id}/attachments`, body);
+        } catch {
+          failedFiles.push(file);
+        }
+      }
+      return { ticket, failedFiles };
+    },
+    onSuccess: ({ ticket, failedFiles }) => {
       void queryClient.invalidateQueries({ queryKey: [portal ? "portal-tickets" : "tickets"] });
       void queryClient.invalidateQueries({ queryKey: ["change-requests"] });
       if (portal) void queryClient.invalidateQueries({ queryKey: ["portal-change-requests"] });
-      navigate(portal ? `/portal/change-requests/${ticket.id}` : `/tickets/${ticket.id}/change-request`, { replace: true });
+      if (failedFiles.length) {
+        setFiles(failedFiles);
+      } else {
+        openRequest(ticket.id);
+      }
     },
   });
   const canContinue = [scopeReady, detailsReady, acceptanceReady, scopeReady && detailsReady && acceptanceReady][step];
 
+  function openRequest(ticketId: number) {
+    navigate(portal ? `/portal/change-requests/${ticketId}` : `/tickets/${ticketId}/change-request`, { replace: true });
+  }
+
   function advance(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canContinue || create.isPending) return;
+    if (create.isPending) return;
+    if (createdTicketId) {
+      create.mutate();
+      return;
+    }
+    if (!canContinue) return;
     if (step < steps.length - 1) setStep(step + 1);
     else if (types.data) create.mutate();
   }
@@ -249,6 +285,15 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
             {required("first_occurred_at") && <TextField required label="First occurred" type="datetime-local"
               value={extraScope.first_occurred_at} slotProps={{ inputLabel: { shrink: true } }}
               onChange={(event) => setExtraScope({ ...extraScope, first_occurred_at: event.target.value })} />}
+            <TextField label="Exact screen or menu path" value={screen}
+              placeholder="Billing / Invoices / Export"
+              slotProps={{ htmlInput: { maxLength: 300 } }}
+              onChange={(event) => setScreen(event.target.value)} />
+            <TextField label="Screen URL" type="url" value={screenUrl}
+              placeholder="https://example.com/reports"
+              helperText="Paste the address of the affected screen, if available."
+              slotProps={{ htmlInput: { maxLength: 2048 } }}
+              onChange={(event) => setScreenUrl(event.target.value)} />
           </>}
           {step === 1 && <>
             <TextField select label="Change type" value={details.kind} onChange={(event) => setDetails({ ...details, kind: event.target.value })}>
@@ -276,6 +321,8 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
                 ["Product", label(catalog.data?.products.find((item) => item.id === Number(scope.product)))],
                 ["Module", label(modules.find((item) => item.id === Number(scope.module)))],
                 ["Service provided", label(selectedService)],
+                ...(screen.trim() ? [["Exact screen or menu path", screen.trim()]] : []),
+                ...(screenUrl.trim() ? [["Screen URL", screenUrl.trim()]] : []),
                 ...(!portal && estimate ? [["Estimated effort", `${estimate} min`]] : []),
                 ["Change type", details.kind === "NEW_FEATURE" ? "New feature" : "Update an existing feature"],
                 ["Purpose", details.purpose], ["Requested change", details.description], ["Business impact", details.impact],
@@ -286,16 +333,47 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
                 <Typography component="dd" sx={{ m: 0, mb: { xs: 1, sm: 0 }, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{value}</Typography>
               </Box>)}
             </Box>
+            <Stack spacing={1} alignItems="flex-start">
+              <Typography fontWeight={600}>Attachments</Typography>
+              {!createdTicketId && <Button component="label" variant="outlined" disabled={create.isPending}>
+                Add attachments
+                <input hidden type="file" multiple aria-label="Add attachments"
+                  onChange={(event) => {
+                    const selected = Array.from(event.target.files ?? []);
+                    setFiles((previous) => [...previous, ...selected]);
+                    event.target.value = "";
+                  }} />
+              </Button>}
+              {files.map((file, index) => (
+                <Stack key={index} direction="row" spacing={1} alignItems="center">
+                  <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>{file.name}</Typography>
+                  {!createdTicketId && <Button size="small" disabled={create.isPending}
+                    aria-label={`Remove ${file.name}`}
+                    onClick={() => setFiles((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}>
+                    Remove
+                  </Button>}
+                </Stack>
+              ))}
+              {createdTicketId && !create.isPending && files.length > 0 && (
+                <Alert severity="warning">The request was created. Retry the listed attachments or open the request.</Alert>
+              )}
+            </Stack>
           </>}
+          {requestedChange.length > 20000 && <Alert severity="error">
+            Shorten the requested change and screen details to 20,000 characters total.
+          </Alert>}
           {create.isError && <Alert severity="error">{apiErrorMessage(create.error)}</Alert>}
           <Divider />
           <Stack direction="row" justifyContent="space-between" gap={1}>
             <Button disabled={create.isPending} onClick={() => {
-              if (step === 0) navigate(backToList);
+              if (createdTicketId) openRequest(createdTicketId);
+              else if (step === 0) navigate(backToList);
               else setStep(step - 1);
-            }}>{step ? "Back" : "Cancel"}</Button>
-            <Button type="submit" variant="contained" disabled={!canContinue || create.isPending || !types.data}>
-              {create.isPending ? "Creating…" : step === steps.length - 1 ? "Create Change Request" : "Next"}
+            }}>{createdTicketId ? "Open request" : step ? "Back" : "Cancel"}</Button>
+            <Button type="submit" variant="contained" disabled={create.isPending || (!createdTicketId && (!canContinue || !types.data))}>
+              {create.isPending
+                ? (createdTicketId ? "Uploading attachments..." : "Creating...")
+                : createdTicketId ? "Retry attachments" : step === steps.length - 1 ? "Create Change Request" : "Next"}
             </Button>
           </Stack>
         </Stack>
