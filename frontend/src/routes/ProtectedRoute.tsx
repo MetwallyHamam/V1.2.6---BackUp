@@ -3,7 +3,7 @@ import { Box, CircularProgress, Stack, Typography } from '@mui/material'
 import { useAuth } from '../auth/AuthContext'
 import { deliveryWorkspaceLanding, implementationEntryPath, implementationLoginPath, implementationPasswordPath, isAllowedDeliveryRoute, isImplementationEntryRoute, preferredWorkspace } from '../auth/projectWorkspaceAccess'
 import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from '../auth/adminWorkspaceAccess'
-import { isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
+import { configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
 
 export function ProtectedRoute() {
   const { user, hasPermission, initializing, reconnecting } = useAuth()
@@ -14,11 +14,19 @@ export function ProtectedRoute() {
   const loginPath = assistant ? `${supportAssistantAppPath}/login` : implementation ? implementationLoginPath : '/login'
   const passwordPath = assistant ? `${supportAssistantAppPath}/change-password` : implementation ? implementationPasswordPath : '/change-password'
   if (!user) return <Navigate to={loginPath} replace state={{ from: location }} />
-  if (user.require_password_change && location.pathname !== passwordPath) {
-    return <Navigate to={passwordPath} replace />
+  if (user.require_password_change) {
+    if (location.pathname === passwordPath) return <Outlet />
+    return <Navigate to={passwordPath} replace state={location.state} />
   }
-  if (!user.require_password_change && location.pathname === passwordPath) {
-    return <Navigate to={assistant ? supportAssistantAppPath : user.user_type === 'CLIENT_PORTAL' ? '/portal' : implementation ? implementationEntryPath : '/'} replace />
+  if (location.pathname === passwordPath) {
+    const defaultDestination = assistant ? supportAssistantAppPath
+      : user.user_type === 'CLIENT_PORTAL' ? '/portal'
+        : implementation ? implementationEntryPath : '/'
+    const configured = implementation ? null : configuredCallCenterLanding({
+      ...user,
+      permissions: ['support_assistant.call_center.access', 'ticket.create'].filter(hasPermission),
+    }, assistant)
+    return <Navigate to={configured ?? defaultDestination} replace />
   }
   const landing = deliveryWorkspaceLanding(user.user_type, hasPermission)
   if (assistant) {

@@ -28,7 +28,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "../auth/AuthContext";
-import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { consumeReturnPath, consumeSessionEndReason } from "../api/client";
 
 type Form = { login: string; password: string };
@@ -65,7 +65,7 @@ const ambientPulse = keyframes`
 `;
 
 export function loginDestination(
-  user: { require_password_change: boolean; default_page: string; user_type?: "EMPLOYEE" | "CLIENT_PORTAL" },
+  user: { require_password_change: boolean; default_page: string; user_type?: "EMPLOYEE" | "CLIENT_PORTAL"; permissions?: readonly string[] },
   state: LoginNavigationState | null,
   savedReturnPath: string | null,
   preferredPath?: string,
@@ -85,7 +85,8 @@ export function loginDestination(
     "internal-operations": "/internal-operations",
     portal: "/portal",
   };
-  if (state?.manualLogout) return preferredPath ?? landingPages[user.default_page] ?? "/home";
+  const callCenterLanding = configuredCallCenterLanding(user);
+  if (state?.manualLogout) return callCenterLanding ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
   const requested = state?.from;
   const returnTo =
     requested?.pathname?.startsWith("/") && !requested.pathname.startsWith("//")
@@ -95,7 +96,23 @@ export function loginDestination(
     savedReturnPath?.startsWith("/") && !savedReturnPath.startsWith("//")
       ? savedReturnPath
       : null;
+  if (callCenterLanding && (!requested?.pathname || ["/", "/home", "/my-workspace", "/support-workspace"].includes(requested.pathname))) {
+    return callCenterLanding;
+  }
   return returnTo ?? safeSaved ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
+}
+
+export function supportAssistantLoginDestination(
+  user: { require_password_change: boolean; default_page: string; user_type?: string; permissions?: readonly string[] },
+  state: LoginNavigationState | null,
+) {
+  if (user.require_password_change) return `${supportAssistantAppPath}/change-password`;
+  const from = state?.from;
+  if (from?.pathname && isSupportAssistantAppPath(from.pathname) &&
+    (from.pathname !== supportAssistantAppPath || from.search || from.hash)) {
+    return `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`;
+  }
+  return configuredCallCenterLanding(user, true) ?? supportAssistantAppPath;
 }
 
 export function implementationLoginDestination(
@@ -153,11 +170,9 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         return;
       }
       if (isSupportAssistantAppPath(location.pathname)) {
-        const from = (location.state as LoginNavigationState | null)?.from;
-        const destination = from?.pathname && isSupportAssistantAppPath(from.pathname)
-          ? `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`
-          : supportAssistantAppPath;
-        navigate(user.require_password_change ? `${supportAssistantAppPath}/change-password` : destination, {
+        const loginState = location.state as LoginNavigationState | null;
+        const from = loginState?.from;
+        navigate(supportAssistantLoginDestination(user, loginState), {
           replace: true,
           state: user.require_password_change ? { from } : from?.state,
         });

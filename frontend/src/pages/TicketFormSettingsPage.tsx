@@ -29,6 +29,11 @@ export function TicketFormSettingsPage() {
   })
   const preTicketQuery = useQuery({ queryKey: ['pre-ticket-form-fields'], queryFn: async () => (await api.get<TicketFormFieldSetting[]>('/system/pre-ticket-form-fields')).data })
   const ticketTypes = useQuery({ queryKey: ['ticket-types'], queryFn: async () => (await api.get<Array<{ id: number; code: string; name: string; name_ar?:string }>>('/ticket-types')).data })
+  const products = useQuery({
+    queryKey: ['products', 'ticket-form-default'],
+    enabled: query.data?.some((field) => field.field_key === 'product_id' && field.can_default) ?? false,
+    queryFn: async () => (await api.get<Array<{ id: number; name: string; name_ar?: string; is_active: boolean }>>('/products')).data,
+  })
   const [fields, setFields] = useState<TicketFormFieldSetting[]>([])
   const [preTicketFields, setPreTicketFields] = useState<TicketFormFieldSetting[]>([])
   const [saveError, setSaveError] = useState('')
@@ -38,7 +43,14 @@ export function TicketFormSettingsPage() {
     mutationFn: async () => (await api.put<TicketFormFieldSetting[]>('/system/ticket-form-fields', fields.map((field) => ({ field_key: field.field_key, is_visible: field.is_visible, is_required: field.is_required, default_value: field.can_default ? field.default_value || null : null })))).data,
     onMutate: () => setSaveError(''),
     onError: (caught) => { const response = axios.isAxiosError(caught) ? caught.response?.data as { error?: { message?: string }; detail?: string } | undefined : undefined; setSaveError(response?.error?.message ?? response?.detail ?? t('ticketFormSettingsPage.saveFailed')) },
-    onSuccess: async (data) => { setSaveError(''); setFields(data); await queryClient.invalidateQueries({ queryKey: ['ticket-form-fields'] }) },
+    onSuccess: async (data) => {
+      setSaveError('')
+      setFields(data)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['ticket-form-fields'] }),
+        queryClient.invalidateQueries({ queryKey: ['ticket-default-product'] }),
+      ])
+    },
   })
   const update = (key: string, change: Partial<TicketFormFieldSetting>) => setFields((current) => current.map((field) => {
     if (field.field_key === key) return { ...field, ...change }
@@ -59,7 +71,21 @@ export function TicketFormSettingsPage() {
           <Typography sx={{ flexGrow: 1 }} fontWeight={600}>{t(`ticketFormSettingsPage.fields.${field.field_key}`,{defaultValue:field.label})}{field.permission && <Typography component="span" variant="caption" color="text.secondary"> · {t('ticketFormSettingsPage.permissionControlled')}</Typography>}</Typography>
           <FormControlLabel control={<Switch checked={field.is_visible} disabled={!field.can_hide || field.is_required} onChange={(event) => update(field.field_key, { is_visible: event.target.checked })} />} label={t('ticketFormSettingsPage.show')} />
           <FormControlLabel control={<Switch checked={field.is_required} disabled={!field.can_require || !field.is_visible} onChange={(event) => update(field.field_key, { is_required: event.target.checked, is_visible: event.target.checked || field.is_visible })} />} label={t('ticketFormSettingsPage.mandatory')} />
-          {field.can_default && <TextField select size="small" label={t('ticketFormSettingsPage.defaultValue')} value={field.default_value ?? ''} onChange={(event) => update(field.field_key, { default_value: event.target.value })} sx={{ minWidth: 220 }}><MenuItem value="">{t('ticketFormSettingsPage.noDefault')}</MenuItem>{ticketTypes.data?.map((item) => <MenuItem key={item.id} value={item.code}>{getLocalizedName(item,language)}</MenuItem>)}</TextField>}
+          {field.can_default && <TextField
+            select
+            size="small"
+            label={t('ticketFormSettingsPage.defaultValue')}
+            value={field.default_value ?? ''}
+            onChange={(event) => update(field.field_key, { default_value: event.target.value })}
+            sx={{ minWidth: 220 }}
+          >
+            <MenuItem value="">{t('ticketFormSettingsPage.noDefault')}</MenuItem>
+            {field.field_key === 'product_id'
+              ? products.data?.filter((item) => item.is_active || String(item.id) === field.default_value).map((item) => (
+                <MenuItem key={item.id} value={String(item.id)} disabled={!item.is_active}>{getLocalizedName(item, language)}</MenuItem>
+              ))
+              : ticketTypes.data?.map((item) => <MenuItem key={item.id} value={item.code}>{getLocalizedName(item, language)}</MenuItem>)}
+          </TextField>}
         </Stack>
       </Paper>)}
     </Stack>)}

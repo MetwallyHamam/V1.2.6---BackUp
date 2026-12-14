@@ -42,7 +42,7 @@ import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import axios from "axios";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { adminWorkspacePermission } from "../auth/adminWorkspaceAccess";
 import { useNavigate } from "react-router-dom";
@@ -333,6 +333,19 @@ export function CrmCatalogsPage() {
   const canManageContacts = hasPermission("contact.manage");
   const canManageSupport = hasPermission("configuration.manage");
   const canManageUsers = hasPermission("user.manage");
+  const ticketDefault = useQuery({
+    queryKey: ["ticket-default-product"],
+    enabled: canManageSupport && resource.endpoint === "/products",
+    queryFn: async () => (await api.get<{ product_id: number | null }>("/system/ticket-default-product")).data,
+  });
+  const saveTicketDefault = useMutation({
+    mutationFn: async (productId: number | null) =>
+      (await api.put<{ product_id: number | null }>("/system/ticket-default-product", { product_id: productId })).data,
+    onSuccess: async (data) => {
+      queryClient.setQueryData(["ticket-default-product"], data);
+      await queryClient.invalidateQueries({ queryKey: ["ticket-form-fields"] });
+    },
+  });
   const query = useQuery({
     queryKey: ["crm-catalog", resource.endpoint],
     queryFn: async () =>
@@ -1439,6 +1452,10 @@ export function CrmCatalogsPage() {
         )
       ) : resource.endpoint === "/products" && products ? (
         products.length ? (
+          <Stack spacing={1}>
+          {canManageSupport && (ticketDefault.isError || saveTicketDefault.isError) && (
+            <Alert severity="error">{apiErrorMessage(ticketDefault.error ?? saveTicketDefault.error, t("crmCatalogTables.ticketDefaultError"))}</Alert>
+          )}
           <Table>
             <TableHead>
               <TableRow>
@@ -1446,7 +1463,7 @@ export function CrmCatalogsPage() {
                 <TableCell>{t("crmCatalogTables.productModules")}</TableCell>
                 <TableCell>{t("crmCatalogTables.description")}</TableCell>
                 <TableCell>{t("crmCatalogTables.status")}</TableCell>
-                {canManage && (
+                {(canManage || canManageSupport) && (
                   <TableCell align="right">
                     {t("crmCatalogTables.actions")}
                   </TableCell>
@@ -1463,6 +1480,9 @@ export function CrmCatalogsPage() {
                     <Typography>
                       {getLocalizedName(product, language)}
                     </Typography>
+                    {ticketDefault.data?.product_id === product.id && (
+                      <Chip size="small" color="primary" label={t("crmCatalogTables.ticketDefault")} />
+                    )}
                     <Stack spacing={0.5} sx={{ mt: 1 }}>
                       {modulesQuery.data
                         ?.filter((module) => module.product_id === product.id)
@@ -1515,22 +1535,32 @@ export function CrmCatalogsPage() {
                       color={product.is_active ? "success" : "default"}
                     />
                   </TableCell>
-                  {canManage && (
+                  {(canManage || canManageSupport) && (
                     <TableCell align="right">
-                      <IconButton
+                      {canManageSupport && ticketDefault.data && (
+                        <Button
+                          size="small"
+                          disabled={saveTicketDefault.isPending || (!product.is_active && ticketDefault.data.product_id !== product.id)}
+                          onClick={() => saveTicketDefault.mutate(ticketDefault.data.product_id === product.id ? null : product.id)}
+                        >
+                          {t(ticketDefault.data.product_id === product.id ? "crmCatalogTables.clearTicketDefault" : "crmCatalogTables.setTicketDefault")}
+                        </Button>
+                      )}
+                      {canManage && <IconButton
                         aria-label={t("crmCatalogTables.edit", {
                           name: getLocalizedName(product, language),
                         })}
                         onClick={() => setEditingProduct(product)}
                       >
                         <Edit />
-                      </IconButton>
+                      </IconButton>}
                     </TableCell>
                   )}
                 </TableRow>
               ))}
             </TableBody>
           </Table>
+          </Stack>
         ) : (
           <Alert severity="info">{t("crmCatalogTables.emptyProducts")}</Alert>
         )

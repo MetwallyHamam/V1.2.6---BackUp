@@ -2877,6 +2877,7 @@
     }
   },
   "createTicket": {
+    "defaultProductUnavailable": "The default product is unavailable in this client's covered catalog. Choose an available product.",
     "preparing": "Preparing ticket form…",
     "serviceWorkspace": "Service workspace",
     "title": "Create a new ticket",
@@ -4672,6 +4673,10 @@
     }
   },
   "crmCatalogTables": {
+    "ticketDefault": "Default ticket product",
+    "setTicketDefault": "Set as ticket default",
+    "clearTicketDefault": "Clear ticket default",
+    "ticketDefaultError": "The default ticket product could not be loaded or saved.",
     "code": "Code",
     "reason": "Reason",
     "usedFor": "Used for",

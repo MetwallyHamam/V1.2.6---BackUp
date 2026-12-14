@@ -1,5 +1,17 @@
 # Release Steps and Development Recovery Log
 
+## 1.66.173 — 2026-12-14
+
+Uppercase MIHUB release candidate. Includes personal ticket queues, the Call Center intake landing fix, and a configurable default ticket product.
+Database revision remains `0317_checklist_execution_draft`.
+
+
+## 1.66.172 — 2026-12-14
+
+Combined uppercase MIHUB candidate. Includes the password-reset routing fix, Assistant navigation, portal documentation, and guided checklists with server-side draft recovery.
+The package requires database revision `0317_checklist_execution_draft`.
+
+
 ## 1.66.171 — 2026-12-13
 
 MIHUB release candidate. Makes branch selection optional when creating Client Portal users while retaining required client scope.

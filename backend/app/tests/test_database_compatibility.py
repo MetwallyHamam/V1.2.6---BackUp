@@ -1,3 +1,7 @@
+from pathlib import Path
+
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 
@@ -40,7 +44,12 @@ def test_compatibility_rejects_outdated_revision() -> None:
     assert result.compatible is False
     assert result.status == "MIGRATION_REQUIRED"
     assert result.current_revision == "0049_dynamic_contract_sla"
-    assert EXPECTED_DATABASE_REVISION == "0295_project_lifecycle"
+
+
+def test_runtime_expects_the_packaged_alembic_head() -> None:
+    config = Config()
+    config.set_main_option("script_location", str(Path(__file__).resolve().parents[2] / "alembic"))
+    assert ScriptDirectory.from_config(config).get_current_head() == EXPECTED_DATABASE_REVISION
 
 
 def test_incompatible_database_blocks_business_routes_with_controlled_error() -> None:

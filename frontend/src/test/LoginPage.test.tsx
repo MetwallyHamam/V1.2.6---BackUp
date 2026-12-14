@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../auth/AuthContext";
-import { LoginPage, implementationLoginDestination, loginDestination } from "../pages/LoginPage";
+import { LoginPage, implementationLoginDestination, loginDestination, supportAssistantLoginDestination } from "../pages/LoginPage";
 import "../i18n/config";
 
 test("renders login page", () => {
@@ -34,6 +34,24 @@ test("manual logout sends the next account to its own default page", () => {
       "/clients/7/profile",
     ),
   ).toBe("/dashboard");
+});
+
+test("uses the configured Create Ticket landing for Call Center in both sign-in flows", () => {
+  const agent = {
+    require_password_change: false,
+    default_page: "ticket-create",
+    user_type: "EMPLOYEE" as const,
+    permissions: ["support_assistant.call_center.access", "ticket.create"],
+  };
+  expect(loginDestination(agent, { from: { pathname: "/" } }, "/tickets/42", "/support-workspace")).toBe("/tickets/create");
+  expect(loginDestination(agent, { manualLogout: true }, null, "/support-workspace")).toBe("/tickets/create");
+  expect(loginDestination(agent, { from: { pathname: "/tickets/42" } }, null)).toBe("/tickets/42");
+  expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app" } }))
+    .toBe("/support-assistant-app/tickets/create");
+  expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app/tickets/42" } }))
+    .toBe("/support-assistant-app/tickets/42");
+  expect(supportAssistantLoginDestination({ ...agent, permissions: ["support_assistant.call_center.access"] }, null))
+    .toBe("/support-assistant-app");
 });
 
 test("client portal login never restores an employee page", () => {

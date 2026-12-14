@@ -2893,6 +2893,7 @@
     }
   },
   "createTicket": {
+    "defaultProductUnavailable": "المنتج الافتراضي غير متاح ضمن تغطية هذا العميل. اختر منتجًا متاحًا.",
     "preparing": "جارٍ تجهيز نموذج التذكرة…",
     "serviceWorkspace": "مساحة عمل الخدمة",
     "title": "إنشاء تذكرة جديدة",
@@ -4697,6 +4698,10 @@
     }
   },
   "crmCatalogTables": {
+    "ticketDefault": "المنتج الافتراضي للتذاكر",
+    "setTicketDefault": "تعيين كافتراضي للتذاكر",
+    "clearTicketDefault": "إزالة الافتراضي للتذاكر",
+    "ticketDefaultError": "تعذر تحميل المنتج الافتراضي للتذاكر أو حفظه.",
     "code": "الرمز",
     "reason": "السبب",
     "usedFor": "الاستخدام",

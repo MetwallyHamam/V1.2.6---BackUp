@@ -1612,7 +1612,7 @@ def update_contact(
 @catalog_router.get("/products", response_model=list[ProductRead])
 def list_products(
     db: Session = Depends(get_db),
-    _: User = Depends(require_permission("client.view")),
+    _: User = Depends(require_any_permission("client.view", "configuration.manage")),
 ) -> list[Product]:
     return list(db.scalars(select(Product).order_by(Product.name)))
 

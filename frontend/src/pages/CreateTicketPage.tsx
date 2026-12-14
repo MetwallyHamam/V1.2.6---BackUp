@@ -303,9 +303,7 @@ export function CreateTicketPage({
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
-  const [selectedProductId, setSelectedProductId] = useState<number | null>(
-    null,
-  );
+  const [productChoice, setSelectedProductId] = useState<number | null>();
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(
     null,
@@ -531,6 +529,11 @@ export function CreateTicketPage({
     enabled: Boolean(selectedCategoryId),
   });
   const products = contractCatalog.data?.products ?? [];
+  const configuredProductId = Number(setting("product_id")?.default_value);
+  const defaultProductId = isVisible("product_id")
+    ? products.find((product) => product.covered && product.id === configuredProductId)?.id
+    : undefined;
+  const selectedProductId = productChoice === undefined ? defaultProductId ?? null : productChoice;
   const services = contractCatalog.data?.services ?? [];
   const selectedService = services.find((service) => service.id === selectedServiceId);
   const serviceEstimate = selectedService?.estimated_effort_minutes;
@@ -835,7 +838,7 @@ export function CreateTicketPage({
         setError("");
         setAdditionalOpen(false);
         setSelectedClientId(null);
-        setSelectedProductId(null);
+        setSelectedProductId(undefined);
         setSelectedModuleId(null);
         setSelectedServiceId(null);
         setSelectedContractId(null);
@@ -1223,7 +1226,9 @@ export function CreateTicketPage({
                 onChange={(raw) => {
                   setSelectedClientId(raw?.id ?? null);
                   setSelectedServiceId(null);
-                  setSelectedProductId(null);
+                  setSelectedProductId(undefined);
+                  setSelectedModuleId(null);
+                  setSelectedContractId(null);
                   setSelectedCaller(null);
                   setSelectedBranchId(null);
                 }}
@@ -1445,6 +1450,10 @@ export function CreateTicketPage({
                 )}
               </Stack>
             )}
+            {isVisible("product_id") && contractCatalog.isSuccess && !selectedProductId && productChoice === undefined &&
+              configuredProductId > 0 && !defaultProductId && (
+                <Alert severity="info" sx={{ mt: 1 }}>{t("createTicket.defaultProductUnavailable")}</Alert>
+              )}
             {(isVisible("category_id") || isVisible("subcategory_id")) && (
               <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
                 {isVisible("category_id") && (

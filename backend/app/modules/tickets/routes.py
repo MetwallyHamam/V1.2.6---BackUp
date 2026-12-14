@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, case, func, literal_column, or_, select, update
+from sqlalchemy import and_, case, false, func, literal_column, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -88,6 +88,8 @@ from app.modules.tickets.schemas import (
     PersonalWorkspaceItem,
     PersonalWorkspaceRead,
     PersonalWorkspaceRecentCreate,
+    PersonalWorkspaceTicket,
+    PersonalWorkspaceTicketPage,
     PersonalWorkspaceUpdate,
     ResolutionOutcomeCreate,
     ResolutionOutcomeRead,
@@ -314,6 +316,60 @@ def get_personal_workspace(
             "recent": _workspace_items(preference.workspace_recent_json),
             **_workspace_settings(preference.workspace_settings_json),
         }
+    )
+
+
+@router.get("/my-workspace/tickets", response_model=PersonalWorkspaceTicketPage)
+def list_personal_workspace_tickets(
+    state: Literal["unresolved", "awaiting-closure"] = "unresolved",
+    limit: int = Query(default=10, ge=1, le=50),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> PersonalWorkspaceTicketPage:
+    if user.user_type != "EMPLOYEE":
+        raise AuthorizationError()
+    statement = (
+        visible_ticket_query(db, user)
+        .join(TicketStatus, Ticket.status_id == TicketStatus.id)
+        .where(Ticket.assigned_user_id == user.id)
+    )
+    awaiting_closure = or_(
+        TicketStatus.code == "RESOLVED",
+        and_(TicketStatus.code == "CLIENT_CONFIRMATION", Ticket.resolved_at.is_not(None)),
+    )
+    if state == "awaiting-closure":
+        statement = statement.where(awaiting_closure)
+    else:
+        statement = statement.where(
+            TicketStatus.is_closed_state == false(),
+            ~awaiting_closure,
+            TicketStatus.code.not_in(["CLOSED", "CANCELLED"]),
+        )
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    resolution_due = (
+        select(func.min(TicketSlaClock.due_at))
+        .where(
+            TicketSlaClock.ticket_id == Ticket.id,
+            TicketSlaClock.clock_type == "RESOLUTION",
+            TicketSlaClock.completed_at.is_(None),
+        )
+        .scalar_subquery()
+    )
+    due_at = func.coalesce(resolution_due, Ticket.due_at)
+    rows = db.execute(
+        statement.join(Client, Client.id == Ticket.client_id)
+        .with_only_columns(
+            Ticket.id, Ticket.ticket_number, Ticket.subject, Client.name.label("client_name"),
+            TicketStatus.name.label("status"), Ticket.priority, due_at.label("due_at"),
+        )
+        .order_by(case((due_at.is_(None), 1), else_=0), due_at, Ticket.updated_at.desc(), Ticket.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return PersonalWorkspaceTicketPage(
+        total=total,
+        items=[PersonalWorkspaceTicket.model_validate(row) for row in rows.mappings()],
     )
 
 

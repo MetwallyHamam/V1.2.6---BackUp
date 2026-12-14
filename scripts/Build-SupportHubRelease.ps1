@@ -30,52 +30,59 @@ if (-not (Select-String -LiteralPath $releaseLog -SimpleMatch "## $Version" -Qui
 $frontendRoot = Join-Path $projectRoot 'frontend'
 $backendRoot = Join-Path $projectRoot 'backend'
 $python = Join-Path $backendRoot '.venv\Scripts\python.exe'
-$pytestTemp = Join-Path $projectRoot ".release-pytest-$Version"
-if (Test-Path -LiteralPath $pytestTemp) { Remove-Item -LiteralPath $pytestTemp -Recurse -Force }
-Push-Location $backendRoot
+. (Join-Path $PSScriptRoot 'ReleaseBuildScratch.ps1')
+$scratch = New-ReleaseBuildScratch
 try {
-    & $python -m ruff check app alembic scripts
-    if ($LASTEXITCODE -ne 0) { throw 'Backend lint failed.' }
-    & $python -m mypy app
-    if ($LASTEXITCODE -ne 0) { throw 'Backend type check failed.' }
-    & $python -m pytest --basetemp $pytestTemp
-    if ($LASTEXITCODE -ne 0) { throw 'Backend tests failed.' }
-}
-finally {
-    Pop-Location
-    if (Test-Path -LiteralPath $pytestTemp) { Remove-Item -LiteralPath $pytestTemp -Recurse -Force }
-}
-
-$env:VITE_API_URL = $ApiUrl
-$env:VITE_BASE_PATH = $BasePath
-Push-Location $frontendRoot
-try {
-    & node '.\node_modules\eslint\bin\eslint.js' . --max-warnings 0
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend lint failed.' }
-    & node '.\node_modules\vitest\vitest.mjs' run
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed.' }
-    & node '.\node_modules\typescript\bin\tsc' -b
-    if ($LASTEXITCODE -ne 0) { throw 'Frontend TypeScript build failed.' }
-    $frontendDist = Join-Path $frontendRoot 'dist'
-    if (Test-Path -LiteralPath $frontendDist) { Remove-Item -LiteralPath $frontendDist -Recurse -Force }
-    & node '.\node_modules\vite\bin\vite.js' build
-    if ($LASTEXITCODE -ne 0 -and -not (Test-Path -LiteralPath (Join-Path $frontendRoot 'dist\index.html'))) {
-        throw 'Frontend Vite build failed.'
+    $pytestTemp = Join-Path $scratch.FullName 'pytest'
+    $frontendDist = Join-Path $scratch.FullName 'frontend'
+    Push-Location $backendRoot
+    try {
+        & $python -m ruff check app alembic scripts --cache-dir (Join-Path $scratch.FullName 'ruff-cache')
+        if ($LASTEXITCODE -ne 0) { throw 'Backend lint failed.' }
+        & $python -m mypy app --cache-dir (Join-Path $scratch.FullName 'mypy-cache')
+        if ($LASTEXITCODE -ne 0) { throw 'Backend type check failed.' }
+        & $python -m pytest --basetemp $pytestTemp -o "cache_dir=$(Join-Path $scratch.FullName 'pytest-cache')"
+        if ($LASTEXITCODE -ne 0) { throw 'Backend tests failed.' }
     }
+    finally {
+        Pop-Location
+    }
+
+    $previousApiUrl = $env:VITE_API_URL
+    $previousBasePath = $env:VITE_BASE_PATH
+    Push-Location $frontendRoot
+    try {
+        $env:VITE_API_URL = $ApiUrl
+        $env:VITE_BASE_PATH = $BasePath
+        & node '.\node_modules\eslint\bin\eslint.js' . --max-warnings 0
+        if ($LASTEXITCODE -ne 0) { throw 'Frontend lint failed.' }
+        & node '.\node_modules\vitest\vitest.mjs' run
+        if ($LASTEXITCODE -ne 0) { throw 'Frontend tests failed.' }
+        & node '.\node_modules\typescript\bin\tsc' -b
+        if ($LASTEXITCODE -ne 0) { throw 'Frontend TypeScript build failed.' }
+        & node '.\node_modules\vite\bin\vite.js' build --outDir $frontendDist
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $frontendDist 'index.html') -PathType Leaf)) {
+            throw 'Frontend Vite build failed.'
+        }
+    }
+    finally {
+        Pop-Location
+        $env:VITE_API_URL = $previousApiUrl
+        $env:VITE_BASE_PATH = $previousBasePath
+    }
+
+    $frontendTarget = Join-Path $releaseRoot 'frontend'
+    $backendTarget = Join-Path $releaseRoot 'backend'
+    $databaseTarget = Join-Path $releaseRoot 'database'
+    $operationsTarget = Join-Path $releaseRoot 'operations'
+    $localAiTarget = Join-Path $releaseRoot 'local-ai'
+    New-Item -ItemType Directory -Path $frontendTarget, $backendTarget, $databaseTarget, $operationsTarget, $localAiTarget -Force | Out-Null
+    Copy-Item -Path (Join-Path $frontendDist '*') -Destination $frontendTarget -Recurse -Force
 }
 finally {
-    Pop-Location
-    Remove-Item Env:\VITE_API_URL -ErrorAction SilentlyContinue
-    Remove-Item Env:\VITE_BASE_PATH -ErrorAction SilentlyContinue
+    Remove-ReleaseBuildScratch -Scratch $scratch
 }
 
-$frontendTarget = Join-Path $releaseRoot 'frontend'
-$backendTarget = Join-Path $releaseRoot 'backend'
-$databaseTarget = Join-Path $releaseRoot 'database'
-$operationsTarget = Join-Path $releaseRoot 'operations'
-$localAiTarget = Join-Path $releaseRoot 'local-ai'
-New-Item -ItemType Directory -Path $frontendTarget, $backendTarget, $databaseTarget, $operationsTarget, $localAiTarget -Force | Out-Null
-Copy-Item -Path (Join-Path $frontendRoot 'dist\*') -Destination $frontendTarget -Recurse -Force
 $frontendConfig = Join-Path $frontendTarget 'web.config'
 $frontendContent = Get-Content -LiteralPath $frontendConfig -Raw
 $indexPath = (($BasePath.TrimEnd('/')) + '/index.html')

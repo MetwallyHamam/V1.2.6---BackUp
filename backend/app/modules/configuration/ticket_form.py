@@ -26,7 +26,7 @@ TICKET_FIELD_DEFINITIONS = (
     TicketFieldDefinition("client_id", "Client", "PRIMARY", 20, False, False),
     TicketFieldDefinition("subject", "Subject", "PRIMARY", 30, False, False),
     TicketFieldDefinition("description", "Description", "PRIMARY", 40, False, False),
-    TicketFieldDefinition("product_id", "Product", "PRIMARY", 50),
+    TicketFieldDefinition("product_id", "Product", "PRIMARY", 50, can_default=True),
     TicketFieldDefinition("product_module_id", "Module", "PRIMARY", 60),
     TicketFieldDefinition("category_id", "Category", "PRIMARY", 70),
     TicketFieldDefinition("subcategory_id", "Subcategory", "PRIMARY", 80),

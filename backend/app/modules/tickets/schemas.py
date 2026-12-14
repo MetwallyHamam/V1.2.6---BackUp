@@ -273,12 +273,27 @@ class PersonalWorkspaceItem(BaseModel):
 class PersonalWorkspaceRead(BaseModel):
     favorites: list[PersonalWorkspaceItem] = Field(default_factory=list)
     recent: list[PersonalWorkspaceItem] = Field(default_factory=list)
-    hidden_widgets: list[Literal["support", "shifts", "visits", "operations", "approvals"]] = Field(default_factory=list)
+    hidden_widgets: list[Literal["tasks", "support", "shifts", "visits", "operations", "approvals"]] = Field(default_factory=list)
+
+
+class PersonalWorkspaceTicket(BaseModel):
+    id: int
+    ticket_number: str | None
+    subject: str
+    client_name: str
+    status: str
+    priority: str
+    due_at: datetime | None
+
+
+class PersonalWorkspaceTicketPage(BaseModel):
+    items: list[PersonalWorkspaceTicket]
+    total: int
 
 
 class PersonalWorkspaceUpdate(BaseModel):
     favorites: list[PersonalWorkspaceItem] = Field(default_factory=list, max_length=50)
-    hidden_widgets: list[Literal["support", "shifts", "visits", "operations", "approvals"]] = Field(default_factory=list)
+    hidden_widgets: list[Literal["tasks", "support", "shifts", "visits", "operations", "approvals"]] = Field(default_factory=list)
 
 
 class PersonalWorkspaceRecentCreate(BaseModel):

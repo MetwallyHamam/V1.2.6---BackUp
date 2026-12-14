@@ -275,7 +275,7 @@ def require_version(row: ServiceChecklistOccurrence, version: int) -> None:
 
 
 def reserve_execution_version(db: Session, row: ServiceChecklistOccurrence, version: int) -> None:
-    result = cast(CursorResult, db.execute(
+    result = cast("CursorResult[tuple[object, ...]]", db.execute(
         update(ServiceChecklistOccurrence)
         .where(ServiceChecklistOccurrence.id == row.id, ServiceChecklistOccurrence.version == version)
         .values(version=version + 1)

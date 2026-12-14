@@ -19,7 +19,7 @@ from app.core.clock import configure_server_clock, server_now
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, ConflictError
 from app.db.session import get_db
-from app.modules.clients.models import SupportTeam, SupportTeamMember
+from app.modules.clients.models import Product, SupportTeam, SupportTeamMember
 from app.modules.configuration.models import SiteSetting, TicketFormFieldSetting
 from app.modules.configuration.service import (
     create_verified_backup,
@@ -1007,6 +1007,56 @@ class TicketFormFieldUpdate(BaseModel):
     default_value: str | None = Field(default=None, max_length=150)
 
 
+class TicketDefaultProduct(BaseModel):
+    product_id: int | None = Field(ge=1, le=2**63 - 1)
+
+
+def ticket_product_field(db: Session) -> TicketFormFieldSetting:
+    field = db.scalar(select(TicketFormFieldSetting).where(TicketFormFieldSetting.field_key == "product_id"))
+    if field is None:
+        raise AppError("TICKET_PRODUCT_SETTING_MISSING", "The ticket product setting has not been initialized.", 409)
+    return field
+
+
+def validate_default_product(db: Session, product_id: int) -> None:
+    if product_id < 1 or product_id > 2**63 - 1 or not db.scalar(
+        select(Product.id).where(Product.id == product_id, Product.is_active.in_([True]))
+    ):
+        raise AppError("INVALID_DEFAULT_PRODUCT", "The default product must be active.", 422)
+
+
+@router.get("/ticket-default-product", response_model=TicketDefaultProduct)
+def get_ticket_default_product(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("configuration.manage")),
+) -> TicketDefaultProduct:
+    value = ticket_product_field(db).default_value
+    return TicketDefaultProduct(product_id=int(value) if value else None)
+
+
+@router.put("/ticket-default-product", response_model=TicketDefaultProduct)
+def update_ticket_default_product(
+    data: TicketDefaultProduct,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("configuration.manage")),
+) -> TicketDefaultProduct:
+    field = ticket_product_field(db)
+    if data.product_id is not None:
+        validate_default_product(db, data.product_id)
+    previous = field.default_value
+    field.default_value = str(data.product_id) if data.product_id is not None else None
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="TicketFormConfiguration",
+        entity_id="global",
+        action="ticket_form.default_product.updated",
+        old_values_json=json.dumps({"product_id": previous}),
+        new_values_json=json.dumps({"product_id": field.default_value}),
+    ))
+    db.commit()
+    return data
+
+
 def serialize_ticket_field(setting: TicketFormFieldSetting) -> TicketFormFieldRead:
     definition = DEFINITIONS_BY_KEY[setting.field_key]
     return TicketFormFieldRead(
@@ -1084,6 +1134,11 @@ def update_ticket_form_fields(
             "The default ticket type must be active.",
             422,
         )
+    requested_product = next(item.default_value for item in updates if item.field_key == "product_id")
+    if requested_product:
+        if not requested_product.isascii() or not requested_product.isdecimal() or len(requested_product) > 19:
+            raise AppError("INVALID_DEFAULT_PRODUCT", "The default product must be active.", 422)
+        validate_default_product(db, int(requested_product))
     old_values: dict[str, dict[str, object]] = {}
     new_values: dict[str, dict[str, object]] = {}
     for update in updates:

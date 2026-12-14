@@ -80,6 +80,45 @@ def test_priority_derivation() -> None:
     assert derive_priority("LOW", "LOW") == "P4"
 
 
+def test_personal_workspace_tickets_only_show_the_signed_in_assignee(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    admin_id = database.scalar(select(User.id).where(User.username_normalized == "admin"))
+    other = User(
+        username="workspace-other", username_normalized="workspace-other",
+        email="workspace-other@example.com", email_normalized="workspace-other@example.com",
+        full_name="Different Engineer", user_type="EMPLOYEE", password_hash=hash_password("WorkspaceOther!123"),
+    )
+    database.add(other)
+    database.flush()
+    assert admin_id is not None
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    statuses = {status.code: status.id for status in database.scalars(select(TicketStatus))}
+    older = server_now() - timedelta(days=35)
+    for number, status, assignee in [
+        ("MINE-PENDING", "PENDING_CLIENT", admin_id),
+        ("MINE-RESOLVED", "RESOLVED", admin_id),
+        ("MINE-CLOSED", "CLOSED", admin_id),
+        ("OTHER-PENDING", "PENDING_CLIENT", other.id),
+        ("OTHER-RESOLVED", "RESOLVED", other.id),
+        ("UNASSIGNED", "PENDING_INTERNAL", None),
+    ]:
+        database.add(Ticket(
+            ticket_number=number, subject=number, description="Personal ticket scope test",
+            client_id=client_id, ticket_type_id=ticket_type_id, status_id=statuses[status],
+            assigned_user_id=assignee, created_by_user_id=admin_id, created_at=older,
+            impact="LOW", urgency="LOW", priority="P4",
+        ))
+    database.commit()
+    endpoint = "/api/v1/tickets/my-workspace/tickets"
+    for state, expected in [("unresolved", "MINE-PENDING"), ("awaiting-closure", "MINE-RESOLVED")]:
+        response = client.get(endpoint, headers=admin_headers, params={"state": state, "assigned_user_id": other.id})
+        assert response.status_code == 200, response.text
+        assert response.json()["total"] == 1
+        assert [item["ticket_number"] for item in response.json()["items"]] == [expected]
+
+
 def test_ticket_search_matches_client_name_and_code(
     client: TestClient, admin_headers: dict[str, str], database: Session
 ) -> None:

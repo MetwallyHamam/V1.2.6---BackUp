@@ -20,16 +20,24 @@ if ($LASTEXITCODE -ne 0) { throw 'Base release build failed.' }
 
 $backendRoot = Join-Path $projectRoot 'backend'
 $backendTarget = Join-Path $releaseRoot 'backend'
-$buildRoot = Join-Path $projectRoot '.standalone-build'
-$python = Join-Path $backendRoot '.venv\Scripts\python.exe'
-Push-Location $backendRoot
+. (Join-Path $PSScriptRoot 'ReleaseBuildScratch.ps1')
+$scratch = New-ReleaseBuildScratch
 try {
-    & $python -m PyInstaller --noconfirm --clean --onedir --name SupportHubBackend --distpath (Join-Path $buildRoot 'dist') --workpath (Join-Path $buildRoot 'work') --specpath $buildRoot --collect-all app --collect-all pymssql --collect-all pyodbc --collect-all uvicorn --collect-all alembic --hidden-import sqlalchemy.dialects.mssql.pymssql --hidden-import sqlalchemy.dialects.mssql.pyodbc '.\supporthub_runtime.py'
-    if ($LASTEXITCODE -ne 0) { throw 'Standalone backend build failed.' }
-}
-finally { Pop-Location }
+    $buildRoot = $scratch.FullName
+    $python = Join-Path $backendRoot '.venv\Scripts\python.exe'
+    Push-Location $backendRoot
+    try {
+        & $python -m PyInstaller --noconfirm --clean --onedir --name SupportHubBackend --distpath (Join-Path $buildRoot 'dist') --workpath (Join-Path $buildRoot 'work') --specpath $buildRoot --collect-all app --collect-all pymssql --collect-all pyodbc --collect-all uvicorn --collect-all alembic --hidden-import sqlalchemy.dialects.mssql.pymssql --hidden-import sqlalchemy.dialects.mssql.pyodbc '.\supporthub_runtime.py'
+        if ($LASTEXITCODE -ne 0) { throw 'Standalone backend build failed.' }
+    }
+    finally { Pop-Location }
 
-Copy-Item -LiteralPath (Join-Path $buildRoot 'dist\SupportHubBackend') -Destination (Join-Path $backendTarget 'runtime') -Recurse -Force
+    Copy-Item -LiteralPath (Join-Path $buildRoot 'dist\SupportHubBackend') -Destination (Join-Path $backendTarget 'runtime') -Recurse -Force
+}
+finally {
+    Remove-ReleaseBuildScratch -Scratch $scratch
+}
+
 $configPath = Join-Path $backendTarget "web_$Version.config"
 [xml]$config = Get-Content -LiteralPath $configPath
 $platform = $config.configuration.'system.webServer'.httpPlatform

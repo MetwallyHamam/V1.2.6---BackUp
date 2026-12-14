@@ -3,19 +3,14 @@ import { Alert, Box, Button, Paper, TextField, Typography } from '@mui/material'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { useLocation, useNavigate } from 'react-router-dom'
 import { z } from 'zod'
 import { useAuth } from '../auth/AuthContext'
-import { isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
-import { implementationEntryPath, implementationPasswordPath } from '../auth/projectWorkspaceAccess'
 
 type Form = { currentPassword: string; newPassword: string; confirmPassword: string }
 
 export function ChangePasswordPage() {
   const { t } = useTranslation()
-  const { user, changePassword } = useAuth()
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { changePassword } = useAuth()
   const [error, setError] = useState('')
   const schema = z.object({
     currentPassword: z.string().min(8, t('auth.change.currentRequired')),
@@ -32,8 +27,6 @@ export function ChangePasswordPage() {
     setError('')
     try {
       await changePassword(values.currentPassword, values.newPassword)
-      navigate(isSupportAssistantAppPath(pathname) ? supportAssistantAppPath : user?.user_type === 'CLIENT_PORTAL' ? '/portal'
-        : pathname === implementationPasswordPath ? implementationEntryPath : '/', { replace: true })
     }
     catch { setError(t('auth.change.failed')) }
   }

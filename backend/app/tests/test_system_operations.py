@@ -62,6 +62,14 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
         item for item in settings.json() if item["field_key"] == "ticket_type_id"
     )
     assert ticket_type_setting["default_value"] == "SERVICE_REQUEST"
+    product_setting = next(item for item in settings.json() if item["field_key"] == "product_id")
+    assert product_setting["can_default"] is True
+    product = client.post(
+        "/api/v1/products", headers=admin_headers,
+        json={"code": "GLOBAL_SYSTEM_TEST", "name": "Global System"},
+    )
+    assert product.status_code == 201, product.text
+    product_id = str(product.json()["id"])
 
     updates = []
     for item in settings.json():
@@ -70,7 +78,7 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
                 "field_key": item["field_key"],
                 "is_visible": item["is_visible"],
                 "is_required": item["field_key"] == "branch_id",
-                "default_value": item["default_value"],
+                "default_value": product_id if item["field_key"] == "product_id" else item["default_value"],
             }
         )
     saved = client.put(
@@ -82,6 +90,23 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
     )
     assert branch_setting["is_visible"] is True
     assert branch_setting["is_required"] is True
+    assert next(item for item in saved.json() if item["field_key"] == "product_id")["default_value"] == product_id
+    invalid = [
+        {**item, "default_value": "0"} if item["field_key"] == "product_id" else item
+        for item in updates
+    ]
+    rejected = client.put("/api/v1/system/ticket-form-fields", headers=admin_headers, json=invalid)
+    assert rejected.status_code == 422, rejected.text
+    assert rejected.json()["error"]["code"] == "INVALID_DEFAULT_PRODUCT"
+    default_endpoint = "/api/v1/system/ticket-default-product"
+    assert client.get(default_endpoint, headers=admin_headers).json() == {"product_id": int(product_id)}
+    cleared = client.put(default_endpoint, headers=admin_headers, json={"product_id": None})
+    assert cleared.status_code == 200, cleared.text
+    updated_fields = client.get("/api/v1/system/ticket-form-fields", headers=admin_headers).json()
+    assert next(item for item in updated_fields if item["field_key"] == "product_id")["default_value"] is None
+    restored = client.put(default_endpoint, headers=admin_headers, json={"product_id": int(product_id)})
+    assert restored.status_code == 200, restored.text
+    assert client.get(default_endpoint, headers=admin_headers).json() == {"product_id": int(product_id)}
     audit = database.scalar(
         select(AuditLog).where(
             AuditLog.action == "ticket_form.configuration.updated"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0316_ticket_work_sessions"
+EXPECTED_DATABASE_REVISION = "0317_checklist_execution_draft"
 REQUIRED_COLUMNS = {
     "ticket_work_sessions": {"ticket_id", "user_id", "started_at", "ended_at"},
     "client_work_activities": {"client_id", "year", "work_date", "category", "minutes", "source_key"},
@@ -261,6 +261,7 @@ REQUIRED_COLUMNS = {
         "recurrence_days",
         "status",
         "version",
+        "execution_draft",
     },
     "service_checklist_occurrence_items": {
         "occurrence_id",
