@@ -348,7 +348,7 @@ test("shows active SEV1 major incidents without a scheduler", async () => {
   });
 });
 
-test("marks running tickets past half of their resolution SLA as near breach", async () => {
+test("opens an engineer's at-risk ticket inside the installed Assistant", async () => {
   state.permissions = new Set([
     "ticket.view.team",
     "support_assistant.queue.view",
@@ -385,13 +385,15 @@ test("marks running tickets past half of their resolution SLA as near breach", a
             }),
   );
 
-  renderWorkspace();
+  renderWorkspace("/support-assistant-app?tab=queue");
 
-  expect(
-    await screen.findByLabelText(
-      "INC-000008 draggable ticket card; right-click for actions",
-    ),
-  ).toHaveAttribute("data-sla-alert", "near-breach");
+  const card = await screen.findByLabelText(
+    "INC-000008 draggable ticket card; right-click for actions",
+  );
+  expect(card).toHaveAttribute("data-sla-alert", "near-breach");
+  fireEvent.click(card);
+  fireEvent.click(screen.getAllByRole("button", { name: "Open ticket" })[0]);
+  expect(screen.getByLabelText("Current path")).toHaveTextContent("/support-assistant-app/tickets/8");
 });
 
 test("marks an overrun ticket as breached without the near-breach state", async () => {

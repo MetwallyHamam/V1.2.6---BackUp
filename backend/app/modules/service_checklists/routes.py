@@ -3,12 +3,14 @@ import json
 import secrets
 from datetime import datetime, timedelta
 from io import BytesIO
+from typing import cast
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_any_permission, require_permission
@@ -37,6 +39,9 @@ from app.modules.service_checklists.schemas import (
     BulkScheduleReminderAction,
     BulkScheduleTransferAction,
     CancelAction,
+    ChecklistDraftRead,
+    ChecklistDraftWrite,
+    ChecklistFollowUpRead,
     ChecklistReport,
     ClientHandoffAction,
     CompleteOccurrenceAction,
@@ -131,6 +136,10 @@ def replace_items(db: Session, template_id: int, items: list[TemplateItemWrite])
         db.add(ServiceChecklistTemplateItem(template_id=template_id, **values))
 
 
+def checklist_follow_up_key(occurrence_id: int, item_id: int) -> str:
+    return f"checklist-follow-up:{occurrence_id}:{item_id}"
+
+
 def occurrence_read(
     db: Session, row: ServiceChecklistOccurrence, *, detail: bool = False
 ) -> OccurrenceRead:
@@ -189,6 +198,32 @@ def occurrence_read(
             lane = "OVERDUE"
     elif row.status == "IN_PROGRESS" and as_server_time(row.due_at) < now:
         lane = "OVERDUE"
+    item_details = None
+    if detail:
+        follow_ups = {}
+        if items:
+            keys = [checklist_follow_up_key(row.id, item.id) for item in items]
+            follow_ups = {
+                ticket.creation_idempotency_key: ChecklistFollowUpRead(
+                    id=ticket.id,
+                    ticket_number=ticket.ticket_number or str(ticket.id),
+                    status=status,
+                    assigned_user_name=assignee,
+                    due_at=ticket.due_at,
+                )
+                for ticket, status, assignee in db.execute(
+                    select(Ticket, TicketStatus.code, User.full_name)
+                    .join(TicketStatus, Ticket.status_id == TicketStatus.id)
+                    .outerjoin(User, Ticket.assigned_user_id == User.id)
+                    .where(Ticket.creation_idempotency_key.in_(keys), Ticket.client_id == row.client_id)
+                )
+            }
+        item_details = [
+            OccurrenceItemRead.model_validate(item, from_attributes=True).model_copy(
+                update={"follow_up_ticket": follow_ups.get(checklist_follow_up_key(row.id, item.id))}
+            )
+            for item in items
+        ]
     return OccurrenceRead(
         id=row.id,
         occurrence_number=row.occurrence_number,
@@ -216,9 +251,7 @@ def occurrence_read(
         required_complete=len(complete),
         required_total=len(internal_required),
         evidence_gaps=len(gaps),
-        items=[OccurrenceItemRead.model_validate(item, from_attributes=True) for item in items]
-        if detail
-        else None,
+        items=item_details,
     )
 
 
@@ -239,6 +272,18 @@ def checklist_assignee(db: Session, user_id: int) -> User:
 def require_version(row: ServiceChecklistOccurrence, version: int) -> None:
     if row.version != version:
         raise ConflictError("STALE_DATA", "The checklist changed. Reload it and try again.")
+
+
+def reserve_execution_version(db: Session, row: ServiceChecklistOccurrence, version: int) -> None:
+    result = cast(CursorResult, db.execute(
+        update(ServiceChecklistOccurrence)
+        .where(ServiceChecklistOccurrence.id == row.id, ServiceChecklistOccurrence.version == version)
+        .values(version=version + 1)
+        .execution_options(synchronize_session=False)
+    ))
+    if result.rowcount != 1:
+        raise ConflictError("STALE_DATA", "The checklist changed. Reload it and try again.")
+    db.refresh(row)
 
 
 def require_editable_occurrence(row: ServiceChecklistOccurrence) -> None:
@@ -827,7 +872,46 @@ def occurrence_detail(
 ) -> OccurrenceRead:
     row = get_occurrence(db, occurrence_id)
     authorize_occurrence(db, actor, row)
-    return occurrence_read(db, row, detail=True)
+    response = occurrence_read(db, row, detail=True)
+    if row.execution_draft and row.status not in {"COMPLETED", "CANCELLED"} and (
+        "service_checklist.perform" in effective_permissions(db, actor).permissions
+    ):
+        draft = ChecklistDraftRead.model_validate_json(row.execution_draft)
+        if draft.version == row.version:
+            response.execution_draft = draft
+    return response
+
+
+@router.put("/occurrences/{occurrence_id}/execution-draft", response_model=ChecklistDraftRead)
+def save_execution_draft(
+    occurrence_id: int,
+    data: ChecklistDraftWrite,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("service_checklist.perform")),
+) -> ChecklistDraftRead:
+    row = get_occurrence(db, occurrence_id)
+    authorize_occurrence(db, actor, row)
+    require_editable_occurrence(row)
+    require_version(row, data.version)
+    item_ids = {item.item_id for item in data.items}
+    current_ids = set(db.scalars(select(ServiceChecklistOccurrenceItem.id).where(
+        ServiceChecklistOccurrenceItem.occurrence_id == row.id
+    )))
+    if len(item_ids) != len(data.items) or item_ids != current_ids:
+        raise ConflictError("CHECKLIST_DRAFT_ITEMS_CHANGED", "The checklist tasks changed. Reload it and try again.")
+    evidence_ids = {item.evidence_id for item in data.items if item.evidence_id is not None}
+    if evidence_ids:
+        valid_evidence = set(db.scalars(select(ServiceChecklistEvidence.id).where(
+            ServiceChecklistEvidence.occurrence_id == row.id,
+            ServiceChecklistEvidence.id.in_(evidence_ids),
+        )))
+        if valid_evidence != evidence_ids:
+            raise ConflictError("CHECKLIST_DRAFT_EVIDENCE_INVALID", "An attachment does not belong to this checklist.")
+    reserve_execution_version(db, row, data.version)
+    draft = ChecklistDraftRead(**data.model_dump(exclude={"version"}), version=row.version, saved_at=server_now())
+    row.execution_draft = draft.model_dump_json()
+    db.commit()
+    return draft
 
 
 @router.get("/occurrences/{occurrence_id}/export.xlsx")
@@ -1475,7 +1559,7 @@ def _create_checklist_follow_up(
     actor: User,
     note: str,
 ) -> Ticket:
-    key = f"checklist-follow-up:{occurrence.id}:{item.id}"
+    key = checklist_follow_up_key(occurrence.id, item.id)
     existing = db.scalar(select(Ticket).where(Ticket.creation_idempotency_key == key))
     if existing:
         return existing
@@ -1545,6 +1629,7 @@ def quick_complete_occurrence(
     authorize_occurrence(db, actor, row)
     require_version(row, data.version)
     require_editable_occurrence(row)
+    reserve_execution_version(db, row, data.version)
     now = server_now()
     if row.status == "SCHEDULED":
         row.status = "IN_PROGRESS"
@@ -1662,7 +1747,6 @@ def quick_complete_occurrence(
             item.completed_at = None
             item.completed_by_user_id = None
         item.version += 1
-    row.version += 1
     if not row.ticket_id:
         ensure_occurrence_ticket(db, row, actor)
     sync_occurrence_ticket_tasks(db, row)
@@ -1687,6 +1771,7 @@ def quick_complete_occurrence(
     row.completed_by_user_id = actor.id
     row.service_provided = data.service_provided.strip()
     row.completion_summary = data.completion_summary.strip()
+    row.execution_draft = None
     sync_ticket_status(db, row, actor, "CLOSED", "Checklist quick completion")
     db.add(
         ServiceDeliveryRecord(

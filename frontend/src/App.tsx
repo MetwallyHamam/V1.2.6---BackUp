@@ -470,17 +470,17 @@ export function App() {
           <Route path={implementationPasswordPath} element={<ChangePasswordPage />} />
           <Route path="support-assistant-app/change-password" element={<ChangePasswordPage />} />
           <Route path="support-assistant-app/unauthorized" element={<UnauthorizedPage />} />
+          <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>
+            <Route path="support-assistant-app/tickets/create" element={<CreateTicketPage />} />
+          </Route>
+          <Route element={<PermissionRoute anyOf={["ticket.view.own", "ticket.view.team", "ticket.view.department", "ticket.view.all"]} />}>
+            <Route path="support-assistant-app/tickets/:id" element={<TicketDetailPage />} />
+          </Route>
           <Route element={<PermissionRoute anyOf={["support_assistant.call_center.access"]} />}>
-            <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>
-              <Route path="support-assistant-app/tickets/create" element={<CreateTicketPage />} />
-            </Route>
             <Route element={<PermissionRoute anyOf={["ticket.pre_ticket.queue.view"]} />}>
               <Route element={<PermissionRoute anyOf={["support_assistant.call_center.pre_ticket_queue.view"]} />}>
                 <Route path="support-assistant-app/pre-ticket-queue" element={<PreTicketsPage intakeView="queue" />} />
               </Route>
-            </Route>
-            <Route element={<PermissionRoute anyOf={["ticket.view.own", "ticket.view.team", "ticket.view.department", "ticket.view.all"]} />}>
-              <Route path="support-assistant-app/tickets/:id" element={<TicketDetailPage />} />
             </Route>
           </Route>
           <Route
@@ -502,6 +502,7 @@ export function App() {
               element={<SupportWorkspacePage />}
             />
           </Route>
+          <Route path="support-assistant-app/*" element={<Navigate to="/support-assistant-app" replace />} />
           <Route element={<AppLayout />}>
             <Route index element={<Navigate to="/home" replace />} />
             <Route element={<PermissionRoute anyOf={[adminWorkspacePermission]} />}>

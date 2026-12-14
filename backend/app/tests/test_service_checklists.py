@@ -759,17 +759,50 @@ def test_quick_completion_closes_the_linked_ticket(
     )
     assert created.status_code == 201, created.text
     event = created.json()
+    endpoint = f"/api/v1/service-checklists/occurrences/{event['id']}"
+    evidence = client.post(
+        f"{endpoint}/evidence",
+        headers=admin_headers,
+        files={"upload": ("backup.png", b"\x89PNG\r\n\x1a\nbackup-proof", "image/png")},
+    )
+    assert evidence.status_code == 201, evidence.text
+    evidence_id = evidence.json()["id"]
+    draft_payload = {
+        "version": event["version"],
+        "items": [{
+            "item_id": event["items"][0]["id"],
+            "state": "NEED_ATTENTION",
+            "result_note": "Backup requires a follow-up.",
+            "evidence_id": evidence_id,
+            "evidence_reference": "backup.png",
+            "create_follow_up_ticket": True,
+        }],
+        "client_summary": "Backup requires attention.",
+    }
+    saved = client.put(f"{endpoint}/execution-draft", headers=admin_headers, json=draft_payload)
+    assert saved.status_code == 200, saved.text
+    assert client.put(
+        f"{endpoint}/execution-draft", headers=admin_headers, json=draft_payload
+    ).status_code == 409
+    resumed = client.get(endpoint, headers=admin_headers).json()
+    assert resumed["execution_draft"] == saved.json()
+    assert resumed["execution_draft"]["items"][0]["evidence_id"] == evidence_id
+    assert client.get(f"{endpoint}/evidence/{evidence_id}/download", headers=admin_headers).status_code == 200
+    assert resumed["items"][0]["follow_up_ticket"] is None
     completed = client.post(
         f"/api/v1/service-checklists/occurrences/{event['id']}/quick-complete",
         headers=admin_headers,
         json={
-            "version": event["version"],
+            "version": resumed["version"],
             "items": [
                 {
                     "item_id": event["items"][0]["id"],
-                    "choice": "DONE",
+                    "choice": "NEEDS_ATTENTION",
                     "resource_path": "https://backup.example.test/quick-close",
                     "check_date": now.isoformat(),
+                    "note": "Backup requires a follow-up.",
+                    "evidence_id": evidence_id,
+                    "create_follow_up_ticket": True,
                 }
             ],
             "service_provided": "Checklist service completed",
@@ -779,6 +812,10 @@ def test_quick_completion_closes_the_linked_ticket(
     )
     assert completed.status_code == 200, completed.text
     assert completed.json()["occurrence"]["status"] == "COMPLETED"
+    completed_detail = client.get(endpoint, headers=admin_headers).json()
+    assert completed_detail["execution_draft"] is None
+    follow_up = completed_detail["items"][0]["follow_up_ticket"]
+    assert [follow_up["ticket_number"]] == completed.json()["follow_up_ticket_numbers"]
     database.expire_all()
     ticket = database.get(Ticket, event["ticket_id"])
     assert ticket is not None

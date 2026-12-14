@@ -5,10 +5,13 @@ import { ProtectedRoute } from '../routes/ProtectedRoute'
 
 function LoginDestination(){const location=useLocation();const from=(location.state as {from?:{pathname?:string;search?:string}}|null)?.from;return <div>Login destination {from?.pathname}{from?.search}</div>}
 
-test('redirects anonymous users to login and preserves their destination', () => {
-  render(<MemoryRouter initialEntries={['/private?ticket=42']}><AuthProvider><Routes>
-    <Route path="/login" element={<LoginDestination/>} />
-    <Route element={<ProtectedRoute />}><Route path="/private" element={<div>Private</div>} /></Route>
+test.each([
+  ['/private', '/login'],
+  ['/support-assistant-app/tickets/42', '/support-assistant-app/login'],
+])('redirects an anonymous request for %s to %s and preserves the destination', (path, login) => {
+  render(<MemoryRouter initialEntries={[`${path}?ticket=42`]}><AuthProvider><Routes>
+    <Route path={login} element={<LoginDestination/>} />
+    <Route element={<ProtectedRoute />}><Route path={path} element={<div>Private</div>} /></Route>
   </Routes></AuthProvider></MemoryRouter>)
-  expect(screen.getByText('Login destination /private?ticket=42')).toBeInTheDocument()
+  expect(screen.getByText(`Login destination ${path}?ticket=42`)).toBeInTheDocument()
 })

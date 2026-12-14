@@ -20,6 +20,9 @@ import {
   MenuItem,
   Paper,
   Stack,
+  Step,
+  StepLabel,
+  Stepper,
   TextField,
   Typography,
 } from "@mui/material";
@@ -69,9 +72,11 @@ export function ServiceChecklistSchedulePanel({
 }: {
   templates: Template[];
 }) {
-  const { hasPermission, user } = useAuth();
+  const { hasPermission } = useAuth();
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [setupStep, setSetupStep] = useState(0);
+  const [scheduleReview, setScheduleReview] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [customDays, setCustomDays] = useState<Record<number, string>>({});
   const canManage = hasPermission("service_checklist.schedule.manage"),
@@ -120,7 +125,10 @@ export function ServiceChecklistSchedulePanel({
   const mutate = useMutation({
     mutationFn: async ({ url, body }: { url: string; body?: object }) =>
       api.post(url, body),
-    onSuccess: refresh,
+    onSuccess: async (_, { url }) => {
+      if (url === "/service-checklists/schedules") setOpen(false);
+      await refresh();
+    },
     onError: (cause) =>
       setError(apiErrorMessage(cause, "The schedule action failed.")),
   });
@@ -194,7 +202,7 @@ export function ServiceChecklistSchedulePanel({
                 <Button
                   startIcon={<Add />}
                   variant="contained"
-                  onClick={() => setOpen(true)}
+                  onClick={() => { setError(""); setSetupStep(0); setOpen(true); }}
                 >
                   New schedule
                 </Button>
@@ -312,43 +320,85 @@ export function ServiceChecklistSchedulePanel({
       )}
       <Dialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => !mutate.isPending && setOpen(false)}
         fullWidth
         maxWidth="sm"
       >
         <Box
           component="form"
+          noValidate
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
+            setError("");
             const values = new FormData(event.currentTarget);
+            const name = String(values.get("name") ?? "").trim();
+            const templateId = Number(values.get("template_id"));
+            const clientId = Number(values.get("client_id"));
+            const interval = Number(values.get("interval_days"));
+            const duration = Number(values.get("duration_minutes"));
+            const timezone = String(values.get("timezone") ?? "").trim();
+            if (setupStep === 0) {
+              if (name.length < 2 || name.length > 200 || !templateId || !clientId) {
+                setError("Enter a schedule name and select a published template and client.");
+                return;
+              }
+              setSetupStep(1);
+              return;
+            }
+            if (setupStep === 1) {
+              if (!values.get("starts_at") || !Number.isInteger(interval) || interval < 1 || interval > 366 ||
+                !Number.isInteger(duration) || duration < 15 || duration > 43200 || timezone.length < 3) {
+                setError("Enter the first occurrence, a repeat interval of 1–366 days, a due window of 15–43,200 minutes, and a timezone.");
+                return;
+              }
+              const engineer = users.data?.find((row) => row.id === Number(values.get("assigned_user_id")));
+              setScheduleReview([
+                name,
+                `Template — ${templates.find((row) => row.id === templateId)?.name ?? ""}`,
+                `Client — ${clients.data?.find((row) => row.id === clientId)?.name ?? ""}`,
+                `Engineer — ${engineer?.full_name ?? "Assign to me"}`,
+                `First occurrence — ${String(values.get("starts_at")).replace("T", " ")} (${timezone})`,
+                `Repeats every ${interval} day(s) and is due after ${duration} minutes.`,
+              ]);
+              setSetupStep(2);
+              return;
+            }
             mutate.mutate({
               url: "/service-checklists/schedules",
               body: {
-                name: values.get("name"),
-                template_id: Number(values.get("template_id")),
-                client_id: Number(values.get("client_id")),
+                name,
+                template_id: templateId,
+                client_id: clientId,
                 assigned_user_id: values.get("assigned_user_id")
                   ? Number(values.get("assigned_user_id"))
                   : null,
                 starts_at: values.get("starts_at"),
-                interval_days: Number(values.get("interval_days")),
-                duration_minutes: Number(values.get("duration_minutes")),
-                timezone: values.get("timezone"),
+                interval_days: interval,
+                duration_minutes: duration,
+                timezone,
               },
             });
-            setOpen(false);
           }}
         >
-          <DialogTitle>New recurring checklist schedule</DialogTitle>
+          <DialogTitle>Checklist schedule wizard</DialogTitle>
           <DialogContent>
             <Stack spacing={2} mt={1}>
+              <Stepper activeStep={setupStep} alternativeLabel>
+                {["Assignment", "Timing", "Review"].map((label) => (
+                  <Step key={label}><StepLabel>{label}</StepLabel></Step>
+                ))}
+              </Stepper>
+              {error && <Alert severity="error">{error}</Alert>}
+              <Stack spacing={2} sx={{ display: setupStep === 0 ? "flex" : "none" }}>
               <TextField required name="name" label="Schedule name" />
               <TextField
                 required
                 select
                 name="template_id"
                 label="Published scheduled template"
+                defaultValue=""
               >
+                <MenuItem value="" disabled>Select a published template</MenuItem>
                 {templates
                   .filter(
                     (row) =>
@@ -361,7 +411,8 @@ export function ServiceChecklistSchedulePanel({
                     </MenuItem>
                   ))}
               </TextField>
-              <TextField required select name="client_id" label="Client">
+              <TextField required select name="client_id" label="Client" defaultValue="">
+                <MenuItem value="" disabled>Select a client</MenuItem>
                 {clients.data?.map((row) => (
                   <MenuItem key={row.id} value={row.id}>
                     {row.name}
@@ -372,7 +423,7 @@ export function ServiceChecklistSchedulePanel({
                 select
                 name="assigned_user_id"
                 label="Engineer"
-                defaultValue={user?.id ?? ""}
+                defaultValue=""
               >
                 <MenuItem value="">Assign to me automatically</MenuItem>
                 {users.data?.map((row) => (
@@ -381,6 +432,8 @@ export function ServiceChecklistSchedulePanel({
                   </MenuItem>
                 ))}
               </TextField>
+              </Stack>
+              <Stack spacing={2} sx={{ display: setupStep === 1 ? "flex" : "none" }}>
               <TextField
                 required
                 name="starts_at"
@@ -412,12 +465,15 @@ export function ServiceChecklistSchedulePanel({
                 label="Timezone"
                 defaultValue="Africa/Cairo"
               />
+              </Stack>
+              {setupStep === 2 && scheduleReview.map((line) => <Typography key={line}>{line}</Typography>)}
             </Stack>
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="contained">
-              Activate schedule
+            <Button disabled={mutate.isPending} onClick={() => setOpen(false)}>Cancel</Button>
+            {setupStep > 0 && <Button disabled={mutate.isPending} onClick={() => { setError(""); setSetupStep(setupStep - 1); }}>Back</Button>}
+            <Button type="submit" variant="contained" disabled={mutate.isPending}>
+              {setupStep === 2 ? "Activate schedule" : "Next"}
             </Button>
           </DialogActions>
         </Box>

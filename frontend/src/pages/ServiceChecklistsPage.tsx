@@ -13,6 +13,9 @@ import {
   MenuItem,
   Paper,
   Stack,
+  Step,
+  StepLabel,
+  Stepper,
   Switch,
   Tab,
   Tabs,
@@ -93,6 +96,7 @@ export function ServiceChecklistsPage() {
     canManage || hasPermission("service_checklist.schedule.manage");
   const cache = useQueryClient();
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [setupStep, setSetupStep] = useState(0);
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"mine" | "monitor" | "configuration">(
     initialView === "configuration" && canConfigure
@@ -117,6 +121,7 @@ export function ServiceChecklistsPage() {
     onSuccess: async () => {
       setDraft(null);
       setError("");
+      setTab("configuration");
       await refresh();
     },
     onError: (cause) =>
@@ -159,6 +164,21 @@ export function ServiceChecklistsPage() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!draft) return;
+    setError("");
+    if (setupStep === 0) {
+      if (!draft.code.trim() || !draft.name.trim()) {
+        setError("Enter a template code and name.");
+        return;
+      }
+      setSetupStep(1);
+      return;
+    }
+    if (draft.items.some((item) => !item.item_code.trim() || !item.title.trim()) ||
+      new Set(draft.items.map((item) => item.item_code.trim())).size !== draft.items.length) {
+      setError("Give each task a title and a unique item code.");
+      setSetupStep(1);
+      return;
+    }
     if (
       draft.items.some(
         (item) =>
@@ -169,6 +189,11 @@ export function ServiceChecklistsPage() {
       setError(
         "Every Client or Shared responsibility item must require a selected evidence type.",
       );
+      setSetupStep(1);
+      return;
+    }
+    if (setupStep === 1) {
+      setSetupStep(2);
       return;
     }
     save.mutate({
@@ -207,10 +232,11 @@ export function ServiceChecklistsPage() {
               variant="contained"
               onClick={() => {
                 setError("");
+                setSetupStep(0);
                 setDraft(blankDraft());
               }}
             >
-              New template
+              Set up checklist
             </Button>
           )}
         </Stack>
@@ -289,7 +315,9 @@ export function ServiceChecklistsPage() {
                   </Box>
                   {canManage && (
                     <Button
-                      onClick={() =>
+                      onClick={() => {
+                        setSetupStep(0);
+                        setError("");
                         setDraft({
                           id: template.id,
                           code: template.code,
@@ -299,8 +327,8 @@ export function ServiceChecklistsPage() {
                           is_default: template.is_default,
                           version: template.version,
                           items: template.items,
-                        })
-                      }
+                        });
+                      }}
                     >
                       Edit
                     </Button>
@@ -338,11 +366,17 @@ export function ServiceChecklistsPage() {
       >
         <Box component="form" onSubmit={submit}>
           <DialogTitle>
-            {draft?.id ? "Edit checklist template" : "New checklist template"}
+            {draft?.id ? "Edit checklist setup" : "Checklist setup wizard"}
           </DialogTitle>
           <DialogContent>
             <Stack spacing={2} sx={{ mt: 1 }}>
               {error && <Alert severity="error">{error}</Alert>}
+              <Stepper activeStep={setupStep} alternativeLabel>
+                {["Basics", "Tasks and evidence", "Review"].map((label) => (
+                  <Step key={label}><StepLabel>{label}</StepLabel></Step>
+                ))}
+              </Stepper>
+              {setupStep === 0 && <>
               <Stack direction={{ xs: "column", md: "row" }} gap={2}>
                 <TextField
                   required
@@ -409,6 +443,8 @@ export function ServiceChecklistsPage() {
                 }
                 label="Default template for new checklist assignments"
               />
+              </>}
+              {setupStep === 1 && <>
               <Typography variant="h6">Checklist items</Typography>
               {draft?.items.map((item, index) => (
                 <Paper key={index} variant="outlined" sx={{ p: 2 }}>
@@ -566,12 +602,27 @@ export function ServiceChecklistsPage() {
               >
                 Add item
               </Button>
+              </>}
+              {setupStep === 2 && draft && <>
+                <Typography variant="h6">{draft.name}</Typography>
+                <Typography>{draft.code} · {draft.schedule_mode === "SCHEDULED" ? "Scheduled by Millensys" : "Client managed"}</Typography>
+                {draft.description && <Typography>{draft.description}</Typography>}
+                <Box component="ol" sx={{ pl: 3 }}>
+                  {draft.items.map((item) => (
+                    <li key={item.item_code}>
+                      <Typography>{item.title} · {item.responsibility} · {item.evidence_required ? `Requires ${item.evidence_type.toLowerCase()} evidence` : "Evidence optional"}</Typography>
+                    </li>
+                  ))}
+                </Box>
+                <Alert severity="info">After saving, use the Template library in Administration to publish a draft. Published scheduled templates can be assigned in Recurring schedules.</Alert>
+              </>}
             </Stack>
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setDraft(null)}>Cancel</Button>
+            <Button disabled={save.isPending} onClick={() => setDraft(null)}>Cancel</Button>
+            {setupStep > 0 && <Button disabled={save.isPending} onClick={() => { setError(""); setSetupStep(setupStep - 1); }}>Back</Button>}
             <Button type="submit" variant="contained" disabled={save.isPending}>
-              Save template
+              {setupStep === 2 ? "Save template" : "Next"}
             </Button>
           </DialogActions>
         </Box>

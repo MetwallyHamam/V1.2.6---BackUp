@@ -1240,13 +1240,13 @@ function StandardSupportWorkspace() {
     window.open(import.meta.env.BASE_URL, "support-hub");
   const returnTo = standaloneCallCenter
     ? `${supportAssistantAppPath}${location.search}`
-    : `/support-workspace?tab=${module}${activeCustomTab ? `&custom=${encodeURIComponent(activeCustomTab.id)}` : ""}`;
+    : `${isAssistantApp ? supportAssistantAppPath : "/support-workspace"}?tab=${module}${activeCustomTab ? `&custom=${encodeURIComponent(activeCustomTab.id)}` : ""}`;
   const openSupportHubPath = (path: string, options?: NavigateOptions) => {
-    if (standaloneCallCenter && path.startsWith("/tickets/")) {
+    if (isAssistantApp && path.startsWith("/tickets/")) {
       navigate(`${supportAssistantAppPath}${path}`, { ...options, state: { returnTo } });
       return;
     }
-    if (isIndependentWindow) {
+    if (isAssistantApp) {
       window.open(
         `${import.meta.env.BASE_URL}${path.replace(/^\//, "")}`,
         "support-hub",
@@ -2635,7 +2635,7 @@ function StandardSupportWorkspace() {
               size="small"
               onClick={() => openSupportHubPath("/work-assignments")}
             >
-              Open task queue
+              {isAssistantApp ? t("supportWorkspace.openTaskQueueInMihub") : "Open task queue"}
             </Button>
           }
           sx={{ mb: 1.5 }}
@@ -3415,7 +3415,7 @@ function StandardSupportWorkspace() {
                 variant="contained"
                 onClick={() => openFullTicket(selectedTicket.id)}
               >
-                {t("supportWorkspace.openInSupportHub", {
+                {isAssistantApp ? t("supportWorkspace.openTicket") : t("supportWorkspace.openInSupportHub", {
                   defaultValue: "Open in SupportHub",
                 })}
               </Button>
@@ -3480,7 +3480,7 @@ function StandardSupportWorkspace() {
               variant="contained"
               onClick={() => openFullTicket(selectedTicket.id)}
             >
-              {t("supportWorkspace.openInSupportHub", {
+              {isAssistantApp ? t("supportWorkspace.openTicket") : t("supportWorkspace.openInSupportHub", {
                 defaultValue: "Open in SupportHub",
               })}
             </Button>

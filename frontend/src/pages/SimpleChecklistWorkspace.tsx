@@ -15,6 +15,9 @@ import {
   MenuItem,
   Paper,
   Stack,
+  Step,
+  StepLabel,
+  Stepper,
   Table,
   TableBody,
   TableCell,
@@ -54,6 +57,7 @@ type Schedule = {
 type Item = {
   id: number;
   title: string;
+  instructions?: string | null;
   resource_type: string;
   resource_path: string | null;
   check_date: string | null;
@@ -64,6 +68,15 @@ type Item = {
   evidence_required: boolean;
   evidence_id?: number | null;
   evidence_reference?: string | null;
+  result_note?: string | null;
+  client_contact?: string | null;
+  follow_up_ticket?: {
+    id: number;
+    ticket_number: string;
+    status: string;
+    assigned_user_name: string | null;
+    due_at: string | null;
+  } | null;
 };
 type Occurrence = {
   id: number;
@@ -80,17 +93,43 @@ type Occurrence = {
   service_provided?: string | null;
   completion_summary?: string | null;
   items: Item[] | null;
+  execution_draft?: ExecutionDraft | null;
 };
 type DraftItem = Item & {
   resource_path: string;
   check_date: string;
   evidence_file?: File | null;
-  client_contact?: string;
-  result_note?: string;
   create_follow_up_ticket?: boolean;
+};
+type SavedResult = Pick<DraftItem, "resource_path" | "check_date" | "result_note" | "evidence_id" | "evidence_reference" | "client_contact" | "create_follow_up_ticket" | "state"> & { item_id: number };
+type ExecutionDraft = {
+  version: number;
+  saved_at: string;
+  service_provided: string;
+  client_summary: string;
+  items: SavedResult[];
 };
 type Filter = "ALL" | "ATTENTION" | "DUE" | "COMPLETED";
 type Engineer = { id: number; full_name: string };
+
+const executionSteps = ["Overview", "Record results", "Review and complete"];
+const resultLabels: Record<string, string> = {
+  PENDING: "Not recorded",
+  COMPLETE: "Complete",
+  NEED_ATTENTION: "Not completed",
+  CLIENT_RESPONSIBILITY: "Customer responsibility",
+};
+
+function taskIssue(item: DraftItem) {
+  if (item.state === "PENDING") return "Select a result.";
+  if (item.state === "COMPLETE" && !item.resource_path.trim()) return "Enter the verified path or URL.";
+  if (item.state === "NEED_ATTENTION" && !item.result_note?.trim()) return "Enter the reason this task was not completed.";
+  if (item.state === "CLIENT_RESPONSIBILITY" && !item.result_note?.trim()) return "Describe the action the customer needs to take.";
+  if ((item.state === "CLIENT_RESPONSIBILITY" ||
+    (item.state === "COMPLETE" && item.evidence_required && item.evidence_type === "FILE")) &&
+    !item.evidence_file && !item.evidence_id) return "Attach the required evidence.";
+  return "";
+}
 
 const day = 86_400_000;
 const overdueDays = (schedule: Schedule) =>
@@ -181,6 +220,9 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
   const [historyTo, setHistoryTo] = useState("");
   const [transferUserId, setTransferUserId] = useState("");
   const [draftItems, setDraftItems] = useState<DraftItem[]>([]);
+  const [executionStep, setExecutionStep] = useState(0);
+  const [taskIndex, setTaskIndex] = useState(0);
+  const [savedDraft, setSavedDraft] = useState<ExecutionDraft | null>(null);
   const [serviceProvided, setServiceProvided] = useState("");
   const [clientSummary, setClientSummary] = useState("");
   const [error, setError] = useState("");
@@ -212,20 +254,42 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
         )
       ).data,
     enabled: Boolean(selected),
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   });
   useEffect(() => {
-    if (!detail.data?.items || !selected) return;
+    if (detail.isFetching || !detail.data?.items || !selected) return;
+    const editable = !monitor && !["COMPLETED", "CANCELLED"].includes(detail.data.status);
+    const serverDraft = editable ? detail.data.execution_draft : null;
+    if (serverDraft) {
+      const results = new Map(serverDraft.items.map((item) => [item.item_id, item]));
+      setDraftItems(detail.data.items.map((item) => ({
+        ...item,
+        resource_path: item.resource_path ?? "",
+        check_date: (item.check_date ?? new Date().toISOString()).slice(0, 10),
+        ...results.get(item.id),
+        evidence_file: null,
+      })));
+      setServiceProvided(serverDraft.service_provided);
+      setClientSummary(serverDraft.client_summary);
+      setSavedDraft(serverDraft);
+      return;
+    }
     const storageKey = `supporthub-checklist-draft-${selected.id}`;
     try {
-      const saved = JSON.parse(localStorage.getItem(storageKey) || "null") as {
+      const saved = editable ? JSON.parse(localStorage.getItem(storageKey) || "null") as {
         items?: DraftItem[];
         serviceProvided?: string;
         clientSummary?: string;
-      } | null;
-      if (saved?.items?.length) {
-        setDraftItems(saved.items.map((item) => ({ ...item, evidence_file: null })));
+      } | null : null;
+      if (saved?.items?.length && saved.items.length === detail.data.items.length &&
+        detail.data.items.every((item) => saved.items?.some((entry) => entry.id === item.id))) {
+        const savedItems = new Map(saved.items.map((item) => [item.id, item]));
+        setDraftItems(detail.data.items.map((item) => ({
+          ...item, ...savedItems.get(item.id)!, instructions: item.instructions, evidence_file: null,
+        })));
         setServiceProvided(saved.serviceProvided || `${selected.template_name} completed`);
-        setClientSummary(saved.clientSummary || "Checklist completed with no exceptions.");
+        setClientSummary(saved.clientSummary === "Checklist completed with no exceptions." ? "" : saved.clientSummary ?? "");
         return;
       }
     } catch { /* Ignore an invalid local draft. */ }
@@ -241,17 +305,17 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
               : "PENDING",
         resource_path: item.resource_path ?? "",
         check_date: (item.check_date ?? new Date().toISOString()).slice(0, 10),
-        client_contact: "",
-        result_note: "",
+        client_contact: item.client_contact ?? "",
+        result_note: item.result_note ?? "",
         evidence_file: null,
         create_follow_up_ticket: item.state === "NEED_ATTENTION",
       })),
     );
     setServiceProvided(detail.data.service_provided || `${selected.template_name} completed`);
-    setClientSummary(detail.data.completion_summary || "Checklist completed with no exceptions.");
-  }, [detail.data, selected]);
+    setClientSummary(detail.data.completion_summary ?? "");
+  }, [detail.data, detail.isFetching, monitor, selected]);
   useEffect(() => {
-    if (!selected || !draftItems.length) return;
+    if (!selected || monitor || !detail.data || ["COMPLETED", "CANCELLED"].includes(detail.data.status) || !draftItems.length) return;
     const serializable = draftItems.map(({ evidence_file, ...item }) => {
       void evidence_file;
       return item;
@@ -260,7 +324,7 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
       `supporthub-checklist-draft-${selected.id}`,
       JSON.stringify({ items: serializable, serviceProvided, clientSummary }),
     );
-  }, [clientSummary, draftItems, selected, serviceProvided]);
+  }, [clientSummary, detail.data, draftItems, monitor, selected, serviceProvided]);
   const history = useQuery({
     queryKey: [
       "service-checklist-history",
@@ -294,6 +358,9 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
   const openEvent = (event: Occurrence) => {
     setError("");
     setDraftItems([]);
+    setExecutionStep(0);
+    setTaskIndex(0);
+    setSavedDraft(null);
     setSelected(event);
   };
   const addEvent = useMutation({
@@ -343,51 +410,69 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
   };
   const save = useMutation({
     mutationFn: async ({ complete }: { complete: boolean }) => {
-      if (!selected) return;
-      const items = [];
+      if (!selected || (complete && draftItems.some(taskIssue))) throw new Error("Finish recording the checklist results before submitting.");
+      const items: SavedResult[] = [];
       for (const item of draftItems) {
         let evidenceId: number | null = item.evidence_id ?? null;
         if (item.evidence_file) {
+          const file = item.evidence_file;
           const upload = new FormData();
-          upload.append("upload", item.evidence_file);
+          upload.append("upload", file);
           evidenceId = (
             await api.post<{ id: number }>(
               `/service-checklists/occurrences/${selected.id}/evidence`,
               upload,
             )
           ).data.id;
+          setDraftItems((current) => current.map((entry) => entry.id === item.id ? {
+            ...entry,
+            evidence_id: evidenceId,
+            evidence_reference: file.name,
+            evidence_file: null,
+          } : entry));
         }
         items.push({
           item_id: item.id,
-          choice:
-            item.state === "NEED_ATTENTION"
-              ? "NEEDS_ATTENTION"
-              : item.state === "CLIENT_RESPONSIBILITY"
-                ? "CLIENT_ACTION"
-                : "DONE",
-          resource_path: item.resource_path || null,
-          check_date: item.check_date || new Date().toISOString(),
-          note: item.result_note || null,
+          state: item.state,
+          resource_path: item.resource_path,
+          check_date: item.check_date,
+          result_note: item.result_note || null,
           evidence_reference: item.evidence_file?.name || item.evidence_reference || item.resource_path || item.result_note || null,
           evidence_id: evidenceId,
           client_contact: item.client_contact || null,
           create_follow_up_ticket: Boolean(item.create_follow_up_ticket),
         });
       }
-      return (
-        await api.post<{ occurrence: Occurrence; follow_up_ticket_numbers: string[] }>(
+      const version = savedDraft?.version ?? detail.data?.version ?? selected.version;
+      if (!complete) {
+        return (await api.put<ExecutionDraft>(
+          `/service-checklists/occurrences/${selected.id}/execution-draft`,
+          { version, items, service_provided: serviceProvided, client_summary: clientSummary },
+        )).data;
+      }
+      await api.post(
           `/service-checklists/occurrences/${selected.id}/quick-complete`,
           {
-            version: detail.data?.version ?? selected.version,
-            items,
+            version,
+            items: items.map(({ state, result_note, check_date, ...item }) => ({
+              ...item,
+              choice: state === "NEED_ATTENTION" ? "NEEDS_ATTENTION" : state === "CLIENT_RESPONSIBILITY" ? "CLIENT_ACTION" : "DONE",
+              note: result_note,
+              check_date: check_date || new Date().toISOString(),
+            })),
             service_provided: serviceProvided,
             completion_summary: clientSummary,
-            complete,
+            complete: true,
           },
-        )
-      ).data;
+      );
+      return null;
     },
-    onSuccess: async () => {
+    onSuccess: async (draft) => {
+      await cache.invalidateQueries({ queryKey: ["service-checklist-event", selected?.id], refetchType: "none" });
+      if (draft) {
+        setSavedDraft(draft);
+        return;
+      }
       if (selected) localStorage.removeItem(`supporthub-checklist-draft-${selected.id}`);
       setSelected(null);
       setDraftItems([]);
@@ -1229,6 +1314,7 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
         </DialogTitle>
         <DialogContent>
           {detail.isLoading && <LinearProgress />}
+          {detail.isError && <Alert severity="error" action={<Button onClick={() => void detail.refetch()}>Retry</Button>}>The checklist could not be loaded.</Alert>}
           {error && (
             <Alert severity="error" sx={{ mb: 1 }}>
               {error}
@@ -1243,58 +1329,38 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                   label={`Due ${new Date(detail.data.due_at).toLocaleString()}`}
                 />
               </Stack>
-              {!monitor && <Typography fontWeight={800}>Choose one result for every task</Typography>}
-              {(draftItems.length
-                ? draftItems
-                : (detail.data.items ?? []).map((item) => ({
-                    ...item,
-                    resource_path: item.resource_path ?? "",
-                    check_date: (
-                      item.check_date ?? new Date().toISOString()
-                    ).slice(0, 10),
-                    client_contact: "",
-                    result_note: "",
-                    evidence_file: null,
-                     create_follow_up_ticket: false,
-                  }))
-              ).map((item) => {
-                const source = draftItems.length
-                  ? draftItems
-                  : (detail.data.items ?? []).map((entry) => ({
-                      ...entry,
-                      resource_path: entry.resource_path ?? "",
-                      check_date: (
-                        entry.check_date ?? new Date().toISOString()
-                      ).slice(0, 10),
-                      client_contact: "",
-                      result_note: "",
-                      evidence_file: null,
-                      create_follow_up_ticket: false,
-                    }));
+              {(!monitor && !["COMPLETED", "CANCELLED"].includes(detail.data.status)) ? <>
+                <Stepper activeStep={executionStep} alternativeLabel>
+                  {executionSteps.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}
+                </Stepper>
+                {executionStep === 0 && <>
+                  <Typography variant="h6">Run checklist</Typography>
+                  <Typography>{detail.data.assigned_user_name || "Unassigned"} · {draftItems.length} tasks</Typography>
+                  <Typography color="text.secondary">Record a result for each task, then review the completion summary. Save progress to keep results and uploaded attachments available on another device.</Typography>
+                  {!draftItems.length && <Alert severity="warning">This checklist has no tasks to record.</Alert>}
+                </>}
+              {executionStep === 1 && draftItems.slice(taskIndex, taskIndex + 1).map((item) => {
                 const update = (change: Partial<DraftItem>) =>
-                  setDraftItems(
-                    source.map((entry) =>
+                  setDraftItems((current) =>
+                    current.map((entry) =>
                       entry.id === item.id ? { ...entry, ...change } : entry,
                     ),
                   );
                 return (
                   <Paper key={item.id} variant="outlined" sx={{ p: 1.5 }}>
                     <Stack spacing={1}>
+                      <Typography color="text.secondary">Task {taskIndex + 1} of {draftItems.length}</Typography>
                       <Typography fontWeight={850}>{item.title}</Typography>
+                      {item.instructions && <Typography sx={{ whiteSpace: "pre-wrap" }}>{item.instructions}</Typography>}
+                      {item.evidence_id && item.evidence_reference && !item.evidence_file && (
+                        <Typography color="text.secondary">Saved attachment: {item.evidence_reference}</Typography>
+                      )}
                       <Stack direction={{ xs: "column", md: "row" }} gap={1}>
                         <TextField
                           select
                           size="small"
                           label="Result"
-                          value={
-                            ["COMPLETED", "CLIENT_RESPONSIBLE"].includes(
-                              item.state,
-                            )
-                              ? item.state === "COMPLETED"
-                                ? "COMPLETE"
-                                : "CLIENT_RESPONSIBILITY"
-                              : item.state
-                          }
+                          value={item.state}
                           onChange={(event) =>
                             update({ state: event.target.value })
                           }
@@ -1331,10 +1397,16 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                           helperText="Enter the path or URL you checked."
                         />
                       )}
+                      {item.state === "COMPLETE" && item.evidence_required && item.evidence_type === "FILE" && (
+                        <Button component="label" variant="outlined">
+                          {item.evidence_file?.name ?? (item.evidence_id ? "Replace attached evidence" : "Attach evidence")}
+                          <input hidden type="file" onChange={(event) => update({ evidence_file: event.target.files?.[0] ?? null })} />
+                        </Button>
+                      )}
                       {item.state === "CLIENT_RESPONSIBILITY" && (
                         <Stack direction={{ xs: "column", md: "row" }} gap={1}>
                           <Button component="label" variant="outlined">
-                            {item.evidence_file?.name ?? "Attach image"}
+                            {item.evidence_file?.name ?? (item.evidence_id ? "Replace attached image" : "Attach image")}
                             <input hidden type="file" accept="image/*" onChange={(event) => update({ evidence_file: event.target.files?.[0] ?? null })} />
                           </Button>
                           <TextField
@@ -1350,6 +1422,10 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                       {item.state === "NEED_ATTENTION" && (
                         <Stack direction={{ xs: "column", md: "row" }} gap={1}>
                           <TextField size="small" fullWidth required label="Reason not completed" value={item.result_note ?? ""} onChange={(event) => update({ result_note: event.target.value })} />
+                          <Button component="label" variant="outlined">
+                            {item.evidence_file?.name ?? (item.evidence_id ? "Replace attached evidence" : "Attach evidence")}
+                            <input hidden type="file" onChange={(event) => update({ evidence_file: event.target.files?.[0] ?? null })} />
+                          </Button>
                           <FormControlLabel control={<Checkbox checked={Boolean(item.create_follow_up_ticket)} onChange={(event) => update({ create_follow_up_ticket: event.target.checked })} />} label="Create follow-up ticket" />
                         </Stack>
                       )}
@@ -1357,11 +1433,44 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                   </Paper>
                 );
               })}
+              {executionStep === 2 && <>
+                <Typography variant="h6">Review results</Typography>
+                {draftItems.map((item, index) => (
+                  <Stack key={item.id} direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                    <Typography>{item.title} · {resultLabels[item.state]}{item.create_follow_up_ticket && item.state === "NEED_ATTENTION" ? " · Follow-up ticket requested" : ""}</Typography>
+                    <Button onClick={() => { setError(""); setTaskIndex(index); setExecutionStep(1); }}>Edit result</Button>
+                  </Stack>
+                ))}
+                <TextField required disabled={save.isPending} label="Service provided" value={serviceProvided} inputProps={{ maxLength: 4000 }} onChange={(event) => setServiceProvided(event.target.value)} />
+                <TextField required disabled={save.isPending} multiline minRows={3} label="Client-visible completion summary" value={clientSummary} inputProps={{ maxLength: 4000 }} onChange={(event) => setClientSummary(event.target.value)} helperText="Summarize the completed work and any outstanding actions." />
+              </>}
+              </> : <>
+                {draftItems.map((item) => (
+                  <Paper key={item.id} variant="outlined" sx={{ p: 1.5 }}>
+                    <Typography fontWeight={750}>{item.title}</Typography>
+                    <Typography>{resultLabels[item.state]}</Typography>
+                    {item.resource_path && <Typography sx={{ overflowWrap: "anywhere" }}>{item.resource_path}</Typography>}
+                    {item.check_date && <Typography color="text.secondary">Check date {item.check_date}</Typography>}
+                    {item.result_note && <Typography>{item.result_note}</Typography>}
+                    {item.follow_up_ticket && (
+                      <Stack direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }}>
+                        <Button href={`${import.meta.env.BASE_URL}tickets/${item.follow_up_ticket.id}`} target="_blank" rel="noopener">
+                          {item.follow_up_ticket.ticket_number}
+                        </Button>
+                        <Typography>{item.follow_up_ticket.status.replaceAll("_", " ")} · {item.follow_up_ticket.assigned_user_name ?? "Unassigned"}</Typography>
+                        {item.follow_up_ticket.due_at && <Typography>Due {new Date(item.follow_up_ticket.due_at).toLocaleString()}</Typography>}
+                      </Stack>
+                    )}
+                  </Paper>
+                ))}
+                {detail.data.completion_summary && <Typography>{detail.data.completion_summary}</Typography>}
+              </>}
             </Stack>
           )}
         </DialogContent>
         <DialogActions>
           <Button
+            disabled={save.isPending}
             onClick={() => {
               setSelected(null);
               setDraftItems([]);
@@ -1369,15 +1478,43 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
           >
             Close
           </Button>
-          {!monitor && detail.data?.status !== "COMPLETED" && (
+          {!monitor && detail.data && !["COMPLETED", "CANCELLED"].includes(detail.data.status) && (
             <>
-              <Button
-                variant="contained"
-                disabled={save.isPending || draftItems.some(item => item.state === "PENDING")}
-                onClick={() => save.mutate({ complete: true })}
-              >
-                Complete Checklist
-              </Button>
+              {savedDraft && <Typography variant="caption" role="status">Saved {new Date(savedDraft.saved_at).toLocaleString()}</Typography>}
+              <Button disabled={save.isPending || !draftItems.length} onClick={() => { setError(""); save.mutate({ complete: false }); }}>Save progress</Button>
+              {executionStep > 0 && <Button disabled={save.isPending} onClick={() => {
+                setError("");
+                if (executionStep === 2) {
+                  setTaskIndex(draftItems.length - 1);
+                  setExecutionStep(1);
+                } else if (taskIndex > 0) setTaskIndex(taskIndex - 1);
+                else setExecutionStep(0);
+              }}>Back</Button>}
+              <Button variant="contained" disabled={save.isPending || !draftItems.length} onClick={() => {
+                setError("");
+                if (executionStep === 0) {
+                  const firstIncomplete = draftItems.findIndex(taskIssue);
+                  setTaskIndex(Math.max(0, firstIncomplete));
+                  setExecutionStep(firstIncomplete === -1 ? 2 : 1);
+                  return;
+                }
+                if (executionStep === 1) {
+                  const issue = taskIssue(draftItems[taskIndex]);
+                  if (issue) { setError(issue); return; }
+                  const later = draftItems.findIndex((item, index) => index > taskIndex && taskIssue(item));
+                  const nextIncomplete = later === -1 ? draftItems.findIndex(taskIssue) : later;
+                  save.mutate({ complete: false }, { onSuccess: () => {
+                    if (nextIncomplete >= 0) setTaskIndex(nextIncomplete);
+                    else setExecutionStep(2);
+                  } });
+                  return;
+                }
+                if (serviceProvided.trim().length < 3 || clientSummary.trim().length < 3) {
+                  setError("Enter the service provided and a client-visible completion summary.");
+                  return;
+                }
+                save.mutate({ complete: true });
+              }}>{executionStep === 0 ? "Continue" : executionStep === 1 ? "Save result and continue" : "Complete checklist"}</Button>
             </>
           )}
         </DialogActions>

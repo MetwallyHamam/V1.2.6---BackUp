@@ -35,7 +35,7 @@ type Form = { login: string; password: string };
 
 type LoginNavigationState = {
   manualLogout?: boolean;
-  from?: { pathname?: string; search?: string; hash?: string };
+  from?: { pathname?: string; search?: string; hash?: string; state?: unknown };
 };
 
 const orbitCounterClockwise = keyframes`
@@ -157,7 +157,10 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         const destination = from?.pathname && isSupportAssistantAppPath(from.pathname)
           ? `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`
           : supportAssistantAppPath;
-        navigate(user.require_password_change ? `${supportAssistantAppPath}/change-password` : destination, { replace: true });
+        navigate(user.require_password_change ? `${supportAssistantAppPath}/change-password` : destination, {
+          replace: true,
+          state: user.require_password_change ? { from } : from?.state,
+        });
         return;
       }
       navigate(

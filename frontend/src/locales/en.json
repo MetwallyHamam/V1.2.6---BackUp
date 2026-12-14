@@ -2434,6 +2434,7 @@
     "cityCodeAutomatic": "City code is generated automatically."
   },
   "supportWorkspace": {
+    "openTaskQueueInMihub": "Open task queue in MIHUB",
     "callCenterTitle": "Call Center Assistant",
     "openAssistantApp": "Open standalone app",
     "callCenterRecentTickets": "Tickets I created",

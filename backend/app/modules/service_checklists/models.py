@@ -94,6 +94,7 @@ class ServiceChecklistOccurrence(Base):
     follow_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completion_summary: Mapped[str | None] = mapped_column(UnicodeText)
     service_provided: Mapped[str | None] = mapped_column(UnicodeText)
+    execution_draft: Mapped[str | None] = mapped_column(UnicodeText)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_by_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))

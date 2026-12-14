@@ -20,13 +20,20 @@ export function ProtectedRoute() {
   if (!user.require_password_change && location.pathname === passwordPath) {
     return <Navigate to={assistant ? supportAssistantAppPath : user.user_type === 'CLIENT_PORTAL' ? '/portal' : implementation ? implementationEntryPath : '/'} replace />
   }
+  const landing = deliveryWorkspaceLanding(user.user_type, hasPermission)
+  if (assistant) {
+    const unauthorizedPath = `${supportAssistantAppPath}/unauthorized`
+    if (location.pathname === unauthorizedPath) return <Outlet />
+    if (user.user_type !== 'EMPLOYEE' || hasPermission(adminWorkspacePermission) || landing) {
+      return <Navigate to={unauthorizedPath} replace />
+    }
+  }
   if (user.user_type === 'EMPLOYEE' && hasPermission(adminWorkspacePermission)) {
     return isAdminWorkspaceRoute(location.pathname, hasPermission)
       ? <Outlet />
       : <Navigate to={adminWorkspacePath} replace />
   }
   if (location.pathname === implementationEntryPath) return <Outlet />
-  const landing = deliveryWorkspaceLanding(user.user_type, hasPermission)
   if (user.user_type === 'EMPLOYEE' && ['/', '/home'].includes(location.pathname)) {
     const preferred = preferredWorkspace(user.id, hasPermission)
     if (preferred) return <Navigate to={preferred.path} replace />

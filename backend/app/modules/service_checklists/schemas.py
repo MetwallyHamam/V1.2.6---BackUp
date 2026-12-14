@@ -98,6 +98,37 @@ class OccurrenceCreate(BaseModel):
         return self
 
 
+class ChecklistFollowUpRead(BaseModel):
+    id: int
+    ticket_number: str
+    status: str
+    assigned_user_name: str | None
+    due_at: datetime | None
+
+
+class ChecklistDraftItem(BaseModel):
+    item_id: int
+    state: Literal["PENDING", "COMPLETE", "NEED_ATTENTION", "CLIENT_RESPONSIBILITY"]
+    resource_path: str = Field(default="", max_length=1000)
+    check_date: str = Field(default="", max_length=10)
+    result_note: str | None = Field(default=None, max_length=4000)
+    evidence_reference: str | None = Field(default=None, max_length=1000)
+    evidence_id: int | None = None
+    client_contact: str | None = Field(default=None, max_length=200)
+    create_follow_up_ticket: bool = False
+
+
+class ChecklistDraftWrite(BaseModel):
+    version: int = Field(ge=1)
+    items: list[ChecklistDraftItem] = Field(min_length=1, max_length=200)
+    service_provided: str = Field(default="", max_length=4000)
+    client_summary: str = Field(default="", max_length=4000)
+
+
+class ChecklistDraftRead(ChecklistDraftWrite):
+    saved_at: datetime
+
+
 class OccurrenceItemRead(BaseModel):
     id: int
     item_code: str
@@ -119,6 +150,7 @@ class OccurrenceItemRead(BaseModel):
     client_contact: str | None
     client_expected_at: datetime | None
     version: int
+    follow_up_ticket: ChecklistFollowUpRead | None = None
 
 
 class OccurrenceRead(BaseModel):
@@ -149,6 +181,7 @@ class OccurrenceRead(BaseModel):
     required_total: int
     evidence_gaps: int
     items: list[OccurrenceItemRead] | None = None
+    execution_draft: ChecklistDraftRead | None = None
 
 
 class VersionAction(BaseModel):

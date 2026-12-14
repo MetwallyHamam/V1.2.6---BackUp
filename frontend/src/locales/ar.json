@@ -2450,6 +2450,7 @@
     "cityCodeAutomatic": "يتم إنشاء رمز المدينة تلقائيًا."
   },
   "supportWorkspace": {
+    "openTaskQueueInMihub": "فتح قائمة المهام في MIHUB",
     "callCenterTitle": "مساعد مركز الاتصال",
     "openAssistantApp": "فتح التطبيق المستقل",
     "callCenterRecentTickets": "التذاكر التي أنشأتها",
