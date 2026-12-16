@@ -270,7 +270,7 @@ class ProfilePreferencesUpdate(BaseModel):
         "COBALT", "MIDNIGHT", "TERRACOTTA", "GRAPHITE", "NORDIC",
         "AURORA", "SAKURA", "NEON", "MOCHA", "ARCTIC", "OBSIDIAN_GOLD",
         "MILLENSYS",
-    ] = "CLASSIC"
+    ] = "MILLENSYS"
     profile_picture_url: str | None = Field(default=None, max_length=1000)
     preferred_language: Literal["en", "ar"] | None = None
 

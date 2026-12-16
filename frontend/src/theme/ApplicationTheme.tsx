@@ -394,7 +394,7 @@ export function ApplicationTheme({ children }: { children: ReactNode }) {
       ? "dark"
       : "light";
   const preset =
-    themePresets[user?.theme_preset ?? "CLASSIC"] ?? themePresets.CLASSIC;
+    themePresets[user?.theme_preset ?? "MILLENSYS"] ?? themePresets.MILLENSYS;
   const colors = preset[mode];
   const theme = useMemo(
     () =>

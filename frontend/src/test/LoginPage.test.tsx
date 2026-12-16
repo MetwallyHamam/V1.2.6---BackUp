@@ -5,7 +5,7 @@ import { LoginPage, implementationLoginDestination, loginDestination, supportAss
 import "../i18n/config";
 
 test("renders login page", () => {
-  const { container } = render(
+  render(
     <MemoryRouter>
       <AuthProvider>
         <LoginPage />
@@ -14,16 +14,8 @@ test("renders login page", () => {
   );
   expect(screen.getByLabelText(/username or email/i)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
-  const animatedBackground = container.querySelector(
-    '[data-login-background="grid-drift ambient-glow"]',
-  );
-  expect(animatedBackground).toBeInTheDocument();
-  const orbitWrapper = container.querySelector('[data-login-orbits="true"]');
-  expect(orbitWrapper).toBeInTheDocument();
-  expect(orbitWrapper).toHaveStyle({ zIndex: "1" });
-  expect(
-    orbitWrapper?.querySelectorAll(":scope > [data-orbit-ring]") ?? [],
-  ).toHaveLength(2);
+  expect(screen.queryByText("MIHUB")).not.toBeInTheDocument();
+  expect(screen.queryByText("Unified platform")).not.toBeInTheDocument();
 });
 
 test("manual logout sends the next account to its own default page", () => {

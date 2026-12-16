@@ -178,7 +178,7 @@ function SupportHubLayout() {
   const [themeMode, setThemeMode] = useState<"LIGHT" | "DARK" | "SYSTEM">(
     "SYSTEM",
   );
-  const [themePreset, setThemePreset] = useState<ThemePreset>("CLASSIC");
+  const [themePreset, setThemePreset] = useState<ThemePreset>("MILLENSYS");
   const [profilePictureUrl, setProfilePictureUrl] = useState("");
   const changeLanguage = useMutation({
     mutationFn: async (language: SupportedLanguage) => {
@@ -329,7 +329,7 @@ function SupportHubLayout() {
       user?.default_saved_view_id ? String(user.default_saved_view_id) : "",
     );
     setThemeMode(user?.theme_mode ?? "SYSTEM");
-    setThemePreset(user?.theme_preset ?? "CLASSIC");
+    setThemePreset(user?.theme_preset ?? "MILLENSYS");
     setProfilePictureUrl(user?.profile_picture_url ?? "");
     setPreferencesOpen(true);
   };

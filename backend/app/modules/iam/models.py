@@ -100,7 +100,7 @@ class User(Base):
     default_dashboard_scope: Mapped[str] = mapped_column(String(20), default="GENERAL")
     default_saved_view_id: Mapped[int | None] = mapped_column(IdType)
     theme_mode: Mapped[str] = mapped_column(String(20), default="SYSTEM")
-    theme_preset: Mapped[str] = mapped_column(String(20), default="CLASSIC")
+    theme_preset: Mapped[str] = mapped_column(String(20), default="MILLENSYS")
     preferred_language: Mapped[str] = mapped_column(String(10), default="en")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
