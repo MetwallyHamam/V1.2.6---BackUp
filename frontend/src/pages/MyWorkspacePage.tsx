@@ -2,8 +2,8 @@ import { Add, ArrowForward, AssignmentTurnedIn, Bookmark, CalendarMonth, CheckCi
 import { Alert, Avatar, Box, Button, Card, CardActionArea, CardContent, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, LinearProgress, Paper, Stack, Tab, Tabs, Tooltip, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
-import { api } from "../api/client";
+import { Link, useNavigate } from "react-router-dom";
+import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 
 type WidgetCode = "tasks" | "support" | "shifts" | "visits" | "operations" | "approvals";
@@ -12,7 +12,7 @@ type Workspace = { favorites: WorkspaceItem[]; recent: WorkspaceItem[]; hidden_w
 type SupportPreferences = { pinned_ticket_ids: number[]; custom_tabs: Array<{ id: string; name: string }> };
 type Shift = { id: number; shift_name: string; shift_color: string; status: string; starts_at: string; ends_at: string; work_location: string; team?: string };
 type Visit = { id: number; client_name?: string; status: string; window_start: string; assignments: Array<{ starts_at: string; ends_at: string }> };
-type Operation = { id: number; title: string; status: string; starts_at: string; ends_at: string; client_name?: string; assignees: Array<{ id: number }> };
+type Operation = { id: number; title: string; operation_type: string; status: string; starts_at: string; ends_at: string; client_name?: string; assignees: Array<{ id: number }> };
 type Assignment = { id: number; title: string; status: string; priority: string; due_at?: string | null; assignees: Array<{ user_id: number }> };
 type TicketState = "unresolved" | "awaiting-closure";
 type PersonalTickets = {
@@ -68,6 +68,81 @@ function PinnedTicketCard({ id, userId }: { id: number; userId?: number }) {
   );
 }
 
+function Widget({ code, icon, children, path, hidden }: {
+  code: keyof typeof labels;
+  icon: ReactNode;
+  children: ReactNode;
+  path: string;
+  hidden: WidgetCode[];
+}) {
+  const navigate = useNavigate();
+  if (hidden.includes(code)) return null;
+  return (
+    <Paper variant="outlined" sx={{ p: 2.25, height: "100%", borderRadius: 3 }}>
+      <Stack direction="row" alignItems="center" gap={1} mb={1.5}>
+        {icon}
+        <Typography variant="h6" fontWeight={800}>{labels[code]}</Typography>
+        <Button size="small" onClick={() => navigate(path)} sx={{ ml: "auto" }}>Open</Button>
+      </Stack>
+      {children}
+    </Paper>
+  );
+}
+
+function WorkspaceOperationCard({ operation, canTransition }: { operation: Operation; canTransition: boolean }) {
+  const cache = useQueryClient();
+  const updateStatus = useMutation({
+    mutationFn: async (status: "IN_PROGRESS" | "COMPLETED") => {
+      const config = { suppressErrorNotification: true };
+      await api.patch(`/internal-operations/${operation.id}`, { status }, config as Parameters<typeof api.patch>[2]);
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["workspace-operations"] }),
+        cache.invalidateQueries({ queryKey: ["internal-operations"] }),
+        cache.invalidateQueries({ queryKey: ["workforce-calendar-operations"] }),
+        cache.invalidateQueries({ queryKey: ["client-working-hours"] }),
+      ]);
+    },
+  });
+  const date = operation.starts_at.slice(0, 10);
+  const detailsPath = `/internal-operations?section=planner&job=internal&operation_id=${operation.id}&date_from=${date}&date_to=${date}`;
+  const canStart = canTransition && ["APPROVED", "SCHEDULED", "CONFIRMED"].includes(operation.status);
+  const canComplete = canTransition && ["SCHEDULED", "IN_PROGRESS"].includes(operation.status);
+
+  return (
+    <Card variant="outlined">
+      <CardContent>
+        <Stack spacing={1}>
+          <Typography fontWeight={700}>{operation.title}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {[operation.operation_type.replaceAll("_", " "), operation.client_name].filter(Boolean).join(" · ")}
+          </Typography>
+          <Typography variant="body2">{fmt(operation.starts_at)} {"\u2013"} {fmt(operation.ends_at)}</Typography>
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Chip size="small" label={operation.status.replaceAll("_", " ")} />
+            {!upcoming(operation.ends_at) && <Chip size="small" color="warning" label="Overdue" />}
+          </Stack>
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            <Button size="small" component={Link} to={detailsPath}>Details</Button>
+            {canStart && (
+              <Button size="small" variant="outlined" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("IN_PROGRESS")}>
+                Start work
+              </Button>
+            )}
+            {canComplete && (
+              <Button size="small" variant="contained" disabled={updateStatus.isPending} onClick={() => updateStatus.mutate("COMPLETED")}>
+                Complete
+              </Button>
+            )}
+          </Stack>
+          {updateStatus.isError && <Alert severity="error">{apiErrorMessage(updateStatus.error)}</Alert>}
+        </Stack>
+      </CardContent>
+    </Card>
+  );
+}
+
 export function MyWorkspacePage() {
   const navigate = useNavigate(), cache = useQueryClient();
   const { user, hasPermission } = useAuth();
@@ -81,7 +156,24 @@ export function MyWorkspacePage() {
   const range = useMemo(() => { const start = new Date(); start.setHours(0, 0, 0, 0); const end = new Date(start); end.setDate(end.getDate() + 7); return { start: start.toISOString(), end: end.toISOString() }; }, []);
   const shifts = useQuery({ queryKey: ["workspace-shifts", user?.id], enabled: Boolean(user && hasPermission("shift.view")), queryFn: async () => (await api.get<Shift[]>("/shift-calendar", { params: { user_id: user?.id, ends_after: range.start, starts_before: range.end } })).data.filter((item) => item.status !== "CANCELLED") });
   const visits = useQuery({ queryKey: ["workspace-visits", user?.id], enabled: Boolean(user), queryFn: async () => (await api.get<Visit[]>("/visits/field-request/mine")).data });
-  const operations = useQuery({ queryKey: ["workspace-operations", user?.id], enabled: Boolean(user && hasPermission("internal_operation.view")), queryFn: async () => (await api.get<Operation[]>("/internal-operations", { params: { date_from: range.start.slice(0, 10), date_to: range.end.slice(0, 10) } })).data.filter((item) => item.assignees.some((person) => person.id === user?.id) && upcoming(item.ends_at)) });
+  const operations = useQuery({
+    queryKey: ["workspace-operations", user?.id],
+    enabled: Boolean(user && hasPermission("internal_operation.view")),
+    queryFn: async () => {
+      const start = new Date(range.start);
+      start.setDate(start.getDate() - 7);
+      const { data } = await api.get<Operation[]>("/internal-operations", {
+        params: {
+          date_from: start.toLocaleDateString("sv-SE"),
+          date_to: new Date(range.end).toLocaleDateString("sv-SE"),
+        },
+      });
+      return data.filter((item) =>
+        item.assignees.some((person) => person.id === user?.id) &&
+        !["COMPLETED", "CANCELLED", "REJECTED"].includes(item.status),
+      );
+    },
+  });
   const tasks = useQuery({ queryKey: ["workspace-work-assignments", user?.id], enabled: Boolean(user), queryFn: async () => (await api.get<Assignment[]>("/work-assignments", { params: { scope: "MINE", limit: 20 } })).data.filter((item) => item.assignees.some((assignee) => assignee.user_id === user?.id) && !["COMPLETED", "CANCELLED"].includes(item.status)) });
   const ticketOptions = (state: TicketState) => {
     const offset = state === ticketTab ? ticketOffset : 0;
@@ -108,7 +200,6 @@ export function MyWorkspacePage() {
   const toggleFavorite = (item: WorkspaceItem) => persist(favorites.some((favorite) => favorite.id === item.id) ? favorites.filter((favorite) => favorite.id !== item.id) : [...favorites, item]);
   const toggleWidget = (code: WidgetCode) => persist(favorites, hidden.includes(code) ? hidden.filter((item) => item !== code) : [...hidden, code]);
   const ItemCard = ({ item, removable = false }: { item: WorkspaceItem; removable?: boolean }) => <Card variant="outlined" sx={{ height: "100%" }}><CardActionArea onClick={() => navigate(item.path)} sx={{ height: "100%" }}><CardContent><Stack direction="row" justifyContent="space-between"><Box minWidth={0}><Chip size="small" label={item.item_type.replace("_", " ")} sx={{ mb: 1 }} /><Typography fontWeight={700}>{item.label}</Typography><Typography variant="body2" color="text.secondary" noWrap>{item.path}</Typography></Box>{removable && <IconButton size="small" onClick={(event) => { event.stopPropagation(); toggleFavorite(item); }}><DeleteOutline /></IconButton>}</Stack></CardContent></CardActionArea></Card>;
-  const Widget = ({ code, icon, children, path }: { code: keyof typeof labels; icon: ReactNode; children: ReactNode; path: string }) => hidden.includes(code) ? null : <Paper variant="outlined" sx={{ p: 2.25, height: "100%", borderRadius: 3 }}><Stack direction="row" alignItems="center" gap={1} mb={1.5}>{icon}<Typography variant="h6" fontWeight={800}>{labels[code]}</Typography><Button size="small" onClick={() => navigate(path)} sx={{ ml: "auto" }}>Open</Button></Stack>{children}</Paper>;
   const schedule = [...(shifts.data ?? []).map((item) => ({ type: "Shift", title: item.shift_name, start: item.starts_at, end: item.ends_at, detail: `${item.work_location}${item.team ? ` · ${item.team}` : ""}`, color: item.shift_color })), ...(visits.data ?? []).flatMap((item) => item.assignments.slice(0, 1).map((assignment) => ({ type: "Visit", title: item.client_name || `Visit #${item.id}`, start: assignment.starts_at, end: assignment.ends_at, detail: item.status.replaceAll("_", " "), color: "#00897b" }))), ...(operations.data ?? []).map((item) => ({ type: "Operation", title: item.title, start: item.starts_at, end: item.ends_at, detail: item.status.replaceAll("_", " "), color: "#6a1b9a" }))].filter((item) => upcoming(item.end)).sort((a, b) => +new Date(a.start) - +new Date(b.start)).slice(0, 8);
   const isRefreshing = [workspace, tasks, unresolved, awaitingClosure, shifts, visits, operations].some((query) => query.isFetching);
   const refresh = () => Promise.all([
@@ -183,10 +274,29 @@ export function MyWorkspacePage() {
     </Grid>
     <Box><Typography variant="h5" fontWeight={900}>My work</Typography><Typography color="text.secondary">Your assigned work and operational activity</Typography></Box>
     <Grid container spacing={2}>
-      <Grid size={{ xs: 12, md: 6 }}><Widget code="tasks" icon={<AssignmentTurnedIn color="primary" />} path="/work-assignments"><Rows rows={(tasks.data ?? []).slice(0, 5).map((item) => ({ id: item.id, title: item.title, detail: `${item.priority} · ${item.status.replaceAll("_", " ")}`, date: item.due_at ?? new Date().toISOString() }))} empty="No active assigned tasks." /></Widget></Grid>
-      <Grid size={{ xs: 12, md: 6 }}><Widget code="shifts" icon={<CalendarMonth color="primary" />} path="/internal-operations?tab=shifts"><Rows rows={(shifts.data ?? []).slice(0, 3).map((item) => ({ id: item.id, title: item.shift_name, detail: `${item.work_location} · ${item.status}`, date: item.starts_at }))} empty="No upcoming shifts." /></Widget></Grid>
-      <Grid size={{ xs: 12, md: 6 }}><Widget code="visits" icon={<DirectionsCar color="primary" />} path="/field-visits"><Rows rows={(visits.data ?? []).filter((item) => item.assignments.some((a) => upcoming(a.ends_at))).slice(0, 3).map((item) => ({ id: item.id, title: item.client_name || `Visit #${item.id}`, detail: item.status.replaceAll("_", " "), date: item.assignments[0]?.starts_at ?? item.window_start }))} empty="No upcoming visits." /></Widget></Grid>
-      <Grid size={{ xs: 12, md: 6 }}><Widget code="operations" icon={<WorkHistory color="primary" />} path="/internal-operations"><Rows rows={(operations.data ?? []).slice(0, 3).map((item) => ({ id: item.id, title: item.title, detail: item.client_name || item.status.replaceAll("_", " "), date: item.starts_at }))} empty="No upcoming operations." /></Widget></Grid>
+      <Grid size={{ xs: 12, md: 6 }}><Widget hidden={hidden} code="tasks" icon={<AssignmentTurnedIn color="primary" />} path="/work-assignments"><Rows rows={(tasks.data ?? []).slice(0, 5).map((item) => ({ id: item.id, title: item.title, detail: `${item.priority} · ${item.status.replaceAll("_", " ")}`, date: item.due_at ?? new Date().toISOString() }))} empty="No active assigned tasks." /></Widget></Grid>
+      <Grid size={{ xs: 12, md: 6 }}><Widget hidden={hidden} code="shifts" icon={<CalendarMonth color="primary" />} path="/internal-operations?tab=shifts"><Rows rows={(shifts.data ?? []).slice(0, 3).map((item) => ({ id: item.id, title: item.shift_name, detail: `${item.work_location} · ${item.status}`, date: item.starts_at }))} empty="No upcoming shifts." /></Widget></Grid>
+      <Grid size={{ xs: 12, md: 6 }}><Widget hidden={hidden} code="visits" icon={<DirectionsCar color="primary" />} path="/field-visits"><Rows rows={(visits.data ?? []).filter((item) => item.assignments.some((a) => upcoming(a.ends_at))).slice(0, 3).map((item) => ({ id: item.id, title: item.client_name || `Visit #${item.id}`, detail: item.status.replaceAll("_", " "), date: item.assignments[0]?.starts_at ?? item.window_start }))} empty="No upcoming visits." /></Widget></Grid>
+      <Grid size={{ xs: 12, md: 6 }}>
+        <Widget hidden={hidden} code="operations" icon={<WorkHistory color="primary" />} path="/internal-operations?section=planner&job=internal">
+          {operations.data?.length ? (
+            <Stack spacing={1}>
+              {[...operations.data]
+                .sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at))
+                .slice(0, 3)
+                .map((operation) => (
+                  <WorkspaceOperationCard
+                    key={operation.id}
+                    operation={operation}
+                    canTransition={hasPermission("internal_operation.transition")}
+                  />
+                ))}
+            </Stack>
+          ) : (
+            <Typography color="text.secondary">No open operations in this date range.</Typography>
+          )}
+        </Widget>
+      </Grid>
     </Grid>
     <Box><Typography variant="h5" fontWeight={900}>Shortcuts and history</Typography><Typography color="text.secondary">Continue where you left off or open a saved destination</Typography></Box>
     <Paper variant="outlined" sx={{ borderRadius: 3, overflow: "hidden" }}><Tabs value={tab} onChange={(_, value) => setTab(value)} variant="scrollable" scrollButtons="auto"><Tab icon={<Bookmark />} iconPosition="start" label={`Favorites (${favorites.length})`} /><Tab icon={<ViewList />} iconPosition="start" label="Saved views & tabs" /><Tab icon={<PushPin />} iconPosition="start" label={`Pinned tickets (${support.data?.pinned_ticket_ids.length ?? 0})`} /><Tab icon={<History />} iconPosition="start" label="Recent" /></Tabs></Paper>
@@ -200,5 +310,17 @@ export function MyWorkspacePage() {
 
 function Rows({ rows, empty }: { rows: Array<{ id: number; title: string; detail: string; date: string }>; empty: string }) {
   if (!rows.length) return <Typography color="text.secondary">{empty}</Typography>;
-  return <>{rows.map((item) => <Stack key={item.id} direction="row" justifyContent="space-between" gap={1} py={.75}><Box minWidth={0}><Typography fontWeight={700} noWrap>{item.title}</Typography><Typography variant="caption">{item.detail}</Typography></Box><Typography variant="body2" whiteSpace="nowrap">{fmt(item.date)}</Typography></Stack>)}</>;
+  return (
+    <>
+      {rows.map((item) => (
+        <Stack key={item.id} direction="row" justifyContent="space-between" gap={1} py={0.75}>
+          <Box minWidth={0}>
+            <Typography fontWeight={700} noWrap>{item.title}</Typography>
+            <Typography variant="caption">{item.detail}</Typography>
+          </Box>
+          <Typography variant="body2" whiteSpace="nowrap">{fmt(item.date)}</Typography>
+        </Stack>
+      ))}
+    </>
+  );
 }

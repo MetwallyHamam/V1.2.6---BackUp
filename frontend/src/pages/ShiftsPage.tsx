@@ -34,7 +34,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { FormEvent, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -1213,6 +1213,14 @@ export function ShiftsPage() {
           )}
         </DialogContent>
         <DialogActions>
+          {selectedOperation && hasPermission("internal_operation.view") && (
+            <Button
+              component={Link}
+              to={`/internal-operations?section=planner&job=internal&operation_id=${selectedOperation.id}&date_from=${selectedOperation.starts_at.slice(0, 10)}&date_to=${selectedOperation.starts_at.slice(0, 10)}`}
+            >
+              {t("internalOperations.details")}
+            </Button>
+          )}
           <Button onClick={() => setSelectedOperation(null)}>
             {t("common.actions.close")}
           </Button>

@@ -398,6 +398,8 @@ function SupportHubLayout() {
       try {
         const response = await api.post<{ ticket: string }>(
           "/notifications/realtime-ticket",
+          undefined,
+          { suppressErrorNotification: true } as Parameters<typeof api.post>[2],
         );
         if (stopped) return;
         const base = new URL(

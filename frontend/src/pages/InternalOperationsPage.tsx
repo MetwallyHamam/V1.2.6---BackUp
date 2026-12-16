@@ -149,7 +149,10 @@ export function InternalOperationsPage({
   const canComment = hasPermission("internal_operation.comment");
   const canUpload = hasPermission("internal_operation.document.upload");
   const canDownload = hasPermission("internal_operation.document.download");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    const id = Number(searchParams.get("operation_id"));
+    return Number.isSafeInteger(id) && id > 0 ? id : null;
+  });
   const [createOpen, setCreateOpen] = useState(dialogOnly);
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [workspace, setWorkspace] = useState<"OPERATIONS" | "TEMPLATES">(
@@ -239,7 +242,9 @@ export function InternalOperationsPage({
   const updateStatus = useMutation({
     mutationFn: async (status: string) =>
       api.patch(`/internal-operations/${selectedId}`, { status }),
-    onSuccess: refresh,
+    onSuccess: async () => {
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["client-working-hours"] })]);
+    },
   });
   const addComment = useMutation({
     mutationFn: async () =>

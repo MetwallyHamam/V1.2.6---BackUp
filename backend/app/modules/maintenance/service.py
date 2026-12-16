@@ -1,10 +1,12 @@
 import logging
 import os
+import re
 import threading
 import zipfile
 from datetime import datetime, timedelta
 from pathlib import Path
 from time import perf_counter
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select, text
 from sqlalchemy.engine import Engine
@@ -44,23 +46,37 @@ def next_run(schedule: MaintenanceSchedule, after: datetime | None = None) -> da
     return candidate
 
 
-def _remove_expired(files: list[Path], retention_days: int, keep_last: int) -> int:
+def _remove_expired(files: list[Path], retention_days: int, keep_last: int) -> tuple[int, str]:
     cutoff = server_now().timestamp() - retention_days * 86400
     ordered = sorted((item for item in files if item.is_file()), key=lambda item: item.stat().st_mtime, reverse=True)
     deleted = 0
+    denied = 0
     for index, item in enumerate(ordered):
         if index >= keep_last and item.stat().st_mtime < cutoff:
-            item.unlink(missing_ok=True)
-            deleted += 1
-    return deleted
+            try:
+                item.unlink()
+            except FileNotFoundError:
+                continue
+            except PermissionError:
+                denied += 1
+                logger.warning("Maintenance retention could not remove %s: access denied", item)
+            else:
+                deleted += 1
+    warning = f" Retention skipped {denied} expired file(s) because access was denied." if denied else ""
+    return deleted, warning
 
 
 def _cleanup_logs(settings: Settings, retention_days: int, keep_last: int) -> tuple[None, None, int, str]:
     root = Path(settings.error_log_path).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
-    files = [item for item in root.rglob("*") if item.is_file()]
-    deleted = _remove_expired(files, retention_days, keep_last)
-    return None, None, deleted, f"Removed {deleted} expired log file(s); retained at least {keep_last}."
+    active_date = server_now().astimezone(ZoneInfo(settings.error_log_timezone)).date()
+    active_log = f"support-hub-errors-{active_date.isoformat()}.log"
+    files = [
+        item for item in root.glob("support-hub-errors-*.log*")
+        if item.name != active_log and re.fullmatch(r"support-hub-errors-\d{4}-\d{2}-\d{2}\.log(?:\.gz)?", item.name)
+    ]
+    deleted, warning = _remove_expired(files, retention_days, keep_last)
+    return None, None, deleted, f"Removed {deleted} expired log file(s); retained at least {keep_last}.{warning}"
 
 
 def _application_backup(settings: Settings, retention_days: int, keep_last: int) -> tuple[str, int, int, str]:
@@ -90,8 +106,8 @@ def _application_backup(settings: Settings, retention_days: int, keep_last: int)
     except Exception:
         target.unlink(missing_ok=True)
         raise
-    deleted = _remove_expired(list(root.glob("supporthub-application-*.zip")), retention_days, keep_last)
-    return str(target), size, deleted, f"Archived {len(existing)} configured application source(s)."
+    deleted, warning = _remove_expired(list(root.glob("supporthub-application-*.zip")), retention_days, keep_last)
+    return str(target), size, deleted, f"Archived {len(existing)} configured application source(s).{warning}"
 
 
 def execute_job(db: Session, engine: Engine, settings: Settings, job_type: str, trigger_type: str, retention_days: int, keep_last: int, schedule: MaintenanceSchedule | None = None, actor_id: int | None = None) -> MaintenanceRun:
@@ -117,8 +133,11 @@ def execute_job(db: Session, engine: Engine, settings: Settings, job_type: str, 
                 raise AppError("DATABASE_BACKUP_SIZE_INVALID", "The database backup size could not be verified.", 500)
             size = size_value
             backup_root = Path(settings.database_backup_path).expanduser().resolve()
-            deleted = _remove_expired(list(backup_root.glob("*.bak")), retention_days, keep_last)
-            summary = "SQL Server backup created and RESTORE VERIFYONLY passed."
+            backup_prefix = artifact.rsplit("-", 2)[0]
+            backup_pattern = re.compile(rf"{re.escape(backup_prefix)}-\d{{8}}-\d{{6}}\.bak", re.IGNORECASE)
+            matching_backups = [item for item in backup_root.glob("*.bak") if backup_pattern.fullmatch(item.name)]
+            deleted, warning = _remove_expired(matching_backups, retention_days, keep_last)
+            summary = f"SQL Server backup created and RESTORE VERIFYONLY passed.{warning}"
         else:
             artifact, size, deleted, summary = _application_backup(settings, retention_days, keep_last)
         run.status = "SUCCEEDED"; run.artifact_path = artifact; run.artifact_size_bytes = size; run.deleted_items = deleted; run.summary = summary

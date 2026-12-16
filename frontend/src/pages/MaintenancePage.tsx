@@ -16,7 +16,16 @@ export function MaintenancePage() {
   const runs=useQuery({queryKey:["maintenance-runs"],queryFn:async()=>(await api.get<Run[]>("/maintenance/runs")).data,refetchInterval:30000});
   const refresh=async()=>Promise.all([cache.invalidateQueries({queryKey:["maintenance-schedules"]}),cache.invalidateQueries({queryKey:["maintenance-runs"]})]);
   const save=useMutation({mutationFn:async()=>{const body={...draft,run_time:draft.run_time.length===5?`${draft.run_time}:00`:draft.run_time,weekday:draft.frequency==="WEEKLY"?draft.weekday:null,day_of_month:draft.frequency==="MONTHLY"?draft.day_of_month:null,expected_version:editing?.version};return editing?api.put(`/maintenance/schedules/${editing.id}`,body):api.post("/maintenance/schedules",body);},onSuccess:async()=>{setOpen(false);setEditing(null);setDraft(empty);await refresh();},onError:e=>setError(apiErrorMessage(e))});
-  const run=useMutation({mutationFn:async(job_type:string)=>api.post("/maintenance/run",{job_type,retention_days:30,keep_last:7}),onSuccess:refresh,onError:e=>setError(apiErrorMessage(e))});
+  const run = useMutation({
+    mutationFn: async (job_type: string) => api.post(
+      "/maintenance/run",
+      { job_type, retention_days: 30, keep_last: 7 },
+      job_type === "APPLICATION_BACKUP" ? { timeout: 270_000 } : undefined,
+    ),
+    onMutate: () => setError(""),
+    onError: (error) => setError(apiErrorMessage(error)),
+    onSettled: refresh,
+  });
   const edit=(row:Schedule)=>{setEditing(row);setDraft({name:row.name,job_type:row.job_type,frequency:row.frequency,run_time:row.run_time.slice(0,5),weekday:row.weekday??0,day_of_month:row.day_of_month??1,retention_days:row.retention_days,keep_last:row.keep_last,is_enabled:row.is_enabled});setError("");setOpen(true);};
   return <Stack gap={2}>
     <Box><Typography variant="h4" fontWeight={850}>System maintenance</Typography><Typography color="text.secondary">Automated cleanup, verified database backups, application backups, retention policies, and execution history.</Typography></Box>

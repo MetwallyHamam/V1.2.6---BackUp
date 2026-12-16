@@ -214,15 +214,16 @@ def client_working_hours(db: Session, client_id: int, year: int, *,
         operation_assignees = select(func.count()).select_from(InternalOperationAssignee).where(
             InternalOperationAssignee.operation_id == InternalOperation.id,
         ).scalar_subquery()
-        for started, finished, assignees, operation_id, title in db.execute(select(
+        for started, finished, assignees, operation_id, title, operation_type in db.execute(select(
             InternalOperation.starts_at, InternalOperation.ends_at, operation_assignees,
-            InternalOperation.id, InternalOperation.title,
+            InternalOperation.id, InternalOperation.title, InternalOperation.operation_type,
         ).where(
             InternalOperation.client_id == client_id, InternalOperation.status == "COMPLETED",
             InternalOperation.starts_at < end, InternalOperation.ends_at > start,
         )):
             minutes = minutes_in_period(started, finished, start, end) * max(1, assignees)
-            record("SUPPORT", "OPERATIONS", minutes, max(start, as_server_time(started)).date(),
+            category = "MEETINGS" if operation_type == "MEETING" else "SUPPORT"
+            record(category, "OPERATIONS", minutes, max(start, as_server_time(started)).date(),
                    f"Operation #{operation_id}", title)
 
         explicit_clients = select(WorkAssignmentClient.assignment_id, WorkAssignmentClient.client_id)
