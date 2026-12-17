@@ -1,0 +1,15 @@
+{
+  "Discovered modules": 43,
+  "Nested source-directory entries": 0,
+  "Technical feature candidates": 1171,
+  "Frontend page files": 175,
+  "Registered API method/path and WebSocket declarations": 1171,
+  "Mapped database tables": 338,
+  "Alembic migration declarations": 317,
+  "Observed permission codes": 328,
+  "Shared service candidates": 12,
+  "Automation candidates": 7,
+  "Integration candidates": 6,
+  "Selected workflow traces": 11,
+  "Direct module import relationships": 279
+}

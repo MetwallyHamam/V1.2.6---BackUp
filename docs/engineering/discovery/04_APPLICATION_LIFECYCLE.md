@@ -1,0 +1,7 @@
+# Application lifecycle
+
+1. The standalone entry point resolves the application directory and loads IIS environment settings for command-line invocation. Uvicorn hosts the serve command. [backend/supporthub_runtime.py:36](../../../backend/supporthub_runtime.py#L36)
+2. FastAPI startup configures logging, refreshes the server clock, evaluates optional schema compatibility and starts enabled schedulers. [backend/app/main.py:126](../../../backend/app/main.py#L126) [backend/app/db/compatibility.py:8](../../../backend/app/db/compatibility.py#L8)
+3. Middleware supplies request context, host/CORS handling and compatibility checks. Registered handlers use dependency guards and database sessions. [backend/app/main.py:166](../../../backend/app/main.py#L166) [backend/app/main.py:197](../../../backend/app/main.py#L197) [backend/app/main.py:372](../../../backend/app/main.py#L372) [backend/app/api/dependencies.py:47](../../../backend/app/api/dependencies.py#L47) [backend/app/db/session.py:146](../../../backend/app/db/session.py#L146)
+4. Graceful shutdown signals scheduler tasks and awaits them. Forced recycle recovery needs runtime verification. [backend/app/main.py:126](../../../backend/app/main.py#L126) [backend/web.config:27](../../../backend/web.config#L27)
+5. The browser bootstrap mounts app routing and query providers. [frontend/src/main.tsx:3](../../../frontend/src/main.tsx#L3) [frontend/src/App.tsx:1](../../../frontend/src/App.tsx#L1)

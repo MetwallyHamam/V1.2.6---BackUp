@@ -1,0 +1,61 @@
+[
+  {
+    "id": "JOB-ESC",
+    "name": "Escalation scheduling",
+    "summary": "Conditional in-process asyncio scheduler started by lifespan. Confirm deployed enablement and cadence.",
+    "evidence": [
+      "E-1968de3b2bde",
+      "E-07961e57f8d7"
+    ]
+  },
+  {
+    "id": "JOB-MAINT",
+    "name": "Scheduled maintenance",
+    "summary": "Durable schedules and run history with SQL Server application lock support. Execution runs within the app process.",
+    "evidence": [
+      "E-457cda08d07c",
+      "E-13db03846073"
+    ]
+  },
+  {
+    "id": "JOB-IMPORT",
+    "name": "Import processing",
+    "summary": "FastAPI BackgroundTasks receives confirmation callback. Restart recovery remains to be verified.",
+    "evidence": [
+      "E-590fda798979"
+    ]
+  },
+  {
+    "id": "JOB-OUTLOOK-IN",
+    "name": "Inbound mail",
+    "summary": "Notification and processing logic for Graph messages. Enabled dispatch cadence needs verification.",
+    "evidence": [
+      "E-861d8690c41c",
+      "E-47ad1451cc52"
+    ]
+  },
+  {
+    "id": "JOB-OUTLOOK-OUT",
+    "name": "Outbound mail",
+    "summary": "Outbound processing routines exist. Runtime enablement and retries require verification.",
+    "evidence": [
+      "E-ef68f26b7f9b"
+    ]
+  },
+  {
+    "id": "JOB-OP-GEN",
+    "name": "Operation generation",
+    "summary": "Manual preview and apply generates scheduled operations.",
+    "evidence": [
+      "E-ff7f2c49fcf2"
+    ]
+  },
+  {
+    "id": "JOB-VISIT-GEN",
+    "name": "Visit generation",
+    "summary": "Authorized action generates contract visit occurrences.",
+    "evidence": [
+      "E-4be81d966f3b"
+    ]
+  }
+]

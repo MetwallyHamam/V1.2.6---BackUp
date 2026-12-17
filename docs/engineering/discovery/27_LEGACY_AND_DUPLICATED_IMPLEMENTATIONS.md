@@ -1,0 +1,6 @@
+# Legacy and duplicated implementations
+
+- The repository contains both local source startup and packaged Uvicorn startup. Their current environments and retirement status remain unverified. [backend/supporthub_runtime.py:36](../../../backend/supporthub_runtime.py#L36) [backend/web.config:27](../../../backend/web.config#L27) [docs/IIS_RELEASE_PROCESS.md:1](../../../docs/IIS_RELEASE_PROCESS.md#L1)
+- SupportHub base-path references remain in IIS template and build descriptions. Runtime path-base middleware and configurable Vite base allow alternate installations. Compare active deployment configuration before changing a legacy route. [frontend/public/web.config:1](../../../frontend/public/web.config#L1) [backend/app/main.py:108](../../../backend/app/main.py#L108) [frontend/vite.config.ts:4](../../../frontend/vite.config.ts#L4)
+- Provider alternatives are explicit in the AI sidecar. Determine the selected provider through approved configuration inspection. [supporthub_local_ai_python/app/openai_client.py:1](../../../supporthub_local_ai_python/app/openai_client.py#L1) [supporthub_local_ai_python/app/ollama_client.py:1](../../../supporthub_local_ai_python/app/ollama_client.py#L1)
+- Generated, backed-up and packaged copies appear outside canonical source directories. [Repository inventory](repository_inventory.json) records what was excluded.

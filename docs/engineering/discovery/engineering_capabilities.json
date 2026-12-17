@@ -1,0 +1,67 @@
+[
+  {
+    "id": "CAP-ACCESS",
+    "name": "Data scope",
+    "summary": "Backend dependencies and object-level checks complement navigation visibility.",
+    "evidence": [
+      "E-26952b29071d",
+      "E-15c03824d8fd",
+      "E-7e0bb66759d8"
+    ]
+  },
+  {
+    "id": "CAP-DB",
+    "name": "Schema engineering",
+    "summary": "Alembic revisions, SQLAlchemy and compatibility checks support release safety.",
+    "evidence": [
+      "E-af9d571e4008",
+      "E-f6344f1379cf"
+    ]
+  },
+  {
+    "id": "CAP-TRACE",
+    "name": "Traceability",
+    "summary": "Structured logs, correlation IDs and audit rows.",
+    "evidence": [
+      "E-7c277af97894",
+      "E-672ce27828f1",
+      "E-67100e03bed1"
+    ]
+  },
+  {
+    "id": "CAP-CACHE",
+    "name": "Query cache",
+    "summary": "Frontend cache providers and Axios request handling.",
+    "evidence": [
+      "E-01b40877cd6c",
+      "E-61351d538949"
+    ]
+  },
+  {
+    "id": "CAP-BACKUP",
+    "name": "Backup and recovery",
+    "summary": "SQL checksum verification, file backup and retention history.",
+    "evidence": [
+      "E-254e1b3f2687",
+      "E-50b015198cab"
+    ]
+  },
+  {
+    "id": "CAP-TEST",
+    "name": "Automated tests",
+    "summary": "Pytest and Vitest are declared. Test outcomes require a separate authorized execution phase.",
+    "evidence": [
+      "E-c92935d8d7b7",
+      "E-ea56d9ba31ca"
+    ]
+  },
+  {
+    "id": "CAP-PACKAGE",
+    "name": "Release deployment",
+    "summary": "Standalone backend and frontend builds with IIS templates.",
+    "evidence": [
+      "E-39b384e82535",
+      "E-3788f5d1a72f"
+    ]
+  }
+]

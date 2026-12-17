@@ -1,0 +1,108 @@
+[
+  {
+    "id": "WF-LOGIN",
+    "name": "Sign-in and refresh",
+    "summary": "Login evaluates user identity, account state and password before issuing tokens. Refresh rotates persisted credentials. Protected endpoints check resource scope separately.",
+    "evidence": [
+      "E-82626d2ea72a",
+      "E-9d7c35ed514e",
+      "E-15c03824d8fd"
+    ]
+  },
+  {
+    "id": "WF-TICKET-INTAKE",
+    "name": "Ticket intake",
+    "summary": "Validates submitted requester, client and service context. Entitlement and ticket type affect creation, assignment and SLA behavior.",
+    "evidence": [
+      "E-7c56040a60f6",
+      "E-2e9d37477aaf"
+    ]
+  },
+  {
+    "id": "WF-TICKET-STATUS",
+    "name": "Ticket lifecycle",
+    "summary": "The authorized actor resolves available transitions and submits a target status. Status handlers govern resolution clocks and ticket lifecycle history.",
+    "evidence": [
+      "E-5eaa7ecd6fdb",
+      "E-230908015d68",
+      "E-98897053beac"
+    ]
+  },
+  {
+    "id": "WF-WORKLOG",
+    "name": "Ticket effort review",
+    "summary": "Staff create and submit worklogs. Eligible reviewers decide them. Client reports count approved entries within the requested date period.",
+    "evidence": [
+      "E-42dc529fd70c",
+      "E-616d51c51bf2",
+      "E-6988df17811b",
+      "E-c9cd519609fc"
+    ]
+  },
+  {
+    "id": "WF-OPERATION",
+    "name": "Complete assigned operation",
+    "summary": "My Workspace PATCHes the status. The handler checks transition permission and resource access, applies lifecycle changes and commits an audit record. Completed client-linked meetings feed the shared working-hours calculator.",
+    "evidence": [
+      "E-006777ef64fa",
+      "E-a89f9419a7b3",
+      "E-25b04ab63dbd",
+      "E-807443604ff6"
+    ]
+  },
+  {
+    "id": "WF-SLA-PAUSE",
+    "name": "Development SLA pause",
+    "summary": "An eligible running resolution clock can get a linked flag pause. Closing the interval adjusts its deadline using a business calendar.",
+    "evidence": [
+      "E-b69d9706b33e",
+      "E-81fcf8f7f38a",
+      "E-47235403b800"
+    ]
+  },
+  {
+    "id": "WF-BACKUP",
+    "name": "Maintenance run",
+    "summary": "Manual or scheduled execution persists initial and final status. Database backup uses COPY_ONLY and checksum verification. Application backup archives configured roots.",
+    "evidence": [
+      "E-ad3cc6a4482c",
+      "E-50b015198cab",
+      "E-254e1b3f2687"
+    ]
+  },
+  {
+    "id": "WF-ATTACHMENTS",
+    "name": "Upload and download",
+    "summary": "Validated data is staged and committed with metadata. Reads resolve the stored filename under the configured root and ticket directory.",
+    "evidence": [
+      "E-6daa1ddcdf6d",
+      "E-49cf69758ee5"
+    ]
+  },
+  {
+    "id": "WF-IMPORT",
+    "name": "Confirmed import",
+    "summary": "The confirm handler schedules background work. Persistence and interrupted-run recovery warrant further tracing.",
+    "evidence": [
+      "E-590fda798979",
+      "E-b2531a6f77ed"
+    ]
+  },
+  {
+    "id": "WF-OUTLOOK",
+    "name": "Inbound email",
+    "summary": "The processor fetches Graph message data, resolves sender and applies the integration policy for ticket handling.",
+    "evidence": [
+      "E-47ad1451cc52",
+      "E-d9f53fdd74df"
+    ]
+  },
+  {
+    "id": "WF-GENERATE",
+    "name": "Recurring operations",
+    "summary": "The authorized apply action validates the preview hash and records generated operations and eligible visit occurrences.",
+    "evidence": [
+      "E-ff7f2c49fcf2"
+    ]
+  }
+]

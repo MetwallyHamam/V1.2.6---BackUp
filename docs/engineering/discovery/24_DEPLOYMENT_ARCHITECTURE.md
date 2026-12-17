@@ -1,0 +1,5 @@
+# Deployment architecture
+
+Repository deployment material describes IIS static SPA hosting and an HttpPlatformHandler backend. The packaged runtime launches Uvicorn and exposes separate administrative commands. Build scripts produce standalone backend and frontend artifacts. The release guide describes migration, configuration, verification and rollback. [frontend/public/web.config:1](../../../frontend/public/web.config#L1) [backend/web.config:27](../../../backend/web.config#L27) [backend/supporthub_runtime.py:36](../../../backend/supporthub_runtime.py#L36) [scripts/Build-SupportHubStandaloneRelease.ps1:1](../../../scripts/Build-SupportHubStandaloneRelease.ps1#L1) [scripts/Build-SupportHubRelease.ps1:1](../../../scripts/Build-SupportHubRelease.ps1#L1) [docs/IIS_RELEASE_PROCESS.md:1](../../../docs/IIS_RELEASE_PROCESS.md#L1)
+
+Active IIS paths, runtime versions, worker ownership, SQL Server schema state, filesystem ACLs, and log/backup routing require explicit authorization and independent runtime evidence.

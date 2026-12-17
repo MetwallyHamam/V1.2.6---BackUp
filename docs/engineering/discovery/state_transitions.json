@@ -1,0 +1,1136 @@
+[
+  {
+    "id": "STATE-15166c91ea0e",
+    "from": "OPEN",
+    "to": "IN_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-4420f3f1e6d4",
+    "from": "IN_REVIEW",
+    "to": "RESOLVED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-8e13d3cd52a2",
+    "from": "RESOLVED",
+    "to": "CLOSED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-5082ed5d076f",
+    "from": "RESOLVED",
+    "to": "REOPENED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-04723b05a70e",
+    "from": "CLOSED",
+    "to": "REOPENED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-ab5a260a04a9",
+    "from": "REOPENED",
+    "to": "IN_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-fe0b07994077",
+    "from": "REOPENED",
+    "to": "RESOLVED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-3d570a424267"
+  },
+  {
+    "id": "STATE-835ba684625b",
+    "from": "PLANNED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-469c8dfe2661",
+    "from": "PLANNED",
+    "to": "PENDING_APPROVAL",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-8f98f0eeae58",
+    "from": "PLANNED",
+    "to": "SCHEDULED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-983d3f0cb9b2",
+    "from": "PENDING_APPROVAL",
+    "to": "APPROVED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-341efd39e316",
+    "from": "PENDING_APPROVAL",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-3228c1bf826b",
+    "from": "PENDING_APPROVAL",
+    "to": "CHANGE_REQUESTED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-05302eeae10f",
+    "from": "PENDING_APPROVAL",
+    "to": "REJECTED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-f59c7689b1ff",
+    "from": "CHANGE_REQUESTED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-f5c63933d002",
+    "from": "CHANGE_REQUESTED",
+    "to": "PENDING_APPROVAL",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-aeab9986c0a7",
+    "from": "APPROVED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-9fd970c908a1",
+    "from": "APPROVED",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-584d075452c9",
+    "from": "APPROVED",
+    "to": "SCHEDULED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-2a638971ef84",
+    "from": "SCHEDULED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-cd46bbdb4f68",
+    "from": "SCHEDULED",
+    "to": "CONFIRMED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-5b69fb57b0f5",
+    "from": "SCHEDULED",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-6a4edfb74a29",
+    "from": "CONFIRMED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-ffef4d885c7f",
+    "from": "CONFIRMED",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-1966d10786be",
+    "from": "IN_PROGRESS",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-ebd67fd15fec",
+    "from": "IN_PROGRESS",
+    "to": "COMPLETED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-5635783b8494"
+  },
+  {
+    "id": "STATE-ea2672e758dd",
+    "from": "BACKLOG",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-1c9c3e7855de",
+    "from": "BACKLOG",
+    "to": "READY",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-699dec854e0e",
+    "from": "READY",
+    "to": "BLOCKED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-0097db06293a",
+    "from": "READY",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-dd6dd7223409",
+    "from": "READY",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-dccb9e38b1a2",
+    "from": "IN_PROGRESS",
+    "to": "BLOCKED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-775399381735",
+    "from": "IN_PROGRESS",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-dfdd3a767fca",
+    "from": "IN_PROGRESS",
+    "to": "REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-bcc27b534d78",
+    "from": "BLOCKED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-a61d10c08861",
+    "from": "BLOCKED",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-eb59622a46a1",
+    "from": "BLOCKED",
+    "to": "READY",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-623b3f772fed",
+    "from": "REVIEW",
+    "to": "DONE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-9cd576775238",
+    "from": "REVIEW",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-d3c7699ade08",
+    "from": "DONE",
+    "to": "IN_PROGRESS",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-694911353b7b",
+    "from": "CANCELLED",
+    "to": "BACKLOG",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52566e13c1c"
+  },
+  {
+    "id": "STATE-fb0c3d4f49d5",
+    "from": "DRAFT",
+    "to": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-67ced8a4fc06",
+    "from": "DRAFT",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-f70f23672149",
+    "from": "INTAKE",
+    "to": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-0a77b9e8c4cf",
+    "from": "INTAKE",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-31288b78d54c",
+    "from": "INTAKE",
+    "to": "READY_FOR_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6bad7ce75a68",
+    "from": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-87f1f4661328",
+    "from": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "to": "INTAKE_PROPOSED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-05336e645c26",
+    "from": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "to": "INTAKE_REJECTED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-c84f6a07aa6c",
+    "from": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "to": "INTAKE_RETURNED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-15a9976152a1",
+    "from": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "to": "READY_FOR_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-c0eaffbce1cf",
+    "from": "INTAKE_PROPOSED",
+    "to": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-cf1876c7a92c",
+    "from": "INTAKE_PROPOSED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-74a890f9bef0",
+    "from": "INTAKE_PROPOSED",
+    "to": "INTAKE_REJECTED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-ff57622ad7a0",
+    "from": "INTAKE_PROPOSED",
+    "to": "INTAKE_RETURNED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-491562deb713",
+    "from": "INTAKE_PROPOSED",
+    "to": "READY_FOR_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-fa2bcd2bbee1",
+    "from": "INTAKE_RETURNED",
+    "to": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6b2f8b48cd56",
+    "from": "INTAKE_RETURNED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-da70784a8f90",
+    "from": "INTAKE_REJECTED",
+    "to": "AWAITING_IMPLEMENTATION_ACCEPTANCE",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-e1fb5529e59e",
+    "from": "INTAKE_REJECTED",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-ec7c95d6fa5e",
+    "from": "READY_FOR_EXECUTION",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-68332e952082",
+    "from": "READY_FOR_EXECUTION",
+    "to": "IN_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6384acac98f8",
+    "from": "READY_FOR_EXECUTION",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-573533e35f7e",
+    "from": "PLANNING",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6bb09bec5ceb",
+    "from": "PLANNING",
+    "to": "IN_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-4af572d37329",
+    "from": "PLANNING",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-05fbd6dd6db9",
+    "from": "PLANNING",
+    "to": "READY_FOR_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-405fb3ce12a9",
+    "from": "IN_EXECUTION",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-1f43ade3c0dc",
+    "from": "IN_EXECUTION",
+    "to": "DELIVERY_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-df16a39c3e84",
+    "from": "IN_EXECUTION",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-e84fd1f12ee1",
+    "from": "ACTIVE",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-510068571f3b",
+    "from": "ACTIVE",
+    "to": "DELIVERY_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-9866db63665e",
+    "from": "ACTIVE",
+    "to": "HANDOVER_PREPARATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-0b70bc313a83",
+    "from": "ACTIVE",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-df6d7c945254",
+    "from": "DELIVERY_REVIEW",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-9f49fc8da84d",
+    "from": "DELIVERY_REVIEW",
+    "to": "HANDOVER_PREPARATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-87d09d5649bc",
+    "from": "DELIVERY_REVIEW",
+    "to": "IN_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-cc6cd2c76ca3",
+    "from": "DELIVERY_REVIEW",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-b0fe6cd83410",
+    "from": "HANDOVER_PREPARATION",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-850c78df22bf",
+    "from": "HANDOVER_PREPARATION",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-ab7721fe881f",
+    "from": "HANDOVER_PREPARATION",
+    "to": "SUPPORT_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-9fec22e2a5c9",
+    "from": "HANDOVER_PENDING",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-06c465d60f5f",
+    "from": "HANDOVER_PENDING",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-a4d26cd5db52",
+    "from": "HANDOVER_PENDING",
+    "to": "SUPPORT_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6279590cb476",
+    "from": "SUPPORT_REVIEW",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6c7e7eccab7a",
+    "from": "SUPPORT_REVIEW",
+    "to": "HANDOVER_PREPARATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-6136fb8f4b63",
+    "from": "SUPPORT_REVIEW",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-5e5962f319cc",
+    "from": "SUPPORT_REVIEW",
+    "to": "STABILIZATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-1326195de77e",
+    "from": "READINESS_REVIEW",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-a70e6cc74d51",
+    "from": "READINESS_REVIEW",
+    "to": "HANDOVER_PREPARATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-b5eef8021a27",
+    "from": "READINESS_REVIEW",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-9428057226a7",
+    "from": "READINESS_REVIEW",
+    "to": "STABILIZATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-d0ae04304c1d",
+    "from": "STABILIZATION",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-a0463e23c85e",
+    "from": "STABILIZATION",
+    "to": "COMPLETED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-a4bc3dd6d47b",
+    "from": "STABILIZATION",
+    "to": "ON_HOLD",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-7cd0819c9fc1",
+    "from": "ON_HOLD",
+    "to": "CANCELLED",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-1bdb057f6086",
+    "from": "ON_HOLD",
+    "to": "DELIVERY_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-59e8696ea30f",
+    "from": "ON_HOLD",
+    "to": "HANDOVER_PREPARATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-d3906706bdde",
+    "from": "ON_HOLD",
+    "to": "IN_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-88672a32df60",
+    "from": "ON_HOLD",
+    "to": "READY_FOR_EXECUTION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-5b9e44c205af",
+    "from": "ON_HOLD",
+    "to": "STABILIZATION",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-0e5e58bcfab7",
+    "from": "ON_HOLD",
+    "to": "SUPPORT_REVIEW",
+    "transition_map": "TRANSITIONS",
+    "evidence": "E-d52165b8d9c3"
+  },
+  {
+    "id": "STATE-ef3d7756be93",
+    "from": "NEW",
+    "to": "CANCELLED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-ab471b672e91",
+    "from": "NEW",
+    "to": "INVESTIGATING",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-660dbc7fb4e9",
+    "from": "INVESTIGATING",
+    "to": "CANCELLED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-56999bc3eab6",
+    "from": "INVESTIGATING",
+    "to": "ROOT_CAUSE_IDENTIFIED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-209691c77621",
+    "from": "ROOT_CAUSE_IDENTIFIED",
+    "to": "CANCELLED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-1fb4ece1d26d",
+    "from": "ROOT_CAUSE_IDENTIFIED",
+    "to": "FIX_PROPOSED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-82e7309e25fd",
+    "from": "ROOT_CAUSE_IDENTIFIED",
+    "to": "KNOWN_ERROR",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-c98bd7132608",
+    "from": "KNOWN_ERROR",
+    "to": "CANCELLED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-1094fa765680",
+    "from": "KNOWN_ERROR",
+    "to": "FIX_PROPOSED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-0dc9e2a303c0",
+    "from": "FIX_PROPOSED",
+    "to": "CANCELLED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-b0c25e64667e",
+    "from": "FIX_PROPOSED",
+    "to": "FIX_IMPLEMENTED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-ebdb9fc4ed0d",
+    "from": "FIX_IMPLEMENTED",
+    "to": "MONITORING",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-a9596cf661e8",
+    "from": "MONITORING",
+    "to": "CLOSED",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-0aefda2813a8",
+    "from": "MONITORING",
+    "to": "INVESTIGATING",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-ce5cf1dcb5a5",
+    "from": "CLOSED",
+    "to": "INVESTIGATING",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-156e533102a8",
+    "from": "CANCELLED",
+    "to": "INVESTIGATING",
+    "transition_map": "PROBLEM_TRANSITIONS",
+    "evidence": "E-9e558dc3ce9a"
+  },
+  {
+    "id": "STATE-cb92b73bd59f",
+    "from": "DECLARED",
+    "to": "CANCELLED",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-5765f6af9480",
+    "from": "DECLARED",
+    "to": "RESPONSE_ACTIVE",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-c421cfa2ee49",
+    "from": "RESPONSE_ACTIVE",
+    "to": "CANCELLED",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-7f2e72b04876",
+    "from": "RESPONSE_ACTIVE",
+    "to": "SERVICE_RESTORED",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-a09d62207364",
+    "from": "SERVICE_RESTORED",
+    "to": "MONITORING",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-d7112fbf9df7",
+    "from": "MONITORING",
+    "to": "POST_INCIDENT_REVIEW",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-8d9dd0be7ebf",
+    "from": "MONITORING",
+    "to": "RESPONSE_ACTIVE",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-18f33c60060b",
+    "from": "POST_INCIDENT_REVIEW",
+    "to": "CLOSED",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-4837470b5b93",
+    "from": "POST_INCIDENT_REVIEW",
+    "to": "RESPONSE_ACTIVE",
+    "transition_map": "MAJOR_INCIDENT_TRANSITIONS",
+    "evidence": "E-c1db7f559b79"
+  },
+  {
+    "id": "STATE-71ce0ad7e904",
+    "from": "SUBMITTED",
+    "to": "CANCELLED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-adf9889ad4f2",
+    "from": "SUBMITTED",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-1f9308f26dbb",
+    "from": "UNDER_ASSESSMENT",
+    "to": "AWAITING_APPROVAL",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-43aae5f518c4",
+    "from": "UNDER_ASSESSMENT",
+    "to": "CANCELLED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-f26a9e4d469d",
+    "from": "AWAITING_APPROVAL",
+    "to": "APPROVED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-295be547ce85",
+    "from": "AWAITING_APPROVAL",
+    "to": "REJECTED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-d68dae9ca0f4",
+    "from": "AWAITING_APPROVAL",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-513009c1bfdb",
+    "from": "APPROVED",
+    "to": "CANCELLED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-23f3c49be0b9",
+    "from": "APPROVED",
+    "to": "PLANNED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-cd0a497286f0",
+    "from": "PLANNED",
+    "to": "CANCELLED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-c5eac4ea6883",
+    "from": "PLANNED",
+    "to": "PENDING_DEPLOYMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-02b10a1b2f2b",
+    "from": "PENDING_DEPLOYMENT",
+    "to": "CANCELLED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-82aa0d0e4ade",
+    "from": "PENDING_DEPLOYMENT",
+    "to": "IMPLEMENTING",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-8ca2e3f805e0",
+    "from": "IMPLEMENTING",
+    "to": "FAILED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-926198795e74",
+    "from": "IMPLEMENTING",
+    "to": "ROLLED_BACK",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-d4f1ab80ed44",
+    "from": "IMPLEMENTING",
+    "to": "VALIDATION",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-9d531bb67327",
+    "from": "VALIDATION",
+    "to": "COMPLETED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-92af6d0c8fec",
+    "from": "VALIDATION",
+    "to": "FAILED",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-55b7f137d239",
+    "from": "VALIDATION",
+    "to": "PENDING_DEPLOYMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-e244b666a02c",
+    "from": "VALIDATION",
+    "to": "ROLLED_BACK",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-f1aeadcb9398",
+    "from": "FAILED",
+    "to": "ROLLED_BACK",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-e08fa7a7bc73",
+    "from": "FAILED",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-ff2d5a99f09f",
+    "from": "REJECTED",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-e0ead5d6ab4c",
+    "from": "ROLLED_BACK",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-5fbd9865bc4c",
+    "from": "COMPLETED",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-ccd7a5411fda",
+    "from": "CANCELLED",
+    "to": "UNDER_ASSESSMENT",
+    "transition_map": "CHANGE_TRANSITIONS",
+    "evidence": "E-c1fc07cdd14d"
+  },
+  {
+    "id": "STATE-efa1bf8d36e2",
+    "from": "CREATED",
+    "to": "BUSINESS_REVIEW",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-9e1b0bd60394",
+    "from": "BUSINESS_REVIEW",
+    "to": "BUSINESS_APPROVED",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-9d55f661cf7d",
+    "from": "BUSINESS_REVIEW",
+    "to": "BUSINESS_REJECTED",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-9d3920cdeab3",
+    "from": "BUSINESS_REVIEW",
+    "to": "CREATED",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-1963a08b69c9",
+    "from": "BUSINESS_REJECTED",
+    "to": "CREATED",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-2893476ddccb",
+    "from": "BUSINESS_APPROVED",
+    "to": "DEVELOPING",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-a9af163129af",
+    "from": "DEVELOPING",
+    "to": "UAT_APPROVAL",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-5f012604aab3",
+    "from": "WAITING_FOR_DEPLOYMENT",
+    "to": "CLOSED",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  },
+  {
+    "id": "STATE-45e0009b561e",
+    "from": "WAITING_FOR_DEPLOYMENT",
+    "to": "DEVELOPING",
+    "transition_map": "GUIDED_CHANGE_TRANSITIONS",
+    "evidence": "E-df7be0d7c1bb"
+  }
+]

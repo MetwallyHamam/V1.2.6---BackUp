@@ -85,6 +85,7 @@ import {
 } from "../utils/notificationSound";
 import { supportedLanguages, type SupportedLanguage } from "../i18n/config";
 import { PageContextHeader } from "../components/PageContextHeader";
+import { PersonalNotesButton, isPersonalNotesOpen, personalNotesWidth } from "../components/PersonalNotes";
 import { QuickActions } from "../components/QuickActions";
 import { NewsAnnouncementDialog } from "../components/NewsAnnouncementDialog";
 import { useAttention } from "../components/AttentionCenter";
@@ -1418,6 +1419,7 @@ function SupportHubLayout() {
               </Menu>
             </>
           )}
+          <PersonalNotesButton />
           <IconButton
             color="inherit"
             aria-label={`Notifications${unreadNotifications.data?.length ? `, ${unreadNotifications.data.length} unread` : ""}`}
@@ -1877,6 +1879,9 @@ function SupportHubLayout() {
         }}
         sx={{
           flexGrow: 1,
+          ...(user?.user_type === "EMPLOYEE" && isPersonalNotesOpen(new URLSearchParams(location.search).get("notes"))
+            ? { [theme.direction === "rtl" ? "marginInlineStart" : "marginInlineEnd"]: { lg: `${personalNotesWidth}px` } }
+            : {}),
           p: { xs: 1.5, sm: 2, md: 3 },
           px: location.pathname === "/tickets" ? 1.5 : undefined,
           mt: 8,

@@ -57,6 +57,8 @@ from app.modules.news.routes import router as news_router
 from app.modules.notifications.routes import router as notifications_router
 from app.modules.onboarding.routes import router as onboarding_router
 from app.modules.outlook_email.routes import router as outlook_email_router
+from app.modules.personal_notes.routes import router as personal_notes_router
+from app.modules.personal_todos.routes import router as personal_todos_router
 from app.modules.pre_tickets.routes import router as pre_tickets_router
 from app.modules.project_handovers.routes import router as project_handovers_router
 from app.modules.projects.analytics_routes import router as project_analytics_router
@@ -66,9 +68,9 @@ from app.modules.projects.handover_routes import router as project_support_hando
 from app.modules.projects.routes import router as projects_router
 from app.modules.projects.template_routes import router as project_templates_router
 from app.modules.reports.client_profile import router as client_profile_reports_router
-from app.modules.reports.organization_profile import router as organization_profile_reports_router
 from app.modules.reports.dynamic_routes import router as dynamic_reports_router
 from app.modules.reports.operational import router as operational_reports_router
+from app.modules.reports.organization_profile import router as organization_profile_reports_router
 from app.modules.reports.routes import router as reports_router
 from app.modules.service_checklists.routes import public_router as service_checklists_public_router
 from app.modules.service_checklists.routes import router as service_checklists_router
@@ -428,6 +430,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(work_assignments_router, prefix="/api/v1")
     app.include_router(work_assignments_public_router, prefix="/api/v1")
     app.include_router(maintenance_router, prefix="/api/v1")
+    app.include_router(personal_todos_router, prefix="/api/v1")
+    app.include_router(personal_notes_router, prefix="/api/v1")
     app.include_router(outlook_email_router, prefix="/api/v1")
     app.include_router(onboarding_router, prefix="/api/v1")
     app.include_router(service_checklists_router, prefix="/api/v1")

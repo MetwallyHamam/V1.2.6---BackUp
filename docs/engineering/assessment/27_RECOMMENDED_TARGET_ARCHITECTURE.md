@@ -1,0 +1,3 @@
+# Recommended target architecture
+
+Keep the modular FastAPI application on IIS, its React UI and SQL Server, with the optional AI sidecar independently controlled. Use existing run tables and SQL coordination to improve maintenance claims and resumability. Preserve versioned HTTP contracts, SQL backup verification, shared reporting semantics and scoped permissions. Extend existing telemetry with workload-specific baseline metrics. Add a dedicated worker, distributed cache or tracing collector only when the current mechanisms fail defined throughput, latency, restart or isolation gates. [Current system](../discovery/03_CURRENT_SYSTEM_ARCHITECTURE.md).

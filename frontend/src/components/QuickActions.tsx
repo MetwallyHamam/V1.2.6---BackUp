@@ -1,3 +1,4 @@
+import { TodoEditor, todoContextFromPath } from "./PersonalTodos";
 import {
   Add,
   AddTask,
@@ -35,7 +36,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { InternalOperationsPage } from "../pages/InternalOperationsPage";
@@ -68,6 +69,8 @@ export function QuickActions({
   const theme = useTheme();
   const mobile = useMediaQuery(theme.breakpoints.down("md"));
   const navigate = useNavigate();
+  const location = useLocation();
+  const [todoOpen, setTodoOpen] = useState(false);
   const cache = useQueryClient();
   const { hasPermission, user } = useAuth();
   const { t } = useTranslation();
@@ -181,6 +184,15 @@ export function QuickActions({
     createVisit.mutate(event.currentTarget);
   };
   const actions = [
+    user?.user_type === "EMPLOYEE" && !intakeOnly
+      ? {
+          key: "personal-todo",
+          name: "Add to-do",
+          icon: <AddTask />,
+          color: "#1565c0",
+          run: () => setTodoOpen(true),
+        }
+      : null,
     !intakeOnly && hasPermission("work_assignment.create")
       ? {
           key: "work-assignment",
@@ -519,6 +531,7 @@ export function QuickActions({
           onClose={() => setOperationType(null)}
         />
       )}
+      {todoOpen && <TodoEditor context={todoContextFromPath(location.pathname)} onClose={() => setTodoOpen(false)} />}
     </>
   );
 }

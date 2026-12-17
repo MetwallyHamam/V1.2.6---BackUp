@@ -1,0 +1,223 @@
+[
+  {
+    "id": "F-01",
+    "evidence_type": "CONFIRMED_SOURCE_BEHAVIOR",
+    "finding": "Manual maintenance executes synchronously and uses a process-local execution lock. Scheduled execution separately acquires a SQL Server lock. Overlap and crash behavior need staging verification.",
+    "control_ids": [
+      "CTL-06A",
+      "CTL-13A"
+    ],
+    "recommendation": "ENG-03",
+    "evidence": [
+      {
+        "path": "backend/app/modules/maintenance/routes.py",
+        "symbol_or_anchor": "def manual_run",
+        "line": 59,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/src/pages/MaintenancePage.tsx",
+        "symbol_or_anchor": "270_000",
+        "line": 23,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/scheduler.py",
+        "symbol_or_anchor": "if not acquire_scheduler_lock",
+        "line": 21,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/service.py",
+        "symbol_or_anchor": "execution_lock.acquire",
+        "line": 116,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "F-02",
+    "evidence_type": "CONFIRMED_SOURCE_BEHAVIOR",
+    "finding": "The SQL Server engine can enable READ UNCOMMITTED and the source setting defaults to true. Live configuration and observed impact are unverified.",
+    "control_ids": [
+      "CTL-08A"
+    ],
+    "recommendation": "ENG-06",
+    "evidence": [
+      {
+        "path": "backend/app/core/config.py",
+        "symbol_or_anchor": "database_read_uncommitted: bool = True",
+        "line": 20,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "options[\"isolation_level\"]",
+        "line": 29,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "F-03",
+    "evidence_type": "CONFIRMED_SOURCE_BEHAVIOR",
+    "finding": "Changing the attachment setting requires replacing IIS web.config. A working destination folder alone does not authorize configuration replacement.",
+    "control_ids": [
+      "CTL-12B"
+    ],
+    "recommendation": "ENG-04",
+    "evidence": [
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "def update_storage_configuration",
+        "line": 49,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "temporary.replace",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "F-04",
+    "evidence_type": "UNVERIFIED_RISK",
+    "finding": "Scope in portal, shared link, export and attachment routes needs complete authorization mapping. No active vulnerability was established in this static assessment.",
+    "control_ids": [
+      "CTL-11A",
+      "CTL-12A"
+    ],
+    "recommendation": "ENG-02",
+    "evidence": [
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def effective_permissions",
+        "line": 43,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def rotate_refresh",
+        "line": 175,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/dependencies.py",
+        "symbol_or_anchor": "def require_permission",
+        "line": 47,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/attachments.py",
+        "symbol_or_anchor": "def validate_signature",
+        "line": 53,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/attachments.py",
+        "symbol_or_anchor": "def attachment_path",
+        "line": 167,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "F-05",
+    "evidence_type": "UNVERIFIED_RISK",
+    "finding": "Ticket, dashboard and client-hours bottlenecks have not been proven by production or staging measurements in this assessment.",
+    "control_ids": [
+      "CTL-05A",
+      "CTL-08B",
+      "CTL-15A"
+    ],
+    "recommendation": "ENG-01",
+    "evidence": [
+      {
+        "path": "frontend/src/App.tsx",
+        "symbol_or_anchor": "lazy(",
+        "line": 31,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": ".offset(data.offset).limit(data.limit)",
+        "line": 1434,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/alembic/versions/0317_checklist_execution_draft.py",
+        "symbol_or_anchor": "revision =",
+        "line": 7,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": "def list_tickets",
+        "line": 975,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "correlation_id",
+        "line": 183,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/health.py",
+        "symbol_or_anchor": "health",
+        "line": 9,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/routes.py",
+        "symbol_or_anchor": "def list_runs",
+        "line": 54,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "F-06",
+    "evidence_type": "UNVERIFIED_RISK",
+    "finding": "Build verification and SQL backup checks are source-evidenced. End-to-end restore readiness and effective configuration drift require further evidence.",
+    "control_ids": [
+      "CTL-09A",
+      "CTL-21A"
+    ],
+    "recommendation": "ENG-05",
+    "evidence": [
+      {
+        "path": "backend/app/db/compatibility.py",
+        "symbol_or_anchor": "EXPECTED_DATABASE_REVISION",
+        "line": 8,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "sqlserver_ci_smoke.py",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/web.config",
+        "symbol_or_anchor": "httpPlatform",
+        "line": 27,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/supporthub_runtime.py",
+        "symbol_or_anchor": "def main",
+        "line": 36,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "scripts/Build-SupportHubRelease.ps1",
+        "symbol_or_anchor": "VITE_API_URL",
+        "line": 51,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  }
+]

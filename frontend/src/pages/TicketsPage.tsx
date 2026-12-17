@@ -1009,6 +1009,7 @@ export function TicketsPage() {
   const [cardCloseAfterResolve, setCardCloseAfterResolve] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [pendingTicket, setPendingTicket] = useState<Ticket | null>(null);
+  const [rejectionReason, setRejectionReason] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{
     ticket: Ticket;
     mouseX: number;
@@ -2351,6 +2352,7 @@ export function TicketsPage() {
         comment,
       }),
     onSuccess: async () => {
+      setRejectionReason(null);
       setPendingTicket(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["tickets"] }),
@@ -7104,7 +7106,14 @@ export function TicketsPage() {
       </Dialog>
       <Dialog
         open={Boolean(pendingTicket)}
-        onClose={() => setPendingTicket(null)}
+        onClose={() => {
+          if (decideApproval.isPending) return;
+          if (rejectionReason !== null) {
+            setRejectionReason(null);
+            return;
+          }
+          setPendingTicket(null);
+        }}
         fullWidth
         maxWidth="sm"
       >
@@ -7133,69 +7142,115 @@ export function TicketsPage() {
               )}
             </>
           )}
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setPendingTicket(null)}>
-            {t("ticketsList.informed")}
-          </Button>
-          {selectedApproval && (
-            <Button
-              color="warning"
-              disabled={remindApproval.isPending}
-              onClick={() => remindApproval.mutate(selectedApproval.id)}
-            >
-              {remindApproval.isPending
-                ? t("ticketsList.sending")
-                : t("ticketsList.sendReminder")}
-            </Button>
+          {rejectionReason !== null && (
+            <>
+              <TextField
+                autoFocus
+                fullWidth
+                multiline
+                required
+                minRows={3}
+                margin="normal"
+                label={t("ticketsList.rejectionReason")}
+                value={rejectionReason}
+                onChange={(event) => setRejectionReason(event.target.value)}
+                disabled={decideApproval.isPending}
+                slotProps={{ htmlInput: { maxLength: 1000 } }}
+              />
+              {decideApproval.isError && (
+                <Alert severity="error">{apiErrorMessage(decideApproval.error)}</Alert>
+              )}
+            </>
           )}
-          {selectedApproval && hasPermission("entitlement_approval.decide") && (
+        </DialogContent>
+        {rejectionReason === null ? (
+          <DialogActions>
+            <Button onClick={() => setPendingTicket(null)}>
+              {t("ticketsList.informed")}
+            </Button>
+            {selectedApproval && (
+              <Button
+                color="warning"
+                disabled={remindApproval.isPending}
+                onClick={() => remindApproval.mutate(selectedApproval.id)}
+              >
+                {remindApproval.isPending
+                  ? t("ticketsList.sending")
+                  : t("ticketsList.sendReminder")}
+              </Button>
+            )}
+            {selectedApproval && hasPermission("entitlement_approval.decide") && (
+              <Button
+                color="error"
+                disabled={decideApproval.isPending || remindApproval.isPending}
+                onClick={() => {
+                  decideApproval.reset();
+                  setRejectionReason("");
+                }}
+              >
+                {t("ticketsList.reject")}
+              </Button>
+            )}
+            {selectedApproval && hasPermission("entitlement_approval.decide") && (
+              <Button
+                color="success"
+                variant="contained"
+                disabled={decideApproval.isPending}
+                onClick={() => {
+                  const comment = window.prompt(
+                    t("ticketsList.approvalComment"),
+                    t("ticketsList.approvalCommentDefault"),
+                  );
+                  if (comment && comment.trim().length >= 3)
+                    decideApproval.mutate({
+                      approvalId: selectedApproval.id,
+                      decision: "APPROVED",
+                      comment: comment.trim(),
+                    });
+                }}
+              >
+                {t("ticketsList.approve")}
+              </Button>
+            )}
+            <Button
+              variant="outlined"
+              onClick={() =>
+                pendingTicket && openTicket(pendingTicket.id)
+              }
+            >
+              {t("ticketsList.openTicket")}
+            </Button>
+          </DialogActions>
+        ) : (
+          <DialogActions>
+            <Button
+              disabled={decideApproval.isPending}
+              onClick={() => setRejectionReason(null)}
+            >
+              {t("ticketsList.cancel")}
+            </Button>
             <Button
               color="error"
-              disabled={decideApproval.isPending}
+              variant="contained"
+              disabled={
+                !selectedApproval ||
+                !hasPermission("entitlement_approval.decide") ||
+                decideApproval.isPending ||
+                rejectionReason.trim().length < 3
+              }
               onClick={() => {
-                const comment = window.prompt(t("ticketsList.rejectionReason"));
-                if (comment && comment.trim().length >= 3)
-                  decideApproval.mutate({
-                    approvalId: selectedApproval.id,
-                    decision: "REJECTED",
-                    comment: comment.trim(),
-                  });
+                if (!selectedApproval) return;
+                decideApproval.mutate({
+                  approvalId: selectedApproval.id,
+                  decision: "REJECTED",
+                  comment: rejectionReason.trim(),
+                });
               }}
             >
               {t("ticketsList.reject")}
             </Button>
-          )}
-          {selectedApproval && hasPermission("entitlement_approval.decide") && (
-            <Button
-              color="success"
-              variant="contained"
-              disabled={decideApproval.isPending}
-              onClick={() => {
-                const comment = window.prompt(
-                  t("ticketsList.approvalComment"),
-                  t("ticketsList.approvalCommentDefault"),
-                );
-                if (comment && comment.trim().length >= 3)
-                  decideApproval.mutate({
-                    approvalId: selectedApproval.id,
-                    decision: "APPROVED",
-                    comment: comment.trim(),
-                  });
-              }}
-            >
-              {t("ticketsList.approve")}
-            </Button>
-          )}
-          <Button
-            variant="outlined"
-            onClick={() =>
-              pendingTicket && openTicket(pendingTicket.id)
-            }
-          >
-            {t("ticketsList.openTicket")}
-          </Button>
-        </DialogActions>
+          </DialogActions>
+        )}
       </Dialog>
       <Dialog
         open={columnsOpen}

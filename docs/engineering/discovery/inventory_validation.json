@@ -1,0 +1,17 @@
+{
+  "primary_chapters": 33,
+  "module_documents": 43,
+  "evidence_records": 8764,
+  "literal_route_collisions_for_review": [],
+  "endpoint_rows_without_inline_consumer": 384,
+  "inline_calls_without_template_match": 86,
+  "validated": [
+    "Unique identifiers",
+    "Evidence ID references",
+    "Source path existence",
+    "Relative Markdown links",
+    "All 33 chapter numbers",
+    "One document per module"
+  ],
+  "verification_boundary": "Static reference validation only. A matching path does not prove authorization, usage or behavior."
+}

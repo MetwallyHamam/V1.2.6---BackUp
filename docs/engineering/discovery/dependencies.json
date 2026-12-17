@@ -1,0 +1,2588 @@
+[
+  {
+    "source": "MOD-audit",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-0f065eb60e6f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-3d73dc985ee4",
+      "E-516236247b05",
+      "E-6008a2ed223e",
+      "E-87caa965e24d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-3674666d700a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-4281bc7988c7",
+      "E-d4665929ca43"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-92f163f03e59"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-onboarding",
+    "evidence": [
+      "E-379b43a948d2",
+      "E-cf65a28a223e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-c1200eea819b",
+      "E-d6d447c95bae"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-sla",
+    "evidence": [
+      "E-86e65225837e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-2e3f06f38eb2",
+      "E-a4f8dc66b562",
+      "E-a95688c7323c",
+      "E-ebdd9a933831"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-client_portal",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-34c4adb1981f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-ed29aee27be0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1aa25f81c967",
+      "E-b97c62c37dcb"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-9721c7617c15",
+      "E-ea5fdcbdac52"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-reports",
+    "evidence": [
+      "E-a46d98d15fef"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-service_checklists",
+    "evidence": [
+      "E-c51a48b63bb5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-f6de0a42e1f6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-4f79ae9bdc35",
+      "E-bf0b6c95e083",
+      "E-e6ca94ba3a5e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-259770f1ce47",
+      "E-95ab5293ecd6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-c11838534ac0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-clients",
+    "target": "MOD-work_assignments",
+    "evidence": [
+      "E-bc2f318606f8",
+      "E-c9f79b503030"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-complaints",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-809e3f9d584c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-complaints",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-57e7417dbb29"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-complaints",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-0cf090dab029",
+      "E-db495e7ecc7f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-complaints",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-7977aa114e09"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-complaints",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-913b95b03218",
+      "E-f34e9fd59bea"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-58b10fc12715",
+      "E-a4cf83d4a510"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-156d048bf588"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-547d622f5a7d",
+      "E-a2744dafddc1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-3a5fb20e16b5",
+      "E-7ff2edca6626"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-45b9ec32a911",
+      "E-5b4d9a3bda28"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-configuration",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-2dde2afa9633",
+      "E-a010345af86c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-51c13d17029b",
+      "E-83f40a41f904",
+      "E-b04f9684c1ae",
+      "E-e372850b9c66",
+      "E-e834b83aa24a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-8523a1358d9e",
+      "E-95455860d67a",
+      "E-9c3408a6b398",
+      "E-ccb410171552"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-entitlements",
+    "evidence": [
+      "E-107f9155d261"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-554a9bc67fc9",
+      "E-5704e38b064b",
+      "E-8301e22ecb4f",
+      "E-87e42640aa17",
+      "E-b92f3658315f",
+      "E-cbb7190ee079",
+      "E-d62337ef79a5",
+      "E-da94cd9efed6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-0f83dd832730",
+      "E-53344eb00313",
+      "E-c7d56713fa16"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-projects",
+    "evidence": [
+      "E-9f350687c2ed",
+      "E-a31f5c6fcd1f",
+      "E-c980bcb5257e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-08dede4aa9e5",
+      "E-2d6593cf7fed",
+      "E-69c54092b66b",
+      "E-9c97619aa324",
+      "E-f4d5d820ee7c",
+      "E-f55c1011c0a8"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-contracts",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-6ba49e00313a",
+      "E-b13e981897e1",
+      "E-c22e132ee03d",
+      "E-f0b23b51d1bc"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_structure",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-ab9aab57f02e",
+      "E-d545bca912c5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_structure",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-60a54b0865a0",
+      "E-73051ad37f3c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_success",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-743b8f5c2c70"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_success",
+    "target": "MOD-complaints",
+    "evidence": [
+      "E-892aa754121e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_success",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-4a4fb94188b0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_success",
+    "target": "MOD-service_checklists",
+    "evidence": [
+      "E-7be70a0fdb2a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-customer_success",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-61694d8ce870"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-3a9cf402b2c8",
+      "E-ad9f6acbbbb8",
+      "E-c0b0b370fdd7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-complaints",
+    "evidence": [
+      "E-db1b1f9bf651"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-2f3c82f2e890",
+      "E-485013f37ddc",
+      "E-ed12058e80c4"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-ac7aeb52b403"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-finance",
+    "evidence": [
+      "E-5b835e5e1be3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-410e8055e3db",
+      "E-5472f095865c",
+      "E-8430794b795d",
+      "E-976ca050740d",
+      "E-b88a0dfa54f0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-e017e8947ca3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-d5c0972d9921"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-kpis",
+    "evidence": [
+      "E-5a07fe1c2a19"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-onboarding",
+    "evidence": [
+      "E-7be1ad2e6749"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-project_handovers",
+    "evidence": [
+      "E-92f7b43f9b8a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-115de1136e04"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-sla",
+    "evidence": [
+      "E-51e0e8570e2a",
+      "E-b44eb2daad4e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-dashboards",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-0e9bca49217a",
+      "E-1047f4727edb",
+      "E-4ddd18a47229",
+      "E-59ec0bee8681",
+      "E-67534b894a79",
+      "E-95e8fea38b17",
+      "E-fe29a4a7545e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-entitlements",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-b78466d67a18"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-entitlements",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1504f40e3b04",
+      "E-7775aff60242",
+      "E-9e928f61cc48"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-entitlements",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-f49da1a10f49"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-entitlements",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-9b8b9f756321"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-e91008874873"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-9161d0ce3c38"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-5c3b52812179",
+      "E-c47cadb923a0",
+      "E-eae05cff5b90"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-57ff930bc179"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-0bbe76af25ad",
+      "E-b28bf1ed7396",
+      "E-cbaa57772176"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-outlook_email",
+    "evidence": [
+      "E-673116eb5c1c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-1de2d2218f8f",
+      "E-5c2022dd9132",
+      "E-72aedceb6e67"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-escalations",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-2824c7e76151"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-finance",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-e94f18c535a1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-finance",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-edadb41ea056"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-finance",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-666f49207b36"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-finance",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-7c2da6c3f294"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-62dacbf33054",
+      "E-ceafbc8203ad"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-58ceb5fbab7c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-entitlements",
+    "evidence": [
+      "E-6701fe800247"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1a16bcf2801a",
+      "E-6dfd3353171b"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-905a7056127a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-41d39abc6fd6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-service_checklists",
+    "evidence": [
+      "E-2e5287e51d85"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-465c62489d57"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-sla",
+    "evidence": [
+      "E-c47beee12bfe"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-1de0638612e0",
+      "E-6da15f583794"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-home",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-9b0df6ff0282"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-8ea27875fc6d",
+      "E-a400e695c764",
+      "E-f154733eb5b3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-09847165f231",
+      "E-274f4c33344e",
+      "E-f8e39d77650d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-4db3b7fadb6d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-dashboards",
+    "evidence": [
+      "E-1033f3a9c595"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-e9ea4ab329c1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-03b57286ad86",
+      "E-a5338439dda6",
+      "E-f27c98af3ebb"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-outlook_email",
+    "evidence": [
+      "E-6a8992542bf5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-b10ce589d18b"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-ticket_flags",
+    "evidence": [
+      "E-32c199370595"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-a19ddc678e26",
+      "E-b2ebf1816cfe"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-a733f9d6d70e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-iam",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-4f9a3d550512"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-fe58d1c9053a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-cbf06b25226f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-2e72e9c32b5c",
+      "E-94b0b5abf0b6",
+      "E-c7525a59943f",
+      "E-eced293e714d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-project_handovers",
+    "evidence": [
+      "E-f7d736e0cc29"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-f20e1e6af5d2"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-imports",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-8636223dfd76"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-6b224fc3da70",
+      "E-98bb8934878b"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-cb942ea88b2b"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-c69158943ee3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1a175315c591",
+      "E-5290f408e150",
+      "E-6f319ed4706a",
+      "E-dc088568e9d5",
+      "E-e1e694a00152",
+      "E-ef113f266286"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-d2144b646883"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-pre_tickets",
+    "evidence": [
+      "E-9182062c3e53",
+      "E-f05347828b95"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-integrations",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-77d88818fe58",
+      "E-eca268703d20",
+      "E-ee9c26f21fc1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-2c5a0a0f4c60"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-e3ae00c23f28",
+      "E-fa5a873fc15c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-53ce8904165f",
+      "E-850f188b9974",
+      "E-ef5cc2130a37"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-262a83c9c979",
+      "E-77990f044a3c",
+      "E-81d1f89fca04",
+      "E-d07a6ef43edf"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-2a8bff28e4df"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-internal_operations",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-2453da944410",
+      "E-8df40bad61e2"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-knowledge_base",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-3b9b2f610398"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-knowledge_base",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-2ebb4473b993"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-knowledge_base",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-ab124e408f61",
+      "E-dd42e2ded099"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-f271cca6f850"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-ac040b6be0e7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-6857c0d8ec61"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-dashboards",
+    "evidence": [
+      "E-8eb2b8d05a7c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-0506cf786a27",
+      "E-2a3faed0d217",
+      "E-6590e7c72fd3",
+      "E-e2747b82de62"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-18e03806b55e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-7e43e2076fee"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-348bcb3777c8"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-8f2427995e11",
+      "E-ba00c6f9fc6e",
+      "E-dbcf2890bebf"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-kpis",
+    "target": "MOD-work_assignments",
+    "evidence": [
+      "E-b638fbe622fc"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-local_ai",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-d652f6ab14c6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-local_ai",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-b2e68f7ce9c4"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-local_ai",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-5884b4d88028"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-local_ai",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-1c103ff52244",
+      "E-5c289ff39ad9",
+      "E-e204ff635529"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-maintenance",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-bc4bfee4686a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-maintenance",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-a42d06544e67"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-news",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-73865ca7891d",
+      "E-db63b9421615"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-news",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-3e5b459c5d3e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-06a03f4a027c",
+      "E-2302ddf86c22"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-6fbacc9d4e43",
+      "E-7862dafc4312",
+      "E-ae67190331a0",
+      "E-e1cc350c91b3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-8b2d5ec82ede"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-4132df5f9e0f",
+      "E-6a68e92845b6",
+      "E-7ef257c32c39"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-4b7971a36a99",
+      "E-5e9388f36cca",
+      "E-630923d77f2f",
+      "E-da740b324de3",
+      "E-f82b85a5881f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-notifications",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-273bd50f5764",
+      "E-4e55b710649e",
+      "E-c7ce63462da9",
+      "E-d5b960d36784"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-onboarding",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-3c915accc1db",
+      "E-6c56f60a82a0",
+      "E-986f92dfeb88"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-237eb21e8432",
+      "E-8e62e4f7af10"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-36c28b682820",
+      "E-40185d6ae825",
+      "E-48b907a7cfaa",
+      "E-76c58c9e2eb1",
+      "E-b4a03abf9cbe"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-entitlements",
+    "evidence": [
+      "E-5d4325d16b94"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-47af20147b82",
+      "E-6cf958a2d150",
+      "E-d7cd67565a77"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-15a5b60909b0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-outlook_email",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-080122a413be",
+      "E-5076f52fdb94",
+      "E-8da66c59f5c2",
+      "E-96cf284593db",
+      "E-d1f8092d2be9",
+      "E-e8d61de14361"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-audit",
+    "evidence": [
+      "E-b77ba6673b47"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-client_portal",
+    "evidence": [
+      "E-a95338a15fc9"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-0bb78a8885f8",
+      "E-706b818a8926"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-complaints",
+    "evidence": [
+      "E-0ccc259899a3",
+      "E-1b9c64d28d0a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-7d7bfbbc72da",
+      "E-a8f7b8c747c9"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-1923e36b6131"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-customer_structure",
+    "evidence": [
+      "E-107df049c445"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-customer_success",
+    "evidence": [
+      "E-2b63fd068b67"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-dashboards",
+    "evidence": [
+      "E-594e5a57b838",
+      "E-d1fb91d8389f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-entitlements",
+    "evidence": [
+      "E-e13f72c674d8"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-00e2ab7c0e39"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-finance",
+    "evidence": [
+      "E-053152056e0a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-home",
+    "evidence": [
+      "E-506f50137d79"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1db3ec158751",
+      "E-6bf92b72961d",
+      "E-91aeb23f9767",
+      "E-d6874355c2f4",
+      "E-e181bbfa59ee"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-imports",
+    "evidence": [
+      "E-8f61898e7e25"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-integrations",
+    "evidence": [
+      "E-09202eab2c59",
+      "E-decbca5aba57"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-faaf2caa46f1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-bdbc8955efe3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-kpis",
+    "evidence": [
+      "E-6c27185e6f36"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-local_ai",
+    "evidence": [
+      "E-8a199d710abd"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-maintenance",
+    "evidence": [
+      "E-330983f4bc15",
+      "E-5d3c4dd9098d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-news",
+    "evidence": [
+      "E-0f17c3667529"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-05a11d03238a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-onboarding",
+    "evidence": [
+      "E-dad97e04c63d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-outlook_email",
+    "evidence": [
+      "E-1d1dca83e2e1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-pre_tickets",
+    "evidence": [
+      "E-9e8370b5cd05"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-project_handovers",
+    "evidence": [
+      "E-3bb00b88034f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-projects",
+    "evidence": [
+      "E-7a6811859439",
+      "E-8e2f3a89ff43",
+      "E-b344704875fb",
+      "E-d837255db005",
+      "E-d9e72157e5d7",
+      "E-ef8e9a4d815d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-reports",
+    "evidence": [
+      "E-3f7e65f83983",
+      "E-b1210084c9f2",
+      "E-d95fe9b3425b",
+      "E-e184fe8b2232",
+      "E-ed2a3a482720"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-service_checklists",
+    "evidence": [
+      "E-45f1985d289c",
+      "E-8b03cf1c3193"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-3ce8fd511d31"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-0ef3b7ad5bc9"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-ticket_flags",
+    "evidence": [
+      "E-cf7104d42d36"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-ticket_reports",
+    "evidence": [
+      "E-0637beac7965",
+      "E-409660d5752c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-236469e717a7",
+      "E-6944d3f31a02",
+      "E-778d29c9f87a",
+      "E-baf938495a3e",
+      "E-d73347e81191",
+      "E-d96d021537b7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-2430bb2783d5",
+      "E-2916796ed72a",
+      "E-32ded8d3bd4b",
+      "E-46ad30e72355",
+      "E-484a019c430d",
+      "E-5165d17d3c8a",
+      "E-592132b740ff",
+      "E-5b4b0397ee97",
+      "E-7e91246c07af",
+      "E-91301088c141",
+      "E-c02dd177ed42",
+      "E-cbd1e5e53a09",
+      "E-f8f937d9c4ab"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-5f6ebd77f04a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-platform",
+    "target": "MOD-work_assignments",
+    "evidence": [
+      "E-473486f4bf5b",
+      "E-ecb37f9fd602"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-pre_tickets",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-80c30f848680"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-pre_tickets",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-479824383ce0",
+      "E-efbe55cb172e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-pre_tickets",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-54f80cec8b7b",
+      "E-b43c5f000b37"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-pre_tickets",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-4ae277f9dfd7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-pre_tickets",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-46cd03a0b361",
+      "E-b5980ac33441",
+      "E-d5479cb4ad6f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-project_handovers",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-b2c70cb38c19",
+      "E-ca7cbc9b31ff"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-project_handovers",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-18142c09dcea"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-project_handovers",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-01cce32a4b2a",
+      "E-97429a209437"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-project_handovers",
+    "target": "MOD-projects",
+    "evidence": [
+      "E-e15c34420876",
+      "E-e901c1bcbf87"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-2e9efd2916ef",
+      "E-6ade127def23",
+      "E-a0bbbbc6078e",
+      "E-d3034831af1b",
+      "E-e00d5c3b1cd5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-012e868e5651",
+      "E-0daffc445112",
+      "E-0e0f321c7151",
+      "E-89c756a5bcaa",
+      "E-9446c0ad3873",
+      "E-ba523c77286c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-customer_structure",
+    "evidence": [
+      "E-8e6cd6848449"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-12efef566c82",
+      "E-33f8deef6e9d",
+      "E-3503c9ec5721",
+      "E-3a498012d110",
+      "E-3f2060308719",
+      "E-5cbc3ebe622b",
+      "E-691531196d0a",
+      "E-812abed84b33",
+      "E-a57b37f5ca27",
+      "E-a6035c1ad1a2",
+      "E-c4806513352e",
+      "E-ccb7d378dacf",
+      "E-d986084fffa1",
+      "E-e6e0987ba56d",
+      "E-f20d3f36449c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-0fae86c8cb09",
+      "E-49d0a9b57390",
+      "E-fd34cb6586ec"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-project_handovers",
+    "evidence": [
+      "E-fd9a29f96e25"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-projects",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-0bb4d8418407",
+      "E-43df392db057",
+      "E-87d1829b7278"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-client_portal",
+    "evidence": [
+      "E-0d713a3942d0",
+      "E-8041f6e314e7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-16f1e61685db",
+      "E-264a4fe71a8f",
+      "E-8574a56ca9ab",
+      "E-87209b2e3255",
+      "E-b58adf663b20",
+      "E-cf0118bd33d4",
+      "E-e7ccbf2b1d14",
+      "E-f5a06bb0a60d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-36cf1161872a",
+      "E-a3ce54ce40af",
+      "E-bf41831263ff",
+      "E-db60babe5fa6"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-dashboards",
+    "evidence": [
+      "E-23516a34afac",
+      "E-ecea5ed7cb34"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-0098689892a9",
+      "E-11b3164f10c9",
+      "E-31c3bd23e52e",
+      "E-3ae91e7efa9a",
+      "E-7fbed794f9d4",
+      "E-9648b41c7590",
+      "E-a0870daa48a1",
+      "E-b77ddcb7f1c3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-870cfb74a448",
+      "E-da7205be7241"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-project_handovers",
+    "evidence": [
+      "E-4ab62c12620a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-service_checklists",
+    "evidence": [
+      "E-d868cfc9ba24"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-324561c24c40",
+      "E-66b8a090f020"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-2a967b9b2686"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-sla",
+    "evidence": [
+      "E-406675fcc271",
+      "E-8b8886c32c30",
+      "E-b906d8493790"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-272e46975bcd",
+      "E-6125fab5533d",
+      "E-6d0544bd396c",
+      "E-a53c9a87ef0f",
+      "E-b6c7355e4d8f",
+      "E-e2574f3ad66b",
+      "E-e51c62f799f2",
+      "E-faede2928e8c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-0829cd93b55b",
+      "E-160d1253fcc7"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-reports",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-1d3344ad27d5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_checklists",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-7997fc8b76bd"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_checklists",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-37023e640c1a",
+      "E-3ec40be9d18e"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_checklists",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-6247ca748ae0"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_checklists",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-349cc7baa176",
+      "E-f1167afc1496"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-b1aa138e1f27"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-295b320f5a8e",
+      "E-5e6f05707b70",
+      "E-c341f39ca1d2",
+      "E-de597fa091fe"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-cdf855cddcee"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-38355052287f",
+      "E-87e8e8d3ecc1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-ticket_flags",
+    "evidence": [
+      "E-4915facb5a1b"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-4e7a48c3bd19",
+      "E-617ebcddb098",
+      "E-6df8a28bea54",
+      "E-83ae50593e44",
+      "E-9656058ad9f6",
+      "E-bd5dc27dc3b1",
+      "E-e79a18f16113",
+      "E-ed84657c593d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-service_management",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-91f6b2c74bff"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-shifts",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-11bdf7fcdbf6",
+      "E-4e6d6e121d0a",
+      "E-4faa6226294c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-shifts",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1696f6068980",
+      "E-1e54e4886ee7",
+      "E-2913b3823d97",
+      "E-3007bd37c973",
+      "E-6ef2465c40ea",
+      "E-c50666603257"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-shifts",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-02713d108afe",
+      "E-47813eda85de",
+      "E-95cfaf1bab47",
+      "E-9678db7652da"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-shifts",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-41213f465299"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-shifts",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-42cb7fdc5723",
+      "E-aa3f62052ff8",
+      "E-ac30e0fec837",
+      "E-fceb768af4dc"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-sla",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-7014ababa208"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-sla",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-2a1e64f13d1a",
+      "E-b47a9e202a71"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-sla",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-4f847f543720"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-sla",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-35b927e6f93d",
+      "E-99d5dac2cf82",
+      "E-f27cdef9a986"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_flags",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-05453570aef8",
+      "E-5956d67bf7f6",
+      "E-ccdfb56c4b71",
+      "E-f02f5004b791"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_flags",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-78aed99fb889",
+      "E-7c2f5d10a39d",
+      "E-cb9824fb9d6a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_flags",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-374354d5fa61",
+      "E-4ff4e1d1a9de",
+      "E-7224d3e3fae2",
+      "E-d515065c967f",
+      "E-defcc732871f"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_reports",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-b7c79fb417c2"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_reports",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-d4bb6dd6d2e3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-ticket_reports",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-3494a60b757a",
+      "E-b043a41b19c2"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-47852450d45c",
+      "E-505e6c750c5c",
+      "E-8f2f445e9bd1",
+      "E-a11db78e53b2",
+      "E-a4cb332bcc7f",
+      "E-a808ea7e1354",
+      "E-d21f31e783d8",
+      "E-f4faef568a59"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-complaints",
+    "evidence": [
+      "E-c72eb20de3cf"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-configuration",
+    "evidence": [
+      "E-541dd35799f0",
+      "E-606c69ce31a2",
+      "E-6b0c21b7312e",
+      "E-8f58143925c2",
+      "E-a2a846c1f5d6",
+      "E-a4a3cd2d272c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-21c4e3b9d02a",
+      "E-724d461aed2f",
+      "E-758f0c4bd264",
+      "E-7e367bded608",
+      "E-df297e2c0a25"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-entitlements",
+    "evidence": [
+      "E-7fedbfd67096"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-escalations",
+    "evidence": [
+      "E-ad2453e799f1"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-12e677de6f0f",
+      "E-1ed48fe03ee7",
+      "E-24432d52170d",
+      "E-27a2d7fa38ae",
+      "E-398127bffbb8",
+      "E-5e55c7977a79",
+      "E-6b20b1de6a7e",
+      "E-7a160335224b",
+      "E-94e0c8efb1f2",
+      "E-f2097e4a1a4c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-2ac1b5ed7734",
+      "E-525aaab73792",
+      "E-5a180171fa85",
+      "E-8521a2a3882a",
+      "E-9caaeec0bbd0",
+      "E-a66c94b05297"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-projects",
+    "evidence": [
+      "E-8ff7dbdeb95d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-5f99b3c5cf29",
+      "E-87fde424ab51"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-sla",
+    "evidence": [
+      "E-a0a3fdd24820"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-ticket_flags",
+    "evidence": [
+      "E-263490658167",
+      "E-5e4cf238a42a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-tickets",
+    "target": "MOD-uat",
+    "evidence": [
+      "E-828b6eabe730",
+      "E-db1b73921306"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-4643bda3a0f6",
+      "E-8bb32808a52c",
+      "E-ef9d8bc609ac",
+      "E-f823b78ace50"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-2f38e53b6f29"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-1a81611cb2f2",
+      "E-2b113f2a8970",
+      "E-49addbbb9ac6",
+      "E-4f3b6295c886",
+      "E-578d13e2c322",
+      "E-7ff5e139107b",
+      "E-a454be2c094c",
+      "E-a75a723cff1d",
+      "E-ae5fdcd218a3",
+      "E-d96d92f76fb4",
+      "E-df1a5d1a22c9",
+      "E-ef9f44cacaa9",
+      "E-f4536448ad92",
+      "E-fd01e479403d"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-knowledge_base",
+    "evidence": [
+      "E-78f56cf0da6c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-4e7d0b821a44",
+      "E-8eebcbec7979",
+      "E-e3db92df3fce"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-service_management",
+    "evidence": [
+      "E-65a80e0be67c"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-uat",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-303060ab4334",
+      "E-33e60aad72ad",
+      "E-38c93fd62cb1",
+      "E-3f930c99124e",
+      "E-42afaec07e4e",
+      "E-432bf3efdb0f",
+      "E-64cbbd2379e0",
+      "E-67e0150a7c5c",
+      "E-700e63d3e983",
+      "E-8927544f447d",
+      "E-a566fe894eca",
+      "E-b1ee722e094c",
+      "E-c20ebef29d8c",
+      "E-c7c99a68af45",
+      "E-d6c471266e50",
+      "E-df16e57ff193",
+      "E-efcb290e1af3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-c5f625b26edf"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-contracts",
+    "evidence": [
+      "E-33a9b6d02345"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-015ff4f79de9",
+      "E-d47fd60c671a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-b6a4bc379393"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-0ba97b45a812"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-shifts",
+    "evidence": [
+      "E-b9d75f4ddcb3"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-visits",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-8557bde4c536",
+      "E-f61c9374f5cc"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-clients",
+    "evidence": [
+      "E-45af21ec2bb5"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-iam",
+    "evidence": [
+      "E-b8fb70e83a3b",
+      "E-cc59c13bb571"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-internal_operations",
+    "evidence": [
+      "E-afec62c6b508"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-notifications",
+    "evidence": [
+      "E-3c8207183aa9"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-tickets",
+    "evidence": [
+      "E-015e21ccae66",
+      "E-246ed77f7c55",
+      "E-86619856dbdd",
+      "E-98a776701d9a"
+    ],
+    "relationship": "Python module import"
+  },
+  {
+    "source": "MOD-work_assignments",
+    "target": "MOD-visits",
+    "evidence": [
+      "E-cd5a5e13c561"
+    ],
+    "relationship": "Python module import"
+  }
+]

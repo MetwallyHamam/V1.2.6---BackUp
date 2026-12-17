@@ -18,6 +18,7 @@ from app.modules.escalations.service import evaluate_escalations
 from app.modules.notifications.email_service import process_email_outbox
 from app.modules.notifications.web_push import process_ticket_push
 from app.modules.outlook_email.scheduler import run_outlook_cycle
+from app.modules.personal_todos.reminders import queue_due_todos
 from app.modules.uat.service import queue_due_reminders
 
 logger = logging.getLogger(__name__)
@@ -241,6 +242,15 @@ def run_scheduled_cycle() -> int:
                         }
                     started = perf_counter()
                     memory_before_mb = _working_set_mb()
+                    try:
+                        with SessionLocal() as stage_db:
+                            todo_count = queue_due_todos(stage_db)
+                        created += todo_count
+                        stages["personal_todos"] = {"created": todo_count}
+                    except Exception as exc:
+                        logger.exception("Scheduled stage failed: personal to-do reminders")
+                        stage_errors.append(f"personal_todos:{type(exc).__name__}")
+                        stages["personal_todos"] = {"failed": 1}
                     try:
                         # SMTP delivery commits claim/attempt evidence before the
                         # irreversible network call.  Do not enlist those commits

@@ -75,6 +75,7 @@ import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supp
 import { CallCenterAssistant } from "./CallCenterAssistant";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { QuickActions } from "../components/QuickActions";
+import { PersonalTodos, TodoEditor } from "../components/PersonalTodos";
 import { OperationPanels } from "../components/HomeOperations";
 import { TechnicalText } from "../components/TechnicalText";
 import { playNotificationSound } from "../utils/notificationSound";
@@ -448,6 +449,8 @@ function StandardSupportWorkspace() {
     position: { top: number; left: number };
     ticket: TicketCard;
   } | null>(null);
+  const [todosOpen, setTodosOpen] = useState(false);
+  const [todoTicketId, setTodoTicketId] = useState<number | null>(null);
   const [otherActionsAnchor, setOtherActionsAnchor] =
     useState<HTMLElement | null>(null);
   const [draggedTicketId, setDraggedTicketId] = useState<number | null>(null);
@@ -2627,6 +2630,11 @@ function StandardSupportWorkspace() {
           )}
         </Stack>
       )}
+      {isAssistantApp && user?.user_type === "EMPLOYEE" && (
+        <Button variant="outlined" onClick={() => setTodosOpen(true)} sx={{ alignSelf: "flex-start" }}>
+          My To-Do
+        </Button>
+      )}
       {module === "queue" && (
         <Alert
           severity="info"
@@ -3419,6 +3427,9 @@ function StandardSupportWorkspace() {
                   defaultValue: "Open in SupportHub",
                 })}
               </Button>
+              {isAssistantApp && user?.user_type === "EMPLOYEE" && (
+                <Button onClick={() => setTodoTicketId(selectedTicket.id)}>Add to-do</Button>
+              )}
               {module === "queue" && canClaim && (
                 <Button
                   onClick={() =>
@@ -3530,6 +3541,15 @@ function StandardSupportWorkspace() {
         </Paper>
       )}
       {isAssistantApp && <QuickActions externalNavigation intakeOnly={standaloneCallCenter} />}
+      {todoTicketId !== null && (
+        <TodoEditor context={{ type: "TICKET", id: todoTicketId }} onClose={() => setTodoTicketId(null)} />
+      )}
+      {todosOpen && (
+        <Dialog open onClose={() => setTodosOpen(false)} fullWidth maxWidth="sm" aria-label="My To-Do">
+          <DialogContent><PersonalTodos /></DialogContent>
+          <DialogActions><Button onClick={() => setTodosOpen(false)}>Close</Button></DialogActions>
+        </Dialog>
+      )}
       <Menu
         anchorReference="anchorPosition"
         anchorPosition={menu?.position}

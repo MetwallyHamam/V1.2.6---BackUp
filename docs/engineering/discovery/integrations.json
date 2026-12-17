@@ -1,0 +1,56 @@
+[
+  {
+    "id": "INT-DB",
+    "name": "SQL Server",
+    "summary": "SQLAlchemy adapter through configured drivers. Backup and locking include SQL Server-specific operations.",
+    "evidence": [
+      "E-4b55a51a499f",
+      "E-49acf1c8ae37"
+    ]
+  },
+  {
+    "id": "INT-GRAPH",
+    "name": "Microsoft Graph and Outlook",
+    "summary": "Inbound mail notifications and outbound calls for message and attachment processing.",
+    "evidence": [
+      "E-18ca2889598c",
+      "E-47ad1451cc52"
+    ]
+  },
+  {
+    "id": "INT-SMTP",
+    "name": "SMTP",
+    "summary": "Mail transport settings are available. Verify host and sender behavior in authorized runtime context.",
+    "evidence": [
+      "E-12169220ce2e"
+    ]
+  },
+  {
+    "id": "INT-PUSH",
+    "name": "Web Push",
+    "summary": "Push registration routes and declared Web Push package.",
+    "evidence": [
+      "E-9f8b6a472c83",
+      "E-f4001f0ec104"
+    ]
+  },
+  {
+    "id": "INT-AI",
+    "name": "AI providers and sidecar",
+    "summary": "Main API has local AI routes. Separate provider clients implement Ollama and OpenAI integration paths.",
+    "evidence": [
+      "E-ec786f1f8a7e",
+      "E-5d2c6e407f62",
+      "E-ff311ea3c9b6"
+    ]
+  },
+  {
+    "id": "INT-VENDOR",
+    "name": "Vendor callbacks and APIs",
+    "summary": "Vendor and integration handlers expose inbound workflows. Authenticate and scope per route.",
+    "evidence": [
+      "E-46c41358b466",
+      "E-963b46b18940"
+    ]
+  }
+]

@@ -1,0 +1,934 @@
+[
+  {
+    "path": "docs/engineering/discovery/00_DISCOVERY_EXECUTIVE_SUMMARY.md",
+    "sha256": "aee70aa1c98aea7ed2efc28392f2097d3efc06ddaedbba21e3488fab920f62a5",
+    "bytes": 2102,
+    "headings": [
+      "MIHUB discovery executive summary"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/01_REPOSITORY_MAP.md",
+    "sha256": "31f64c0c17069c2af45e12d58f54cbabf5e96b84ad0f2661bc51e0dd1f64ed2e",
+    "bytes": 1704,
+    "headings": [
+      "Repository map"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/02_TECHNOLOGY_STACK.md",
+    "sha256": "6513220335e273f6b4714c941c266ad0f493068429334cab00211cee80c14f81",
+    "bytes": 5051,
+    "headings": [
+      "Technology stack"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/03_CURRENT_SYSTEM_ARCHITECTURE.md",
+    "sha256": "05afdf09399d1423f99434367f69985309d3d15fe63da5c741a6304bfeffbc7f",
+    "bytes": 1451,
+    "headings": [
+      "Current system architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/04_APPLICATION_LIFECYCLE.md",
+    "sha256": "d3847f2f7614b07cccd21b973fe9106b858a7b1cc2f0b26e1cfe93d6d85b2722",
+    "bytes": 1459,
+    "headings": [
+      "Application lifecycle"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/05_MODULE_CATALOG.md",
+    "sha256": "e2466cb28a877698ae98ff602bbfecd1d5f9f7a5ab53e32a2702f5e9b93d65af",
+    "bytes": 4317,
+    "headings": [
+      "Module catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/06_FEATURE_CATALOG.md",
+    "sha256": "be186cb7ad9c0bc431623ebffeba25f88b58c1ba1517d47a81bee3e1bcc44c57",
+    "bytes": 474,
+    "headings": [
+      "Feature catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/07_BUSINESS_WORKFLOW_CATALOG.md",
+    "sha256": "71539ca9f91b96d20d527e1d3a267841af20c3ce20c2374d33079c44459e9c2c",
+    "bytes": 5149,
+    "headings": [
+      "Business workflow catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/08_BUSINESS_RULES_CATALOG.md",
+    "sha256": "0d57c42eab6b23ac5bcee7808f10a46e8d99a8bfb353220999de5a4495dea070",
+    "bytes": 1896,
+    "headings": [
+      "Business rules catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/09_STATE_TRANSITION_CATALOG.md",
+    "sha256": "8ccce90ede9d6dac42687244c853476ecc8dc56af7c943bf930bb6b18fd0068b",
+    "bytes": 1469,
+    "headings": [
+      "State transition catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/10_FRONTEND_ARCHITECTURE.md",
+    "sha256": "84901cec08d1e4e0c3ec1c8bec77d1ca2d87011d84c6b81bd5a12a2e677be90c",
+    "bytes": 1642,
+    "headings": [
+      "Frontend architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/11_BACKEND_ARCHITECTURE.md",
+    "sha256": "4d319579f47c10962cfdb023f99af70ff399ec8c29c1bb0bf71bd5ad63f61912",
+    "bytes": 944,
+    "headings": [
+      "Backend architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/12_API_CATALOG.md",
+    "sha256": "fa0d9a1d43478759feb9177bb9bda0c12b4f3e57b4c4d0ed6f6637df26a8d3a4",
+    "bytes": 1889,
+    "headings": [
+      "API catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/13_DATABASE_CATALOG.md",
+    "sha256": "10f09c550026fd7cd91bb45a3e4534894ae03c1ba2b31cd2cb900c9f7d3b1744",
+    "bytes": 841,
+    "headings": [
+      "Database catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/14_DATABASE_ERD.md",
+    "sha256": "0a04abfe6d571f35a6c3c66a39ebb262a7f8834865c8de7fccd4306176c40aa9",
+    "bytes": 1026,
+    "headings": [
+      "Database ERD"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/15_DATA_FLOW_ARCHITECTURE.md",
+    "sha256": "660cb14fb992d1817b8ab29f2ff7a5fb17a14a718a6840ca6bd2e49f844f7e38",
+    "bytes": 1656,
+    "headings": [
+      "Data flow architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/16_AUTHENTICATION_ARCHITECTURE.md",
+    "sha256": "935e2e327d6f0af8b114ec9efedd5ad2c11588b3f09f2cf69c257de8876ed93c",
+    "bytes": 1198,
+    "headings": [
+      "Authentication architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/17_PERMISSION_MATRIX.md",
+    "sha256": "084cc6f474baaf12c357857124c347255273ca9f94aa16d28809c74583cf87fb",
+    "bytes": 787,
+    "headings": [
+      "Permission matrix"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/18_SHARED_SERVICES_CATALOG.md",
+    "sha256": "df634e5d83393238a0d483ce52c8242c83e1d91e657fb61b3f8e28aee9e6fdc3",
+    "bytes": 2752,
+    "headings": [
+      "Shared services catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/19_BACKGROUND_JOBS_CATALOG.md",
+    "sha256": "277c55e88e45254a2dd6cda34347d9f3262f69f9f9e6ea8dc9274559f2d4d704",
+    "bytes": 2014,
+    "headings": [
+      "Background jobs catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/20_INTEGRATION_CATALOG.md",
+    "sha256": "e385876ad7a27137e921d1bf5b4ecaf4de6e47c10889c94ace4bb4560b7f7946",
+    "bytes": 2031,
+    "headings": [
+      "Integration catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/21_CONFIGURATION_CATALOG.md",
+    "sha256": "140215a04b51bdde43c4d0fa9e0b4e5dc02992b86685d3421d55905854ed6cf4",
+    "bytes": 1619,
+    "headings": [
+      "Configuration catalog"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/22_MODULE_DEPENDENCY_MATRIX.md",
+    "sha256": "a65b4f1143a190cf23f1a1b6a74b2cab8e37a518c0f8573fc8717244a02d6db5",
+    "bytes": 5512,
+    "headings": [
+      "Module dependency matrix"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/23_COMPONENT_IMPACT_MATRIX.md",
+    "sha256": "e443a05bd0efdafd1b2883aa27f8da7025cbc02a1d4e0a030e016a4b923daf6c",
+    "bytes": 2024,
+    "headings": [
+      "Component impact matrix"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/24_DEPLOYMENT_ARCHITECTURE.md",
+    "sha256": "9ef8d1973b0b6fe89c97dd9a35ba7adad4a711daf96644202289c52dbe2f723e",
+    "bytes": 1025,
+    "headings": [
+      "Deployment architecture"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/25_RUNTIME_DEPENDENCIES.md",
+    "sha256": "2b26b4b46ed2eb54471c8e76b20ab44a11f3ce5fba1b989baa38c2eeccf19386",
+    "bytes": 900,
+    "headings": [
+      "Runtime dependencies"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/26_EXISTING_ENGINEERING_CAPABILITIES.md",
+    "sha256": "6749372aeb53ea1d9ff7984f3e17d81116acc2d24a571a9e3840e6fb3d47fbb1",
+    "bytes": 2056,
+    "headings": [
+      "Existing engineering capabilities"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/27_LEGACY_AND_DUPLICATED_IMPLEMENTATIONS.md",
+    "sha256": "3db38006603f1c866a95888e316fe6299fa367485535d709d7eb13dd4fb514e5",
+    "bytes": 1365,
+    "headings": [
+      "Legacy and duplicated implementations"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/28_DISCOVERY_LIMITATIONS.md",
+    "sha256": "99517b9710d2f81eb63ea8bb6a1acd06e95a6fdf2020fe4d24ffca03a096822f",
+    "bytes": 1304,
+    "headings": [
+      "Discovery limitations and completion gates"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/29_UNRESOLVED_QUESTIONS.md",
+    "sha256": "0ce90ecc0a2fa36b7eafc102866665f05bef26d7402689d656fc405fa2d08116",
+    "bytes": 1392,
+    "headings": [
+      "Unresolved questions register"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/30_RUNTIME_DISCOVERY_PLAN.md",
+    "sha256": "6e421179d1598dd192796765df1b844c60ebadb61bd76adc6248e7ff085f356e",
+    "bytes": 1165,
+    "headings": [
+      "Runtime discovery plan"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/31_SYSTEM_KNOWLEDGE_BASE.md",
+    "sha256": "2e775b4244ca746ac18d4a56605d2e4538e9a56b947e1ada350ea64cbcc84a17",
+    "bytes": 961,
+    "headings": [
+      "System knowledge base"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/32_SYSTEM_SPECIFIC_AUDIT_SCOPE.md",
+    "sha256": "59a4ee570cac147a235bf9eb80a3ca96f370c70e7ecad16b77398cf6a6849128",
+    "bytes": 2933,
+    "headings": [
+      "System-specific engineering audit scope"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/background_jobs.json",
+    "sha256": "946a3c4ac98a3cc632b925a036def6c5893dbc09704756ae18278b6109e65abf",
+    "bytes": 1678,
+    "top_level_entries": 7
+  },
+  {
+    "path": "docs/engineering/discovery/business_rules.json",
+    "sha256": "7be5abcf3b7e5f5fd245acdc436391dfde9b17d73ca07fb99dceb7f565fb1782",
+    "bytes": 1606,
+    "top_level_entries": 6
+  },
+  {
+    "path": "docs/engineering/discovery/database_entities.json",
+    "sha256": "13c98092a5ba14da39a38b0f6a3acb9691c89cbc2620851bddc34f82726b8f4a",
+    "bytes": 1347179,
+    "top_level_entries": 3
+  },
+  {
+    "path": "docs/engineering/discovery/dependencies.json",
+    "sha256": "b31b5ca6cd099bc9a781db2ad2302eef179e5802e8191adaf831eb24e640adf1",
+    "bytes": 56368,
+    "top_level_entries": 279
+  },
+  {
+    "path": "docs/engineering/discovery/discovery_progress.json",
+    "sha256": "37039b9fa90ec1e34f5bd8705888d09bc5ee98b29b3c56ce05be775398c15d0f",
+    "bytes": 60840,
+    "top_level_entries": 15
+  },
+  {
+    "path": "docs/engineering/discovery/endpoints.json",
+    "sha256": "5b6ddaa87fe4f2fbc35056b75f54cf9d9b1966b5a6545c50ee6d94ad8a7b6ed2",
+    "bytes": 1749100,
+    "top_level_entries": 1171
+  },
+  {
+    "path": "docs/engineering/discovery/engineering_capabilities.json",
+    "sha256": "b16f338913d2a88fa807d95866476659e1860de0f178a2a3d3a8696caa17c671",
+    "bytes": 1654,
+    "top_level_entries": 7
+  },
+  {
+    "path": "docs/engineering/discovery/evidence_registry.json",
+    "sha256": "03f7ca871515a2f9feaec4865c36de3a87111ab9ca3ff66b24a768e820cc8492",
+    "bytes": 2113655,
+    "top_level_entries": 8764
+  },
+  {
+    "path": "docs/engineering/discovery/features.json",
+    "sha256": "a73f4d3f463017fd93982a89462fa0127ee7ef92836512842b949efbd505673e",
+    "bytes": 358325,
+    "top_level_entries": 1171
+  },
+  {
+    "path": "docs/engineering/discovery/frontend_inventory.json",
+    "sha256": "7ce4ac5f2c6c1a5ed466e1d74e863dd9146a6357ee49d2595ec661daf57e7000",
+    "bytes": 286224,
+    "top_level_entries": 6
+  },
+  {
+    "path": "docs/engineering/discovery/integrations.json",
+    "sha256": "2cf2c7484e47e6397d2005db423da954b32f63dc4e30b93877991a5a1c778ec6",
+    "bytes": 1516,
+    "top_level_entries": 6
+  },
+  {
+    "path": "docs/engineering/discovery/inventory_validation.json",
+    "sha256": "e9bdad923541d702c5ca10c5f14d95bcb46eaa220c9fcba37f45292bc819e7c3",
+    "bytes": 565,
+    "top_level_entries": 8
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-audit.md",
+    "sha256": "25580987ef9855d6abfb72c19d6cb497943bc80d0c212c7a1d1a8e919928f647",
+    "bytes": 1272,
+    "headings": [
+      "Audit",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-client_portal.md",
+    "sha256": "c4a0a79a7a95b83cdd05e917c3a89ea78378082f8e0b23937fc6e3a7640f22e3",
+    "bytes": 6766,
+    "headings": [
+      "Client Portal",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-clients.md",
+    "sha256": "ec04e41797d39f298a3899e3d496aa0163168bb04375924652b6af7481414454",
+    "bytes": 30538,
+    "headings": [
+      "Clients",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-complaints.md",
+    "sha256": "b1b785f7f13593aa7704773d43cfab7e44e60c04fde8576aa52547d3109457ee",
+    "bytes": 5322,
+    "headings": [
+      "Complaints",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-configuration.md",
+    "sha256": "670c8b7ab36a400c0fd90b89788d4d536fdf5163934d027d90d607eeee1fac8a",
+    "bytes": 13617,
+    "headings": [
+      "Configuration",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-contacts.md",
+    "sha256": "7ba77da74d97f429600dfbee137c4b771e3999e1a104049a3a4ba098fe30d0e4",
+    "bytes": 1153,
+    "headings": [
+      "Contacts",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-contracts.md",
+    "sha256": "ec8806f6c574a5514397939d25af2d8695b6557e4359eb408a1cc44971de69ee",
+    "bytes": 30707,
+    "headings": [
+      "Contracts",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-customer_structure.md",
+    "sha256": "eab0b701df1b8b6df0392dba2498b9cb3d9d6716d293a57b917a83b51b38810d",
+    "bytes": 4141,
+    "headings": [
+      "Customer Structure",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-customer_success.md",
+    "sha256": "f14aee2a60b1e83a03a2b27308b94fc95b865a12c9631b7e8b8d8418b1a1d810",
+    "bytes": 1917,
+    "headings": [
+      "Customer Success",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-dashboards.md",
+    "sha256": "3975efc129b91a2ca4167d10a9e5aef86d92ecb8e2cc51cbaae12b8ad9bbbe45",
+    "bytes": 12299,
+    "headings": [
+      "Dashboards",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-entitlements.md",
+    "sha256": "8b143bc852e329951108a91b8fd9f4361b0a56c24dee1ad8187fe09de030670e",
+    "bytes": 5160,
+    "headings": [
+      "Entitlements",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-escalations.md",
+    "sha256": "eb5e0bc5c1f8ddbf418d969ae3969fcd2e30273336ac7d6fa655fa1ffcfea6ee",
+    "bytes": 2380,
+    "headings": [
+      "Escalations",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-finance.md",
+    "sha256": "1143d3dc2ea92d483d053110091f1b3d22a05b46f6993d51bfbb081ae973a2e9",
+    "bytes": 10652,
+    "headings": [
+      "Finance",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-home.md",
+    "sha256": "3d663eadd1530e4b9ba7df0e7b0527914a34bf50fdf5b159c2b9db2216930fbd",
+    "bytes": 3019,
+    "headings": [
+      "Home",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-iam.md",
+    "sha256": "176ee80c6ce63199f39a55b43f0f9dca84fe98eec408059f4793ceea71a54450",
+    "bytes": 20566,
+    "headings": [
+      "Iam",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-imports.md",
+    "sha256": "89a3f109e13f21ac8a344ef183ae6e2f144891ceb59a5937cac83a416b8b248e",
+    "bytes": 3539,
+    "headings": [
+      "Imports",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-integrations.md",
+    "sha256": "9862240fe593350c489a24ac8dd58307be107bebebe513da64eb7cd5f0c755dc",
+    "bytes": 8325,
+    "headings": [
+      "Integrations",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-internal_operations.md",
+    "sha256": "5954544fa30c19110677d98869defafddc84d7a0e9ccd96f5d564c160772e05e",
+    "bytes": 9864,
+    "headings": [
+      "Internal Operations",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-knowledge_base.md",
+    "sha256": "3954e8c0843a4f1f4da233bc980d9c6f9c0c5c7dab9f8a573aae4d1df7b93c29",
+    "bytes": 9194,
+    "headings": [
+      "Knowledge Base",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-kpis.md",
+    "sha256": "fc0000b6e37634f3ed2d88e9c8f149b7f0b9bff5f7cce4d3d09c99170832d7d3",
+    "bytes": 5662,
+    "headings": [
+      "Kpis",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-local_ai.md",
+    "sha256": "6fc31797149ddee8bf24f04f5f8127ee31aff33825045f375d96b23bc9456cc9",
+    "bytes": 1997,
+    "headings": [
+      "Local Ai",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-local_ai_sidecar.md",
+    "sha256": "73833de65b99c2e60d42acfe6038668d68f6b45637b2ebf244e8e8a40799377c",
+    "bytes": 2454,
+    "headings": [
+      "Local Ai Sidecar",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Independently registered sidecar routes",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-maintenance.md",
+    "sha256": "b3603ed548fd7cb07496992ce596ac59ce932199e8d5ba84d7b446f37cbca75d",
+    "bytes": 3003,
+    "headings": [
+      "Maintenance",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-news.md",
+    "sha256": "1d5f40040834efb5a0ea207ab08055511f30eaecd9f9727b63466274ff4340d3",
+    "bytes": 4917,
+    "headings": [
+      "News",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-notifications.md",
+    "sha256": "a2dcd1af555b8cbd4198d9421e206d28c449e9647b1f3746f781532d4ec7754c",
+    "bytes": 10714,
+    "headings": [
+      "Notifications",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-onboarding.md",
+    "sha256": "29f56b90b73cb449a56dda55b5967d61a9fa67883869a46008b0657e416511df",
+    "bytes": 10136,
+    "headings": [
+      "Onboarding",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-outlook_email.md",
+    "sha256": "8d7a7c75948c06d54dd68f57bec2eb4f43f2cc1487b6b8814c44e0fc65aaac8c",
+    "bytes": 6667,
+    "headings": [
+      "Outlook Email",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-platform.md",
+    "sha256": "f904cc6129f60929c33eb93d8b0b95885c51d2bbaad4c5e59f6ed986f1d76fcb",
+    "bytes": 2714,
+    "headings": [
+      "Platform",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-pre_tickets.md",
+    "sha256": "2de82182ffbb9c8fb35821f0ff7f2e6ac8eb8bf234f32510fdb28fc0601f9c59",
+    "bytes": 5563,
+    "headings": [
+      "Pre Tickets",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-project_handovers.md",
+    "sha256": "128e1ccf0b6c95aa50ade1f2f572a6271638bc7d6b77daa0e4b8880a82079563",
+    "bytes": 8958,
+    "headings": [
+      "Project Handovers",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-projects.md",
+    "sha256": "33683eb2713680dbee0a359d6897a08e6b4aacb12cd8e8b4fa09cfe54d6f6f8b",
+    "bytes": 36875,
+    "headings": [
+      "Projects",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-reports.md",
+    "sha256": "4664f1c73dfefe70fa6106f5a38523dfbf5106d637fa8bead4973c8dde1a3da2",
+    "bytes": 8121,
+    "headings": [
+      "Reports",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-service_checklists.md",
+    "sha256": "702fbfe24289cb0ee5b7ceb975eecd217af44e6ae0721d294af46781164780f6",
+    "bytes": 15458,
+    "headings": [
+      "Service Checklists",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-service_management.md",
+    "sha256": "a361045a81fa285f0fab2f7b0c0367a524d403b7ce3ca59799c46d9325437f1f",
+    "bytes": 22831,
+    "headings": [
+      "Service Management",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-shifts.md",
+    "sha256": "7e77e1b837cef0e4cb29c052b9af020c1c2c23d22ff4e6ff7024987407c25576",
+    "bytes": 15739,
+    "headings": [
+      "Shifts",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-sla.md",
+    "sha256": "5f12783b59edd79c998a1303275614c444b6fe920720f59328066c128a24f57c",
+    "bytes": 1276,
+    "headings": [
+      "Sla",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-ticket_flags.md",
+    "sha256": "4503039d1d36237ddb7b05531e4fb58499de88929d8b2a07d5b6aef4a2817dbc",
+    "bytes": 3040,
+    "headings": [
+      "Ticket Flags",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-ticket_reports.md",
+    "sha256": "663b779d918e39f2e0c5dd2d0c69a5f8a55e4c3825a9a7cbfa07d561b56624e6",
+    "bytes": 4883,
+    "headings": [
+      "Ticket Reports",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-tickets.md",
+    "sha256": "dd5c78d4dc18c0ad47c2c026a2333ffcef019bbcb6bd012a0ff9a8ce1575453e",
+    "bytes": 31771,
+    "headings": [
+      "Tickets",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-uat.md",
+    "sha256": "d7a33ce34c4702fde1dd0c4a37fb678df7150640e287157ba39f7f0733d62ff6",
+    "bytes": 32882,
+    "headings": [
+      "Uat",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-users.md",
+    "sha256": "d79dfa0b2d9b06da02a7b9d78250d7c2572703bb84223d94f6f933f69906da63",
+    "bytes": 1193,
+    "headings": [
+      "Users",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-visits.md",
+    "sha256": "bce54ab812337f13d2b38957631a089957d3b0d179229c31b96eda89b0fd30d3",
+    "bytes": 10129,
+    "headings": [
+      "Visits",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules/MOD-work_assignments.md",
+    "sha256": "34116a87362bc8d236d8cee1dcf96532ae3bfd55c2eb9c2112b6616126b4b5bc",
+    "bytes": 6223,
+    "headings": [
+      "Work Assignments",
+      "Entry points and features",
+      "Data ownership and dependencies",
+      "Source index",
+      "Cross-references",
+      "Mapped table sources"
+    ]
+  },
+  {
+    "path": "docs/engineering/discovery/modules.json",
+    "sha256": "276a28b7d03f9b207d2f1fc4d17820978d95cff03134f13c483f2bd50adb68b8",
+    "bytes": 89131,
+    "top_level_entries": 43
+  },
+  {
+    "path": "docs/engineering/discovery/permissions.json",
+    "sha256": "c2e63ca349b46b4543099d36730cf4c089d24773fccd6a1f6aab02e2c513e278",
+    "bytes": 202221,
+    "top_level_entries": 3
+  },
+  {
+    "path": "docs/engineering/discovery/repository_inventory.json",
+    "sha256": "1f3ef93ae6a158c32614357597964351aa2198a1b0d2bfc38cf2e9b330533ee5",
+    "bytes": 205506,
+    "top_level_entries": 8
+  },
+  {
+    "path": "docs/engineering/discovery/runtime_metadata_queries.sql",
+    "sha256": "c213777456807e9ce28529e403e1237f5934f3fc6a3790dacd40803e37afea9d",
+    "bytes": 1172,
+    "statements_indexed": 15
+  },
+  {
+    "path": "docs/engineering/discovery/shared_services.json",
+    "sha256": "b23d1b32a36a8345f086206bc83d6071a02b121f9fbfba14b5dfecd1c14b8f2e",
+    "bytes": 2441,
+    "top_level_entries": 12
+  },
+  {
+    "path": "docs/engineering/discovery/state_transitions.json",
+    "sha256": "3851604001121dd8f43b803bbed7eb8dc8fa1747bd3f8fa691bb84183eb2f320",
+    "bytes": 28450,
+    "top_level_entries": 162
+  },
+  {
+    "path": "docs/engineering/discovery/summary_counts.json",
+    "sha256": "5f0fffae60d81c1fca1e61188e2ceabb362e49daac0d909bc22331d91aacc38e",
+    "bytes": 506,
+    "top_level_entries": 13
+  },
+  {
+    "path": "docs/engineering/discovery/workflows.json",
+    "sha256": "d927121dcd82ee327e05b36b60950de025a9c24afd0a949e452c29a9d38b5aa0",
+    "bytes": 3621,
+    "top_level_entries": 11
+  }
+]

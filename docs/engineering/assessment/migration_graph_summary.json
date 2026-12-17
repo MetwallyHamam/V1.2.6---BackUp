@@ -1,0 +1,10 @@
+{
+  "migration_files": 317,
+  "literal_revision_count": 317,
+  "heads": [
+    "0317_checklist_execution_draft"
+  ],
+  "unresolved_parent_literals": [],
+  "duplicates": [],
+  "scope": "Static literal declarations only. Does not verify deployed history or executing upgrades."
+}

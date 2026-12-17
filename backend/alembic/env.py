@@ -22,6 +22,8 @@ from app.modules.notifications import models as notification_models  # noqa: F40
 from app.modules.outlook_email import models as outlook_email_models  # noqa: F401
 from app.modules.pre_tickets import models as pre_ticket_models  # noqa: F401
 from app.modules.project_handovers import models as project_handover_models  # noqa: F401
+from app.modules.personal_notes import models as personal_note_models  # noqa: F401
+from app.modules.personal_todos import models as personal_todo_models  # noqa: F401
 from app.modules.projects import models as project_models  # noqa: F401
 from app.modules.service_checklists import models as service_checklist_models  # noqa: F401
 from app.modules.service_management import models as service_management_models  # noqa: F401

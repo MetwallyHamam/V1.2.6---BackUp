@@ -1,0 +1,10 @@
+# Integration catalog
+
+| ID | Implementation | Evidence |
+| --- | --- | --- |
+| INT-DB | SQL Server. SQLAlchemy adapter through configured drivers. Backup and locking include SQL Server-specific operations. | [backend/app/db/session.py:1](../../../backend/app/db/session.py#L1) [backend/pyproject.toml:15](../../../backend/pyproject.toml#L15) |
+| INT-GRAPH | Microsoft Graph and Outlook. Inbound mail notifications and outbound calls for message and attachment processing. | [backend/app/modules/outlook_email/graph_client.py:1](../../../backend/app/modules/outlook_email/graph_client.py#L1) [backend/app/modules/outlook_email/processor.py:140](../../../backend/app/modules/outlook_email/processor.py#L140) |
+| INT-SMTP | SMTP. Mail transport settings are available. Verify host and sender behavior in authorized runtime context. | [backend/app/modules/configuration/service.py:74](../../../backend/app/modules/configuration/service.py#L74) |
+| INT-PUSH | Web Push. Push registration routes and declared Web Push package. | [backend/app/modules/notifications/routes.py:40](../../../backend/app/modules/notifications/routes.py#L40) [backend/pyproject.toml:22](../../../backend/pyproject.toml#L22) |
+| INT-AI | AI providers and sidecar. Main API has local AI routes. Separate provider clients implement Ollama and OpenAI integration paths. | [backend/app/modules/local_ai/routes.py:1](../../../backend/app/modules/local_ai/routes.py#L1) [supporthub_local_ai_python/app/openai_client.py:1](../../../supporthub_local_ai_python/app/openai_client.py#L1) [supporthub_local_ai_python/app/ollama_client.py:1](../../../supporthub_local_ai_python/app/ollama_client.py#L1) |
+| INT-VENDOR | Vendor callbacks and APIs. Vendor and integration handlers expose inbound workflows. Authenticate and scope per route. | [backend/app/modules/integrations/vendor_routes.py:1](../../../backend/app/modules/integrations/vendor_routes.py#L1) [backend/app/modules/integrations/routes.py:1](../../../backend/app/modules/integrations/routes.py#L1) |

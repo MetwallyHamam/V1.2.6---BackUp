@@ -1,0 +1,53 @@
+[
+  {
+    "id": "RULE-SLA",
+    "name": "Accountable SLA exclusions",
+    "summary": "Eligible pause and pending spans are merged before calculating excluded business minutes.",
+    "evidence": [
+      "E-47235403b800"
+    ]
+  },
+  {
+    "id": "RULE-MEETINGS",
+    "name": "Client meeting hours",
+    "summary": "Completed client-linked operations contribute scheduled duration times assignee count. Meeting operations use the Meetings category.",
+    "evidence": [
+      "E-807443604ff6"
+    ]
+  },
+  {
+    "id": "RULE-APPROVAL",
+    "name": "Worklog approval",
+    "summary": "The staff and portal aggregation reads approved worklogs that overlap the report time window.",
+    "evidence": [
+      "E-c9cd519609fc"
+    ]
+  },
+  {
+    "id": "RULE-OP-SCOPE",
+    "name": "Operation scope",
+    "summary": "Resource access uses management, creator, assignment and qualifying HR branches. Transition permission is checked separately.",
+    "evidence": [
+      "E-5f469ab4d275",
+      "E-a89f9419a7b3"
+    ]
+  },
+  {
+    "id": "RULE-DB-GATE",
+    "name": "Compatibility gate",
+    "summary": "Startup can run DB checks and middleware can gate incompatible requests.",
+    "evidence": [
+      "E-1968de3b2bde",
+      "E-f6344f1379cf"
+    ]
+  },
+  {
+    "id": "RULE-RETENTION",
+    "name": "Maintenance file retention",
+    "summary": "Keeps a configured minimum and records denied deletes separately. Log cleanup preserves the current log and selects only dated error artifacts.",
+    "evidence": [
+      "E-f0c8be107771",
+      "E-0472199219e3"
+    ]
+  }
+]

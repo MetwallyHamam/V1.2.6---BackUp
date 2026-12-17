@@ -1,0 +1,103 @@
+[
+  {
+    "id": "SVC-DB",
+    "name": "Persistence",
+    "summary": "SQLAlchemy engine and request-scoped session infrastructure.",
+    "evidence": [
+      "E-3166db4a541d"
+    ]
+  },
+  {
+    "id": "SVC-CLOCK",
+    "name": "Server clock",
+    "summary": "Central timezone and time conversion helpers.",
+    "evidence": [
+      "E-f9e6944ba1fa"
+    ]
+  },
+  {
+    "id": "SVC-IAM",
+    "name": "Identity and permissions",
+    "summary": "IAM profile calculation and backend permission dependencies.",
+    "evidence": [
+      "E-26952b29071d",
+      "E-15c03824d8fd"
+    ]
+  },
+  {
+    "id": "SVC-LOG",
+    "name": "Application logging",
+    "summary": "Logging implementation with Windows process lock handling.",
+    "evidence": [
+      "E-4b0d61d12087"
+    ]
+  },
+  {
+    "id": "SVC-AUDIT",
+    "name": "Audit history",
+    "summary": "Audit ORM records and an audit API.",
+    "evidence": [
+      "E-672ce27828f1",
+      "E-a6162f618014"
+    ]
+  },
+  {
+    "id": "SVC-FILE",
+    "name": "Attachment storage",
+    "summary": "Configured roots and ticket-relative file lookup.",
+    "evidence": [
+      "E-49cf69758ee5"
+    ]
+  },
+  {
+    "id": "SVC-ERROR",
+    "name": "Error handling",
+    "summary": "Backend exception and correlation handling and browser response formatting.",
+    "evidence": [
+      "E-9e248d4b3f86",
+      "E-7f2bdd7c54ae"
+    ]
+  },
+  {
+    "id": "SVC-HOURS",
+    "name": "Working-hours aggregation",
+    "summary": "Shared reporting service used by staff and client portal.",
+    "evidence": [
+      "E-bbdb17e32757",
+      "E-a1a9ba48aa84"
+    ]
+  },
+  {
+    "id": "SVC-SLA",
+    "name": "SLA engine",
+    "summary": "Business calendars, resolution evidence and accountable minutes.",
+    "evidence": [
+      "E-b6324bca635c",
+      "E-5f4c5c3b2b71"
+    ]
+  },
+  {
+    "id": "SVC-REPORT",
+    "name": "Document reports",
+    "summary": "Organization profile document and spreadsheet generation.",
+    "evidence": [
+      "E-4067bb14bc6b"
+    ]
+  },
+  {
+    "id": "SVC-NOTIFY",
+    "name": "Notification delivery",
+    "summary": "Notification APIs and push device registration.",
+    "evidence": [
+      "E-d3f9580bdec2"
+    ]
+  },
+  {
+    "id": "SVC-MAINT",
+    "name": "Maintenance execution",
+    "summary": "Common runner for manual and scheduled jobs.",
+    "evidence": [
+      "E-50b015198cab"
+    ]
+  }
+]

@@ -5,6 +5,8 @@ import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { PersonalNotesPreview } from "../components/PersonalNotes";
+import { PersonalTodos } from "../components/PersonalTodos";
 
 type WidgetCode = "tasks" | "support" | "shifts" | "visits" | "operations" | "approvals";
 type WorkspaceItem = { id: string; label: string; path: string; item_type: "page" | "ticket" | "client" | "saved_view" | "support_tab" | "record"; visited_at?: string | null };
@@ -272,6 +274,8 @@ export function MyWorkspacePage() {
       </Grid>}
       <Grid size={{ xs: 12, lg: hidden.includes("support") ? 12 : 5 }}><Paper variant="outlined" sx={{ p: 2.25, height: "100%", borderRadius: 3 }}><Stack direction="row" gap={1} mb={2}><CalendarMonth color="primary"/><Box><Typography variant="h6" fontWeight={800}>Upcoming schedule</Typography><Typography variant="body2" color="text.secondary">Next seven days</Typography></Box></Stack>{schedule.length ? <Stack spacing={1}>{schedule.slice(0, 5).map((item, index) => <Stack key={`${item.type}:${item.start}:${index}`} direction="row" gap={1.5} alignItems="center" sx={{ p: 1.25, borderRadius: 2, bgcolor: "action.hover", borderInlineStart: `4px solid ${item.color}` }}><Box minWidth={92}><Typography variant="caption" color="text.secondary">{item.type}</Typography><Typography variant="body2" fontWeight={750}>{fmt(item.start)}</Typography></Box><Box minWidth={0}><Typography fontWeight={750} noWrap>{item.title}</Typography><Typography variant="caption" color="text.secondary" noWrap display="block">{item.detail}</Typography></Box></Stack>)}</Stack> : <Alert severity="info">Nothing is scheduled for the next seven days.</Alert>}</Paper></Grid>
     </Grid>
+    <PersonalNotesPreview />
+    <PersonalTodos followLink />
     <Box><Typography variant="h5" fontWeight={900}>My work</Typography><Typography color="text.secondary">Your assigned work and operational activity</Typography></Box>
     <Grid container spacing={2}>
       <Grid size={{ xs: 12, md: 6 }}><Widget hidden={hidden} code="tasks" icon={<AssignmentTurnedIn color="primary" />} path="/work-assignments"><Rows rows={(tasks.data ?? []).slice(0, 5).map((item) => ({ id: item.id, title: item.title, detail: `${item.priority} · ${item.status.replaceAll("_", " ")}`, date: item.due_at ?? new Date().toISOString() }))} empty="No active assigned tasks." /></Widget></Grid>

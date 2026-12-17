@@ -1,0 +1,529 @@
+[
+  {
+    "id": "ENG-01",
+    "control_id": "CTL-15A",
+    "domain": "Observability",
+    "priority": "P1",
+    "complexity": "S",
+    "estimated_person_days": "2–4",
+    "depends_on": "Approved staging and access to sanitized telemetry",
+    "modules": [
+      "MOD-platform",
+      "MOD-tickets",
+      "MOD-dashboards",
+      "MOD-maintenance"
+    ],
+    "workflow_ids": [],
+    "endpoint_ids": [
+      "API-94d160cade28",
+      "API-feea5b646d00"
+    ],
+    "existing_implementation": "Correlation and structured errors exist alongside health routes and maintenance history.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "correlation_id",
+        "line": 183,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/health.py",
+        "symbol_or_anchor": "health",
+        "line": 9,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/routes.py",
+        "symbol_or_anchor": "def list_runs",
+        "line": 54,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Baseline route latency, job age, pool waits and IIS WebSocket failures using existing telemetry first.",
+    "technical_and_business_impact": "Unrepresentative or sensitive telemetry can lead to incorrect decisions.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "EXTEND_EXISTING",
+    "proposed_solution": "Baseline ticket, dashboard, portal hours and maintenance paths using correlation IDs, IIS logs and SQL metrics. Record release and counts.",
+    "alternative": "Use full tracing later if timing cannot be attributed through existing logs and diagnostics.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Unrepresentative or sensitive telemetry can lead to incorrect decisions.",
+    "acceptance_criteria": "Collect P50/P95/P99, error rate, SQL reads and request counts over one representative peak and one quieter window. Establish the workload and approved budgets.",
+    "testing_and_runtime_verification": "Correlate synthetic requests end-to-end; capture at least two representative runs of the same workload.",
+    "rollback": "Remove targeted instrumentation or revert dashboard settings."
+  },
+  {
+    "id": "ENG-02",
+    "control_id": "CTL-11A",
+    "domain": "Security and IAM",
+    "priority": "P1",
+    "complexity": "M",
+    "estimated_person_days": "4–7",
+    "depends_on": "Approved staging with synthetic employee, client and branch accounts",
+    "modules": [
+      "MOD-iam",
+      "MOD-client_portal",
+      "MOD-tickets",
+      "MOD-uat",
+      "MOD-service_checklists"
+    ],
+    "workflow_ids": [
+      "WF-LOGIN",
+      "WF-ATTACHMENTS"
+    ],
+    "endpoint_ids": [],
+    "existing_implementation": "Effective permissions are resolved server-side and refresh tokens rotate.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def effective_permissions",
+        "line": 43,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def rotate_refresh",
+        "line": 175,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/dependencies.py",
+        "symbol_or_anchor": "def require_permission",
+        "line": 47,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Trace object authorization for portal records, attachments, public shares and admin writes using synthetic negative tests. Current evidence does not establish a bypass.",
+    "technical_and_business_impact": "Overbroad guards can block legitimate support and portal access.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "EXTEND_EXISTING",
+    "proposed_solution": "Build a scoped role/resource matrix for portal, attachments, tokenized share and admin write endpoints. Repair only confirmed enforcement gaps.",
+    "alternative": "Expand short-term endpoint restriction for a confirmed unsafe route until the narrow guard is ready.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Overbroad guards can block legitimate support and portal access.",
+    "acceptance_criteria": "All selected same-scope requests work. Cross-client, cross-branch and unauthorized admin cases are denied with no data disclosure or mutation.",
+    "testing_and_runtime_verification": "Negative and positive API contract tests with synthetic fixtures. Verify token expiration and revocation in the target workflows.",
+    "rollback": "Revert isolated change only if safe. Keep affected route restricted if an exposure is confirmed."
+  },
+  {
+    "id": "ENG-03",
+    "control_id": "CTL-13A",
+    "domain": "Background jobs",
+    "priority": "P1",
+    "complexity": "M",
+    "estimated_person_days": "4–8",
+    "depends_on": "ENG-01 and replay manual plus scheduled overlap and IIS recycle",
+    "modules": [
+      "MOD-maintenance",
+      "MOD-platform"
+    ],
+    "workflow_ids": [
+      "WF-BACKUP"
+    ],
+    "endpoint_ids": [
+      "API-de05d23ec219",
+      "API-94d160cade28"
+    ],
+    "existing_implementation": "Scheduler obtains SQL application lock and dispatches with asyncio.to_thread. Manual runner has a process-local lock.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "backend/app/modules/maintenance/scheduler.py",
+        "symbol_or_anchor": "if not acquire_scheduler_lock",
+        "line": 21,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/service.py",
+        "symbol_or_anchor": "execution_lock.acquire",
+        "line": 116,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Verify shared ownership for manual and scheduled work, heartbeat/recovery, and durable handling of IIS recycling.",
+    "technical_and_business_impact": "Backup may run twice or be skipped if claims and recovery semantics disagree.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "EXTEND_EXISTING",
+    "proposed_solution": "Use one durable run-ownership rule for scheduled and manual maintenance. Evolve the manual flow toward returning a run ID and reading persisted status. Preserve backup verification and retention warnings.",
+    "alternative": "If overlap is harmless and downtime is acceptable, retain synchronous short jobs and limit background dispatch to long backups.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Backup may run twice or be skipped if claims and recovery semantics disagree.",
+    "acceptance_criteria": "Concurrency produces one active execution for a conflicting job. Retry does not create a duplicate. Browser receives acknowledgement within 2 s in staging. Recycle leaves terminal or recoverable state.",
+    "testing_and_runtime_verification": "Exercise concurrent manual/scheduled requests, forced recycle, timeout, lock release and run-history behavior.",
+    "rollback": "Disable the new dispatch path at rollout, resolve in-flight runs, and restore the previous compatible API path."
+  },
+  {
+    "id": "ENG-04",
+    "control_id": "CTL-12B",
+    "domain": "File storage",
+    "priority": "P1",
+    "complexity": "S",
+    "estimated_person_days": "2–4",
+    "depends_on": "Authorize storage preflight and synthetic file checks",
+    "modules": [
+      "MOD-configuration",
+      "MOD-tickets"
+    ],
+    "workflow_ids": [
+      "WF-ATTACHMENTS"
+    ],
+    "endpoint_ids": [],
+    "existing_implementation": "The storage settings handler creates a directory and attempts an atomic web.config replacement.",
+    "implementation_status": "NEEDS_IMPROVEMENT",
+    "evidence": [
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "def update_storage_configuration",
+        "line": 49,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "temporary.replace",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Keep IIS config ACLs restricted. Separate storage preflight from administrator-run cutover, verify copied data and test rollback.",
+    "technical_and_business_impact": "Changing a shared root can break historic attachments or leave new writes in the wrong folder.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "proposed_solution": "Keep web.config admin-controlled. Separate folder checks from admin cutover. Verify identical file copies, applied app-pool access and old/new upload and download.",
+    "alternative": "Use a tightly scoped privileged config broker only if frequent application-managed changes are needed.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Changing a shared root can break historic attachments or leave new writes in the wrong folder.",
+    "acceptance_criteria": "Cutover succeeds using least privilege. Old and new files resolve. Failed preflight makes no configuration change.",
+    "testing_and_runtime_verification": "Test denied config write, missing or inaccessible target, new upload, existing download and rollback.",
+    "rollback": "Restore previous path and keep its file tree intact until post-cutover checks pass."
+  },
+  {
+    "id": "ENG-05",
+    "control_id": "CTL-09A",
+    "domain": "Alembic",
+    "priority": "P1",
+    "complexity": "M",
+    "estimated_person_days": "3–6",
+    "depends_on": "Approved isolated SQL Server restore target",
+    "modules": [
+      "MOD-platform",
+      "MOD-configuration",
+      "MOD-maintenance"
+    ],
+    "workflow_ids": [
+      "WF-BACKUP"
+    ],
+    "endpoint_ids": [],
+    "existing_implementation": "Repository declares compatibility revision and SQL Server CI smoke checks.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "backend/app/db/compatibility.py",
+        "symbol_or_anchor": "EXPECTED_DATABASE_REVISION",
+        "line": 8,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "sqlserver_ci_smoke.py",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Practice clean upgrade and upgrade from a supported predecessor on isolated SQL Server. Review irreversible changes and rollback.",
+    "technical_and_business_impact": "A verification-only backup is not evidence that application recovery works.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "EXTEND_EXISTING",
+    "proposed_solution": "Extend CI and release rehearsal with predecessor upgrade and isolated restore of a verified backup. Preserve compatibility gate and vendor driver choice.",
+    "alternative": "Use the existing SQL smoke pipeline plus a supervised scheduled restore drill before automating more.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "A verification-only backup is not evidence that application recovery works.",
+    "acceptance_criteria": "Fresh and predecessor upgrades reach the declared revision; smoke checks pass. A verified restore drill measures actual RTO/RPO against approved targets.",
+    "testing_and_runtime_verification": "Run a designated backup restore and two upgrade paths with synthetic or approved sanitized data. Review irreversible migrations and observe timed steps.",
+    "rollback": "Repoint app to prior compatible package or follow rehearsed restore for incompatible schema changes."
+  },
+  {
+    "id": "ENG-06",
+    "control_id": "CTL-08A",
+    "domain": "SQL Server",
+    "priority": "P1",
+    "complexity": "M",
+    "estimated_person_days": "3–6",
+    "depends_on": "ENG-01 plus isolated SQL Server with representative write load",
+    "modules": [
+      "MOD-platform",
+      "MOD-sla",
+      "MOD-client_portal",
+      "MOD-finance"
+    ],
+    "workflow_ids": [
+      "WF-SLA-PAUSE",
+      "WF-WORKLOG"
+    ],
+    "endpoint_ids": [],
+    "existing_implementation": "SQL Server can use READ UNCOMMITTED and the source setting defaults to enabled.",
+    "implementation_status": "NEEDS_IMPROVEMENT",
+    "evidence": [
+      {
+        "path": "backend/app/core/config.py",
+        "symbol_or_anchor": "database_read_uncommitted: bool = True",
+        "line": 20,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "options[\"isolation_level\"]",
+        "line": 29,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Verify the effective value and compare committed-read behavior in staging for SLA, finance and portal reports. An isolation change requires blocking and correctness results.",
+    "technical_and_business_impact": "Changing isolation may trade false totals for blocking. Current live exposure is unverified.",
+    "severity": "High potential impact, exposure unverified",
+    "expected_value": "High",
+    "recommended_action": "OPTIMIZE_EXISTING",
+    "proposed_solution": "Identify effective isolation, trace critical readers and compare committed reads with current settings. Apply the narrowest supported isolation change only if staging proves correctness and acceptable contention.",
+    "alternative": "Evaluate row-versioned committed reads only after DBA testing and database-level approval.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Changing isolation may trade false totals for blocking. Current live exposure is unverified.",
+    "acceptance_criteria": "No uncommitted or inconsistent totals appear in critical checks, and validated reader/writer latency stays within agreed budgets.",
+    "testing_and_runtime_verification": "Exercise overlapping transactions in staging, compare logical reads and waits, and reconcile staff/portal totals.",
+    "rollback": "Revert the scoped isolation option or revert the changed query. Avoid a cross-database toggle without release approval."
+  },
+  {
+    "id": "ENG-07",
+    "control_id": "CTL-08B",
+    "domain": "SQL Server",
+    "priority": "P2",
+    "complexity": "M",
+    "estimated_person_days": "3–6",
+    "depends_on": "ENG-01 and actual execution plans for the affected endpoints",
+    "modules": [
+      "MOD-tickets",
+      "MOD-dashboards",
+      "MOD-sla",
+      "MOD-clients"
+    ],
+    "workflow_ids": [
+      "WF-TICKET-INTAKE",
+      "WF-WORKLOG"
+    ],
+    "endpoint_ids": [
+      "API-feea5b646d00"
+    ],
+    "existing_implementation": "ORM, migrations and SQL scripts provide index definitions. SQL execution plans and index usage were not collected.",
+    "implementation_status": "NOT_VERIFIED",
+    "evidence": [
+      {
+        "path": "backend/alembic/versions/0317_checklist_execution_draft.py",
+        "symbol_or_anchor": "revision =",
+        "line": 7,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": "def list_tickets",
+        "line": 975,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Tune one measured query at a time. Defer concrete indexes and cursor pagination until plans support them.",
+    "technical_and_business_impact": "A query or index can improve one path at the cost of other clients or write throughput.",
+    "severity": "Medium potential impact",
+    "expected_value": "High",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "proposed_solution": "Optimize the slowest measured query using projection, predicate shape, pagination or one verified index. Analyze joins, selectivity, sort and existing indexes before creating any DDL.",
+    "alternative": "Keep current plans when measurement shows bottleneck outside SQL.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "A query or index can improve one path at the cost of other clients or write throughput.",
+    "acceptance_criteria": "One nominated query shows lower reads or latency on unchanged fixture results. Write and storage impact meet an explicit DBA budget.",
+    "testing_and_runtime_verification": "Compare actual plans and I/O before/after across large, small and skewed client fixtures. Record candidate index key, includes and overlap for approved DDL only.",
+    "rollback": "Revert query shape or remove the approved new index using the reviewed rollback."
+  },
+  {
+    "id": "ENG-08",
+    "control_id": "CTL-05A",
+    "domain": "Frontend performance",
+    "priority": "P2",
+    "complexity": "M",
+    "estimated_person_days": "3–5",
+    "depends_on": "ENG-01 browser baseline",
+    "modules": [
+      "MOD-tickets",
+      "MOD-dashboards",
+      "MOD-notifications"
+    ],
+    "workflow_ids": [],
+    "endpoint_ids": [
+      "API-feea5b646d00"
+    ],
+    "existing_implementation": "React routes already use lazy loading. Ticket lists have server-backed list operations.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "frontend/src/App.tsx",
+        "symbol_or_anchor": "lazy(",
+        "line": 31,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": ".offset(data.offset).limit(data.limit)",
+        "line": 1434,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Measure the Tickets and dashboard routes, request counts and paint/interaction before optimizing.",
+    "technical_and_business_impact": "Invalidation errors can show stale ticket, permission or client data.",
+    "severity": "Medium potential impact",
+    "expected_value": "High",
+    "recommended_action": "OPTIMIZE_EXISTING",
+    "proposed_solution": "Apply shared query invalidation and cancellation only where duplicate requests or waterfalls are observed. Profile heavy grid rendering and measure WebSocket fallback independently.",
+    "alternative": "Only virtualize when trace shows long render work; retain existing pagination otherwise.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Invalidation errors can show stale ticket, permission or client data.",
+    "acceptance_criteria": "Same filtered records/actions and authorization. Route request count, payload, render timings and freshness meet agreed baseline budgets.",
+    "testing_and_runtime_verification": "Compare cold and warm navigation, slow network, Arabic/English and scope changes. Run existing frontend regression checks.",
+    "rollback": "Revert the scoped UI changes or restore original query settings."
+  },
+  {
+    "id": "ENG-09",
+    "control_id": "CTL-18A",
+    "domain": "Workflow integrity",
+    "priority": "P2",
+    "complexity": "M",
+    "estimated_person_days": "3–6",
+    "depends_on": "ENG-02 role matrix and supported workflow fixtures",
+    "modules": [
+      "MOD-tickets",
+      "MOD-sla",
+      "MOD-clients",
+      "MOD-internal_operations"
+    ],
+    "workflow_ids": [
+      "WF-TICKET-STATUS",
+      "WF-WORKLOG",
+      "WF-OPERATION",
+      "WF-SLA-PAUSE"
+    ],
+    "endpoint_ids": [
+      "API-3ae6e55c1fa7",
+      "API-f0d96848ed76"
+    ],
+    "existing_implementation": "Distinct SLA/worklog and internal operation lifecycle logic drives staff and portal reporting.",
+    "implementation_status": "PARTIALLY_IMPLEMENTED",
+    "evidence": [
+      {
+        "path": "backend/app/modules/internal_operations/lifecycle.py",
+        "symbol_or_anchor": "def transition_operation",
+        "line": 17,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/clients/working_hours.py",
+        "symbol_or_anchor": "def working_hours_for_period",
+        "line": 53,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/sla/service.py",
+        "symbol_or_anchor": "def resolution_sla_results",
+        "line": 199,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Add regression coverage across critical writes, stale versions, duplicate submissions and visibility of resulting reports.",
+    "technical_and_business_impact": "Optimizing the wrong calculation may misstate contractual obligations or client activity.",
+    "severity": "Medium potential impact",
+    "expected_value": "High",
+    "recommended_action": "EXTEND_EXISTING",
+    "proposed_solution": "Add regression tests for approved effort, pause/resume, operation completion, stale writes and staff/portal reporting. Standardize dialog feedback on touched actions.",
+    "alternative": "Keep high-risk calculation paths stable until fixtures exist.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Optimizing the wrong calculation may misstate contractual obligations or client activity.",
+    "acceptance_criteria": "Golden cases preserve state transitions and accountable SLA results. A completed client meeting contributes exactly its configured effort once.",
+    "testing_and_runtime_verification": "Add test fixtures for calendar boundaries, assignee counts, denied actions, cancellation, duplicate submissions and audit history.",
+    "rollback": "Revert workflow code independently and preserve fixture tests documenting the expected behavior."
+  },
+  {
+    "id": "ENG-10",
+    "control_id": "CTL-17A",
+    "domain": "Local AI",
+    "priority": "P3",
+    "complexity": "S",
+    "estimated_person_days": "2–4",
+    "depends_on": "AI enabled and business owner approves tests",
+    "modules": [
+      "MOD-local_ai",
+      "MOD-local_ai_sidecar"
+    ],
+    "workflow_ids": [],
+    "endpoint_ids": [
+      "API-SIDECAR-TICKET_INTAKE-POST",
+      "API-SIDECAR-TICKET_RESOLUTION-POST"
+    ],
+    "existing_implementation": "Local AI has its own service entry point and provider clients.",
+    "implementation_status": "NOT_VERIFIED",
+    "evidence": [
+      {
+        "path": "supporthub_local_ai_python/app/main.py",
+        "symbol_or_anchor": "async def ticket_intake",
+        "line": 45,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "supporthub_local_ai_python/app/main.py",
+        "symbol_or_anchor": "async def ticket_resolution",
+        "line": 65,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ],
+    "identified_weakness_or_question": "Review deployed enablement, timeout, resource contention and minimization of customer data before any infrastructure or model changes.",
+    "technical_and_business_impact": "Provider load and data handling can affect the main app, depending on deployment.",
+    "severity": "Medium potential impact",
+    "expected_value": "Medium",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "proposed_solution": "Measure sidecar load/failure isolation, cap concurrency where justified and review outbound data boundaries.",
+    "alternative": "Defer if feature is disabled or isolated and monitored already.",
+    "why_selected": "Build on current MIHUB contracts and dependencies. Limit the change to the evidenced workflow and verify before widening it.",
+    "infrastructure": "Existing MIHUB and authorized staging unless the decision gate approves additions.",
+    "operating_cost": "Routine monitoring and verification within existing operations. Additional cost requires separate approval.",
+    "compatibility": "Preserve existing callers, routing, data semantics and permissions unless an explicit migration or compatibility contract is approved.",
+    "regression_risk": "Provider load and data handling can affect the main app, depending on deployment.",
+    "acceptance_criteria": "Normal staff and portal actions remain usable during synthetic provider unavailability. Clear timeout and sanitized failure handling are recorded.",
+    "testing_and_runtime_verification": "Stage provider throttling and failure with synthetic payloads. Measure CPU, memory and latency with and without AI workload.",
+    "rollback": "Disable the AI feature or revert scoped sidecar settings if isolation regresses."
+  }
+]

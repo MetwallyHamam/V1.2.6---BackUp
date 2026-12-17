@@ -1,0 +1,3 @@
+# Database optimization strategy
+
+Inventory actual indexes and isolation in an approved database. Rank SQL paths by execution count, P95 duration, logical reads and blocking. Begin with ticket filters, SLA batch work and client-hours aggregation only if represented in the measured top workload. Capture join, predicate and sort columns and residual filters. Consider projection and predicate rewrites first. Any index must have before/after plans, existing index overlap, key/include rationale, storage estimate, write impact and rollback evidence. No DDL is proposed at this checkpoint. [SQL diagnostics](diagnostics/sqlserver_read_only.sql).

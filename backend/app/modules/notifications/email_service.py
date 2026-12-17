@@ -17,6 +17,8 @@ from app.modules.iam.models import User
 from app.modules.notifications.email_template import branded_email_html, frontend_url
 from app.modules.notifications.models import EmailDelivery, EventOutbox, Notification
 from app.modules.notifications.ticket_creation import authorized_ticket_addresses
+from app.modules.personal_todos.models import PersonalTodo
+from app.modules.personal_todos.reminders import TODO_EMAIL_EVENT, todo_link
 from app.modules.tickets.models import Ticket
 
 EmailSender = Callable[[str, str, str], None]
@@ -70,6 +72,30 @@ def smtp_group_sender(settings: Settings) -> GroupEmailSender:
 
 
 def _recipients(db: Session, item: EventOutbox) -> list[tuple[EmailRecipient, Notification]]:
+    if item.event_type == TODO_EMAIL_EVENT:
+        payload = json.loads(item.payload_json)
+        result = db.execute(
+            select(PersonalTodo, User).join(User, User.id == PersonalTodo.owner_id).where(
+                PersonalTodo.id == int(item.aggregate_id),
+                PersonalTodo.reminder_key == payload["reminder_key"],
+                PersonalTodo.completed_at.is_(None),
+                PersonalTodo.email_reminder.is_(True),
+                User.is_active.is_(True),
+                User.user_type == "EMPLOYEE",
+            )
+        ).one_or_none()
+        if result is None or not result[1].email:
+            return []
+        todo, owner = result
+        return [(owner, Notification(
+            recipient_user_id=owner.id,
+            notification_type="PERSONAL_TODO",
+            severity="INFO",
+            title="MIHUB to-do reminder",
+            message="You have a personal reminder in MIHUB.",
+            deep_link=todo_link(todo.id),
+            deduplication_key=str(item.deduplication_key),
+        ))]
     if item.event_type == "WORK_ASSIGNMENT_EMAIL":
         payload = json.loads(item.payload_json)
         users = list(db.scalars(select(User).where(User.id.in_(payload["recipient_user_ids"]), User.is_active.in_([True]))))
@@ -430,6 +456,8 @@ def process_email_outbox(
                     body = f"{notification.message}\n\nOpen the KPI workspace:\n{link}"
                 elif item.event_type == "CONTRACT_EXPIRATION_EMAIL":
                     body = f"{notification.message}\n\nOpen the contract workspace:\n{link}"
+                elif item.event_type == TODO_EMAIL_EVENT:
+                    body = f"{notification.message}\n\nOpen My To-Do:\n{link}"
                 elif item.event_type == "WORK_ASSIGNMENT_EMAIL":
                     body = f"{notification.message}\n\nOpen the assigned task:\n{link}"
                 else:
@@ -443,7 +471,14 @@ def process_email_outbox(
             except (OSError, smtplib.SMTPException) as exc:
                 all_sent = False
                 delivery.last_error = str(exc)[:1000]
-                if delivery.attempt_count >= settings.email_max_attempts:
+                uncertain_todo_delivery = item.event_type == TODO_EMAIL_EVENT and not isinstance(
+                    exc, (smtplib.SMTPResponseException, smtplib.SMTPRecipientsRefused)
+                )
+                if uncertain_todo_delivery:
+                    delivery.status = "UNKNOWN"
+                    item.status = "UNKNOWN"
+                    counts["dead"] += 1
+                elif delivery.attempt_count >= settings.email_max_attempts:
                     delivery.status = "DEAD"
                     counts["dead"] += 1
                 else:
@@ -453,7 +488,8 @@ def process_email_outbox(
                     counts["retried"] += 1
             db.add(delivery)
         item.attempt_count += 1
-        item.status = "SENT" if all_sent else ("RETRY" if any_retry else "DEAD")
+        if item.status != "UNKNOWN":
+            item.status = "SENT" if all_sent else ("RETRY" if any_retry else "DEAD")
         item.next_attempt_at = now + timedelta(minutes=2**item.attempt_count) if any_retry else None
         errors = "; ".join(
             value

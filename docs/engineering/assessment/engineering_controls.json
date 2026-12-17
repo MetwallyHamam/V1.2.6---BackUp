@@ -1,0 +1,598 @@
+[
+  {
+    "id": "CTL-05A",
+    "domain": "Frontend performance",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "OPTIMIZE_EXISTING",
+    "existing_implementation": "React routes already use lazy loading. Ticket lists have server-backed list operations.",
+    "fit_decision": "Measure the Tickets and dashboard routes, request counts and paint/interaction before optimizing.",
+    "evidence": [
+      {
+        "path": "frontend/src/App.tsx",
+        "symbol_or_anchor": "lazy(",
+        "line": 31,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": ".offset(data.offset).limit(data.limit)",
+        "line": 1434,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-05B",
+    "domain": "Frontend performance",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "Notifications use WebSockets with a recovery poll and lifecycle cleanup.",
+    "fit_decision": "Verify upgrade success, reconnection behavior and polling in IIS. Use shared client behavior for measured duplicate requests.",
+    "evidence": [
+      {
+        "path": "frontend/src/layouts/AppLayout.tsx",
+        "symbol_or_anchor": "WebSocket updates are primary",
+        "line": 250,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/src/layouts/AppLayout.tsx",
+        "symbol_or_anchor": "socket.close()",
+        "line": 459,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-06A",
+    "domain": "FastAPI performance",
+    "status": "NEEDS_IMPROVEMENT",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Manual maintenance calls the synchronous job runner before returning. The runtime has a bounded browser timeout.",
+    "fit_decision": "Use persisted run state to decouple long manual jobs if staging reproduces timeout and restart risks.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/maintenance/routes.py",
+        "symbol_or_anchor": "def manual_run",
+        "line": 59,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/src/pages/MaintenancePage.tsx",
+        "symbol_or_anchor": "270_000",
+        "line": 23,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-06B",
+    "domain": "FastAPI performance",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "Request DB dependency refreshes server clock settings and closes the session.",
+    "fit_decision": "Measure repeated settings and permissions reads before adding process caching. Retain runtime timezone correctness.",
+    "evidence": [
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "def get_db",
+        "line": 146,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "def refresh_server_clock",
+        "line": 125,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-07A",
+    "domain": "SQLAlchemy",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "OPTIMIZE_EXISTING",
+    "existing_implementation": "Engine options include pre-ping, pool size, overflow, timeout and recycling.",
+    "fit_decision": "Measure per-worker connection budget and saturation. Retain sync ORM unless profiling demonstrates a reason to change.",
+    "evidence": [
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "\"pool_pre_ping\": True",
+        "line": 22,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/core/config.py",
+        "symbol_or_anchor": "database_pool_size",
+        "line": 16,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-07B",
+    "domain": "SQLAlchemy",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "Resolution evidence is assembled by a batch helper. Ticket list operations include offset and limit.",
+    "fit_decision": "Capture query counts, statement duration and page cardinality under representative data. No N+1 finding is claimed from declarations alone.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/sla/service.py",
+        "symbol_or_anchor": "def resolution_sla_results",
+        "line": 199,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": "def list_tickets",
+        "line": 975,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-08A",
+    "domain": "SQL Server",
+    "status": "NEEDS_IMPROVEMENT",
+    "recommended_action": "OPTIMIZE_EXISTING",
+    "existing_implementation": "SQL Server can use READ UNCOMMITTED and the source setting defaults to enabled.",
+    "fit_decision": "Verify the effective value and compare committed-read behavior in staging for SLA, finance and portal reports. An isolation change requires blocking and correctness results.",
+    "evidence": [
+      {
+        "path": "backend/app/core/config.py",
+        "symbol_or_anchor": "database_read_uncommitted: bool = True",
+        "line": 20,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/db/session.py",
+        "symbol_or_anchor": "options[\"isolation_level\"]",
+        "line": 29,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-08B",
+    "domain": "SQL Server",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "ORM, migrations and SQL scripts provide index definitions. SQL execution plans and index usage were not collected.",
+    "fit_decision": "Tune one measured query at a time. Defer concrete indexes and cursor pagination until plans support them.",
+    "evidence": [
+      {
+        "path": "backend/alembic/versions/0317_checklist_execution_draft.py",
+        "symbol_or_anchor": "revision =",
+        "line": 7,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/routes.py",
+        "symbol_or_anchor": "def list_tickets",
+        "line": 975,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-09A",
+    "domain": "Alembic",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Repository declares compatibility revision and SQL Server CI smoke checks.",
+    "fit_decision": "Practice clean upgrade and upgrade from a supported predecessor on isolated SQL Server. Review irreversible changes and rollback.",
+    "evidence": [
+      {
+        "path": "backend/app/db/compatibility.py",
+        "symbol_or_anchor": "EXPECTED_DATABASE_REVISION",
+        "line": 8,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "sqlserver_ci_smoke.py",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-10A",
+    "domain": "Caching",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "existing_implementation": "TanStack Query and IIS static cache rules exist. Sensitive caches require per-user and scope review.",
+    "fit_decision": "Check keys, invalidation and browser cache policy before adding a shared cache. Keep existing mechanisms by default.",
+    "evidence": [
+      {
+        "path": "frontend/src/queryClient.ts",
+        "symbol_or_anchor": "new QueryClient",
+        "line": 3,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/public/web.config",
+        "symbol_or_anchor": "RESPONSE_Cache_Control",
+        "line": 19,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-11A",
+    "domain": "Security and IAM",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Effective permissions are resolved server-side and refresh tokens rotate.",
+    "fit_decision": "Trace object authorization for portal records, attachments, public shares and admin writes using synthetic negative tests. Current evidence does not establish a bypass.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def effective_permissions",
+        "line": 43,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/iam/service.py",
+        "symbol_or_anchor": "def rotate_refresh",
+        "line": 175,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/dependencies.py",
+        "symbol_or_anchor": "def require_permission",
+        "line": 47,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-11B",
+    "domain": "Security and IAM",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "IIS config and app middleware declare security mechanisms.",
+    "fit_decision": "Verify HTTPS, session-cookie attributes, allowed origins, security headers and secret/file ACLs independently in approved runtime.",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "TrustedHostMiddleware",
+        "line": 10,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/web.config",
+        "symbol_or_anchor": "httpPlatform",
+        "line": 27,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-12A",
+    "domain": "File storage",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "existing_implementation": "Ticket attachments have signature checks and root-relative lookup.",
+    "fit_decision": "Inventory document and public-share upload/download routes individually. Reuse ticket validations where formats and permission models match.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/tickets/attachments.py",
+        "symbol_or_anchor": "def validate_signature",
+        "line": 53,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/tickets/attachments.py",
+        "symbol_or_anchor": "def attachment_path",
+        "line": 167,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-12B",
+    "domain": "File storage",
+    "status": "NEEDS_IMPROVEMENT",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "existing_implementation": "The storage settings handler creates a directory and attempts an atomic web.config replacement.",
+    "fit_decision": "Keep IIS config ACLs restricted. Separate storage preflight from administrator-run cutover, verify copied data and test rollback.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "def update_storage_configuration",
+        "line": 49,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/configuration/service.py",
+        "symbol_or_anchor": "temporary.replace",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-13A",
+    "domain": "Background jobs",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Scheduler obtains SQL application lock and dispatches with asyncio.to_thread. Manual runner has a process-local lock.",
+    "fit_decision": "Verify shared ownership for manual and scheduled work, heartbeat/recovery, and durable handling of IIS recycling.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/maintenance/scheduler.py",
+        "symbol_or_anchor": "if not acquire_scheduler_lock",
+        "line": 21,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/service.py",
+        "symbol_or_anchor": "execution_lock.acquire",
+        "line": 116,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-13B",
+    "domain": "Background jobs",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "The import confirmation route references FastAPI BackgroundTasks.",
+    "fit_decision": "Verify what remains after interruption and whether a retry can duplicate writes. Extend persisted state where business recovery requires it.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/imports/routes.py",
+        "symbol_or_anchor": "def confirm",
+        "line": 108,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-14A",
+    "domain": "API engineering",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "existing_implementation": "Versioned routes, dependency enforcement and shared exception formatting are present.",
+    "fit_decision": "Prioritize contract snapshots around consumers and standardize documentation, errors and idempotency on changed endpoints.",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "app.include_router",
+        "line": 372,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "exception_handler",
+        "line": 277,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-15A",
+    "domain": "Observability",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Correlation and structured errors exist alongside health routes and maintenance history.",
+    "fit_decision": "Baseline route latency, job age, pool waits and IIS WebSocket failures using existing telemetry first.",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "correlation_id",
+        "line": 183,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/api/health.py",
+        "symbol_or_anchor": "health",
+        "line": 9,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/routes.py",
+        "symbol_or_anchor": "def list_runs",
+        "line": 54,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-16A",
+    "domain": "Architecture debt",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "REFACTOR_EXISTING",
+    "existing_implementation": "Domain routers and shared services are established, with some large transaction handlers and views.",
+    "fit_decision": "Extract bounded tested code only after a delivery or reliability problem is demonstrated. Retain current process boundaries.",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "app.include_router",
+        "line": 372,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/src/pages/TicketsPage.tsx",
+        "symbol_or_anchor": "function TicketsPage",
+        "line": 876,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-17A",
+    "domain": "Local AI",
+    "status": "NOT_VERIFIED",
+    "recommended_action": "RUNTIME_VERIFICATION_REQUIRED",
+    "existing_implementation": "Local AI has its own service entry point and provider clients.",
+    "fit_decision": "Review deployed enablement, timeout, resource contention and minimization of customer data before any infrastructure or model changes.",
+    "evidence": [
+      {
+        "path": "supporthub_local_ai_python/app/main.py",
+        "symbol_or_anchor": "async def ticket_intake",
+        "line": 45,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "supporthub_local_ai_python/app/main.py",
+        "symbol_or_anchor": "async def ticket_resolution",
+        "line": 65,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-18A",
+    "domain": "Workflow integrity",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Distinct SLA/worklog and internal operation lifecycle logic drives staff and portal reporting.",
+    "fit_decision": "Add regression coverage across critical writes, stale versions, duplicate submissions and visibility of resulting reports.",
+    "evidence": [
+      {
+        "path": "backend/app/modules/internal_operations/lifecycle.py",
+        "symbol_or_anchor": "def transition_operation",
+        "line": 17,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/clients/working_hours.py",
+        "symbol_or_anchor": "def working_hours_for_period",
+        "line": 53,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/sla/service.py",
+        "symbol_or_anchor": "def resolution_sla_results",
+        "line": 199,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-19A",
+    "domain": "UI and UX",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "STANDARDIZE_EXISTING",
+    "existing_implementation": "MUI and language providers are shared. Some ticket approval actions use different dialog mechanisms.",
+    "fit_decision": "Check Arabic and English focus, keyboard use and workflow feedback. Adopt shared patterns around changed screens without a redesign.",
+    "evidence": [
+      {
+        "path": "frontend/src/main.tsx",
+        "symbol_or_anchor": "LanguageProvider",
+        "line": 11,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "frontend/src/pages/TicketsPage.tsx",
+        "symbol_or_anchor": "approvalCommentDefault",
+        "line": 7202,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-20A",
+    "domain": "Testing and quality",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "CI declares Ruff, mypy, pytest, Vitest and SQL Server smoke checks.",
+    "fit_decision": "Target tenant boundaries, job recovery, migration rehearsal, and Windows/IIS smoke evidence. Current CI status is unverified.",
+    "evidence": [
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "python -m pytest",
+        "line": 19,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "npm test",
+        "line": 93,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": ".github/workflows/ci.yml",
+        "symbol_or_anchor": "sqlserver_ci_smoke.py",
+        "line": 70,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-21A",
+    "domain": "IIS and deployment",
+    "status": "PARTIALLY_IMPLEMENTED",
+    "recommended_action": "EXTEND_EXISTING",
+    "existing_implementation": "Frozen backend entry point, HttpPlatform settings and release tooling exist.",
+    "fit_decision": "Measure worker lifecycle under staging recycle and validate reproducible package, rollback and backup restore.",
+    "evidence": [
+      {
+        "path": "backend/web.config",
+        "symbol_or_anchor": "httpPlatform",
+        "line": 27,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/supporthub_runtime.py",
+        "symbol_or_anchor": "def main",
+        "line": 36,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "scripts/Build-SupportHubRelease.ps1",
+        "symbol_or_anchor": "VITE_API_URL",
+        "line": 51,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-FUT-01",
+    "domain": "Future infrastructure",
+    "status": "FUTURE_REQUIREMENT",
+    "recommended_action": "DEFER",
+    "existing_implementation": "Browser and in-process caching, SQL locks and persistent job tables already serve current source workflows.",
+    "fit_decision": "Keep Redis, Celery, Kafka and a dedicated worker out of the initial roadmap unless measured scale, recovery requirements or isolation justify them.",
+    "evidence": [
+      {
+        "path": "frontend/src/queryClient.ts",
+        "symbol_or_anchor": "new QueryClient",
+        "line": 3,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/app/modules/maintenance/service.py",
+        "symbol_or_anchor": "def acquire_scheduler_lock",
+        "line": 163,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  },
+  {
+    "id": "CTL-FUT-02",
+    "domain": "Future infrastructure",
+    "status": "NOT_APPLICABLE",
+    "recommended_action": "DEFER",
+    "existing_implementation": "The application is a modular API with IIS hosting and separate optional AI service.",
+    "fit_decision": "A service rewrite, Kubernetes or blanket async conversion has no verified current requirement. Revisit only with workload-specific evidence.",
+    "evidence": [
+      {
+        "path": "backend/app/main.py",
+        "symbol_or_anchor": "app.include_router",
+        "line": 372,
+        "classification": "SOURCE_CODE_VERIFIED"
+      },
+      {
+        "path": "backend/web.config",
+        "symbol_or_anchor": "httpPlatform",
+        "line": 27,
+        "classification": "SOURCE_CODE_VERIFIED"
+      }
+    ]
+  }
+]
