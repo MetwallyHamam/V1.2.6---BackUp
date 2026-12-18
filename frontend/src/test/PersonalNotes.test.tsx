@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { PersonalNotesButton, PersonalNotesPreview } from "../components/PersonalNotes";
 
@@ -69,3 +69,33 @@ it("prefills the to-do title and ticket from a workspace note", async () => {
   expect(api.post).not.toHaveBeenCalled();
 });
 
+
+
+afterEach(() => vi.unstubAllGlobals());
+
+it("dismisses the desktop sidebar on outside click after saving a pending draft", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: query.includes("min-width:1200px"),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+  }));
+  vi.mocked(api.get).mockResolvedValue({ data: [] });
+  let finishSave: ((response: { data: object }) => void) | undefined;
+  vi.mocked(api.post).mockImplementation(() => new Promise((resolve) => { finishSave = resolve; }));
+  renderNotes();
+  fireEvent.click(screen.getByRole("button", { name: "New note" }));
+
+  const sidebar = await screen.findByRole("complementary", { name: "My Notes" });
+  const textbox = within(sidebar).getByRole("textbox", { name: "Note" });
+  fireEvent.change(textbox, { target: { value: "Keep this draft" } });
+  fireEvent.click(textbox);
+  expect(sidebar).toBeVisible();
+  await waitFor(() => expect(finishSave).toBeDefined(), { timeout: 3000 });
+  fireEvent.click(document.body);
+  expect(sidebar).toBeVisible();
+  finishSave?.({ data: { ...pinnedNote, title: "", body: "Keep this draft", related_type: null, related_id: null, color: "sun", priority: "normal" } });
+  await waitFor(() => expect(sidebar).not.toBeVisible(), { timeout: 3000 });
+});

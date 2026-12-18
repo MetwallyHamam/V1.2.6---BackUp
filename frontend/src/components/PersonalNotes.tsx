@@ -1,7 +1,7 @@
 import { Add, Close, PushPinOutlined, StickyNote2Outlined } from "@mui/icons-material";
-import { Alert, Box, Button, Card, Chip, Drawer, IconButton, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
+import { Alert, Box, Button, Card, Chip, ClickAwayListener, Drawer, IconButton, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -49,7 +49,7 @@ function noteContents(note?: Note): NoteContents {
   };
 }
 
-function useNotesNavigation() {
+export function useNotesNavigation() {
   const [params, setParams] = useSearchParams();
   return {
     view: params.get("notes"),
@@ -123,10 +123,11 @@ function NoteCard({ note, onOpen }: { note: Note; onOpen: (id: number) => void }
   );
 }
 
-function NoteEditor({ initial, context, onBack }: {
+function NoteEditor({ initial, context, onBack, onUnsavedChange }: {
   initial?: Note;
   context?: TodoContext;
   onBack: () => void;
+  onUnsavedChange: (unsaved: boolean) => void;
 }) {
   const { user } = useAuth();
   const cache = useQueryClient();
@@ -151,6 +152,11 @@ function NoteEditor({ initial, context, onBack }: {
   });
   const { isPending, isError, mutate } = save;
   const archived = Boolean(saved?.archived_at);
+  const unsaved = isPending || (changed && Boolean(saved || hasContent));
+  useLayoutEffect(() => {
+    onUnsavedChange(unsaved);
+    return () => onUnsavedChange(false);
+  }, [unsaved, onUnsavedChange]);
   useEffect(() => {
     if (archived || !changed || !hasContent || isPending || isError) return;
     const timer = window.setTimeout(() => mutate({ ...draft, title: draft.title.trim() }), 600);
@@ -171,7 +177,7 @@ function NoteEditor({ initial, context, onBack }: {
   return (
     <Stack gap={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
-        <Button onClick={onBack} disabled={isPending || (changed && Boolean(saved || hasContent))}>Back to notes</Button>
+        <Button onClick={onBack} disabled={unsaved}>Back to notes</Button>
         <Typography variant="caption" role="status">
           {isPending ? "Saving?" : isError ? "Could not save" : changed && hasContent ? "Waiting to save?" : !changed && saved ? "Saved" : ""}
         </Typography>
@@ -262,6 +268,16 @@ export function PersonalNotesButton() {
   const noteId = Number(view);
   const viewingNote = Number.isSafeInteger(noteId) && noteId > 0;
   const editing = viewingNote || view === "new";
+  const open = user?.user_type === "EMPLOYEE" && isPersonalNotesOpen(view);
+  const [unsaved, setUnsaved] = useState(false);
+  const [dismissRequested, setDismissRequested] = useState(false);
+  useEffect(() => {
+    if (!open) setDismissRequested(false);
+    else if (dismissRequested && !unsaved) {
+      setDismissRequested(false);
+      navigate(null);
+    }
+  }, [dismissRequested, navigate, open, unsaved]);
   const detail = useQuery({
     queryKey: [...queryKey(user?.id), "detail", noteId],
     queryFn: async () => (await api.get<Note>(endpoint + "/" + noteId)).data,
@@ -269,47 +285,57 @@ export function PersonalNotesButton() {
     retry: false,
   });
   if (user?.user_type !== "EMPLOYEE") return null;
-  const close = () => navigate(null);
+  const close = () => {
+    if (!open) return;
+    if (unsaved) setDismissRequested(true);
+    else navigate(null);
+  };
   return (
-    <>
-      <Tooltip title="My Notes"><IconButton color="inherit" aria-label="Open My Notes" onClick={() => navigate("all")}>
-        <StickyNote2Outlined />
-      </IconButton></Tooltip>
-      <Drawer
-        anchor={theme.direction === "rtl" ? "left" : "right"}
-        variant={desktop ? "persistent" : "temporary"}
-        open={isPersonalNotesOpen(view)}
-        onClose={editing ? undefined : close}
-        slotProps={{ paper: {
-          role: desktop ? "complementary" : "dialog",
-          "aria-label": "My Notes",
-          sx: {
-            width: { xs: "100%", sm: personalNotesWidth },
-            ...(desktop && { top: 64, height: "calc(100% - 64px)" }),
-          },
-        } }}
-      >
-        <Stack gap={2} sx={{ p: 2 }}>
-          <Stack direction="row" gap={1} alignItems="center">
-            <Box sx={{ p: 0.85, borderRadius: 2.5, bgcolor: "action.selected", color: "primary.main", display: "grid" }}>
-              <StickyNote2Outlined />
-            </Box>
-            <Typography variant="h6" component="h2" fontWeight={800} sx={{ flexGrow: 1 }}>My Notes</Typography>
-            {!editing && <Button size="small" startIcon={<Add />} variant="contained" onClick={() => navigate("new")}>New note</Button>}
-            {!editing && <IconButton aria-label="Close My Notes" onClick={close}><Close /></IconButton>}
+    <ClickAwayListener onClickAway={(event) => {
+      if (desktop && !(event.target instanceof Element && event.target.closest("[data-open-personal-note]"))) close();
+    }}>
+      <Box>
+        <Tooltip title="My Notes"><IconButton color="inherit" aria-label="Open My Notes"
+          aria-expanded={open} onClick={() => { if (open) close(); else navigate("all"); }}>
+          <StickyNote2Outlined />
+        </IconButton></Tooltip>
+        <Drawer
+          anchor={theme.direction === "rtl" ? "left" : "right"}
+          variant={desktop ? "persistent" : "temporary"}
+          open={open}
+          onClose={close}
+          slotProps={{ paper: {
+            role: desktop ? "complementary" : "dialog",
+            "aria-label": "My Notes",
+            sx: {
+              width: { xs: "100%", sm: personalNotesWidth },
+              ...(desktop && { top: 64, height: "calc(100% - 64px)" }),
+            },
+          } }}
+        >
+          <Stack gap={2} sx={{ p: 2 }}>
+            <Stack direction="row" gap={1} alignItems="center">
+              <Box sx={{ p: 0.85, borderRadius: 2.5, bgcolor: "action.selected", color: "primary.main", display: "grid" }}>
+                <StickyNote2Outlined />
+              </Box>
+              <Typography variant="h6" component="h2" fontWeight={800} sx={{ flexGrow: 1 }}>My Notes</Typography>
+              {!editing && <Button size="small" startIcon={<Add />} variant="contained" onClick={() => navigate("new")}>New note</Button>}
+              <IconButton aria-label="Close My Notes" onClick={close}><Close /></IconButton>
+            </Stack>
+            {view === "all" && <NoteList onOpen={(id) => navigate(String(id))} />}
+            {viewingNote && detail.isPending && <Typography color="text.secondary">Loading note?</Typography>}
+            {viewingNote && detail.isError && <Alert severity="error" action={<Button onClick={() => navigate("all")}>Back</Button>}>
+              {apiErrorMessage(detail.error)}
+            </Alert>}
+            {(view === "new" || (viewingNote && detail.data)) && (
+              <NoteEditor key={view} initial={viewingNote ? detail.data : undefined}
+                context={todoContextFromPath(location.pathname)} onBack={() => navigate("all")}
+                onUnsavedChange={setUnsaved} />
+            )}
           </Stack>
-          {view === "all" && <NoteList onOpen={(id) => navigate(String(id))} />}
-          {viewingNote && detail.isPending && <Typography color="text.secondary">Loading note?</Typography>}
-          {viewingNote && detail.isError && <Alert severity="error" action={<Button onClick={() => navigate("all")}>Back</Button>}>
-            {apiErrorMessage(detail.error)}
-          </Alert>}
-          {(view === "new" || (viewingNote && detail.data)) && (
-            <NoteEditor key={view} initial={viewingNote ? detail.data : undefined}
-              context={todoContextFromPath(location.pathname)} onBack={() => navigate("all")} />
-          )}
-        </Stack>
-      </Drawer>
-    </>
+        </Drawer>
+      </Box>
+    </ClickAwayListener>
   );
 }
 

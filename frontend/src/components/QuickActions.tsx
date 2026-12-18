@@ -1,3 +1,4 @@
+import { useNotesNavigation } from "./PersonalNotes";
 import { TodoEditor, todoContextFromPath } from "./PersonalTodos";
 import {
   Add,
@@ -13,6 +14,7 @@ import {
   Science,
   AccessTime,
   RestartAlt,
+  NoteAddOutlined,
 } from "@mui/icons-material";
 import {
   Alert,
@@ -70,6 +72,7 @@ export function QuickActions({
   const mobile = useMediaQuery(theme.breakpoints.down("md"));
   const navigate = useNavigate();
   const location = useLocation();
+  const { navigate: navigateNotes } = useNotesNavigation();
   const [todoOpen, setTodoOpen] = useState(false);
   const cache = useQueryClient();
   const { hasPermission, user } = useAuth();
@@ -191,6 +194,15 @@ export function QuickActions({
           icon: <AddTask />,
           color: "#1565c0",
           run: () => setTodoOpen(true),
+        }
+      : null,
+    user?.user_type === "EMPLOYEE" && !intakeOnly
+      ? {
+          key: "personal-note",
+          name: "Add note",
+          icon: <NoteAddOutlined />,
+          color: "#9a5a00",
+          run: () => navigateNotes("new"),
         }
       : null,
     !intakeOnly && hasPermission("work_assignment.create")

@@ -1,7 +1,7 @@
 import { Add, AlarmOutlined, CalendarTodayOutlined, ChecklistOutlined, CheckCircleOutline, ModeEditOutline } from "@mui/icons-material";
-import { Alert, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Alert, Autocomplete, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
+import { useDeferredValue, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -38,6 +38,70 @@ export function todoContextFromPath(path: string): TodoContext | undefined {
   return undefined;
 }
 
+type LinkOption = { id: number; label: string };
+type TicketOption = { id: number; ticket_number: string; subject: string };
+const ticketLinkOption = (ticket: TicketOption): LinkOption => ({
+  id: ticket.id,
+  label: `${ticket.ticket_number} · ${ticket.subject}`,
+});
+
+function TodoLinkPicker({ type, id, onChange }: {
+  type: RelatedType;
+  id: number | null;
+  onChange: (id: number | null) => void;
+}) {
+  const [input, setInput] = useState("");
+  const [selection, setSelection] = useState<LinkOption | null>(null);
+  const search = useDeferredValue(input.trim());
+  const ticket = type === "TICKET";
+  const label = ticket ? "Ticket" : "Client";
+  const options = useQuery({
+    queryKey: ["personal-todo-link-options", type, search],
+    queryFn: async ({ signal }) => {
+      const params = { search: search || undefined, limit: 20 };
+      if (ticket) return (await api.get<TicketOption[]>("/tickets", { signal, params })).data.map(ticketLinkOption);
+      const { data } = await api.get<{ items: { id: number; name: string }[] }>("/clients/search-page", {
+        signal, params: { ...params, active_only: false },
+      });
+      return data.items.map((client) => ({ id: client.id, label: client.name }));
+    },
+  });
+  const existing = useQuery({
+    queryKey: ["personal-todo-link", type, id],
+    enabled: id !== null && selection?.id !== id,
+    queryFn: async ({ signal }) => {
+      if (ticket) return ticketLinkOption((await api.get<TicketOption>(`/tickets/${id}`, { signal })).data);
+      const { data } = await api.get<{ id: number; name: string }>(`/clients/${id}`, { signal });
+      return { id: data.id, label: data.name };
+    },
+  });
+  const value = id === null ? null : selection ?? existing.data ?? {
+    id, label: existing.isError ? `${label} details unavailable` : `Loading ${label.toLowerCase()}…`,
+  };
+
+  return (
+    <Autocomplete
+      value={value}
+      options={search === input.trim() ? options.data ?? [] : []}
+      loading={options.isFetching || search !== input.trim()}
+      filterOptions={(results) => results}
+      getOptionKey={(option) => option.id}
+      isOptionEqualToValue={(option, selected) => option.id === selected.id}
+      onInputChange={(_, text, reason) => setInput(reason === "input" ? text : "")}
+      onChange={(_, option) => {
+        setSelection(option);
+        onChange(option?.id ?? null);
+      }}
+      renderInput={(params) => (
+        <TextField {...params} label={`Search ${label.toLowerCase()}s`}
+          error={options.isError}
+          helperText={options.isError ? `Could not load ${label.toLowerCase()}s.` : ticket ? "Search by ticket number or subject." : "Search by client name."}
+          inputProps={{ ...params.inputProps, maxLength: 100 }} />
+      )}
+    />
+  );
+}
+
 export function TodoEditor({ todo, context, initialTitle, initialColor, initialPriority, onClose }: {
   todo?: Todo;
   context?: TodoContext;
@@ -58,9 +122,8 @@ export function TodoEditor({ todo, context, initialTitle, initialColor, initialP
   const [reminderAt, setReminderAt] = useState(originalReminder);
   const [email, setEmail] = useState(todo?.email_reminder ?? false);
   const [relatedType, setRelatedType] = useState<RelatedType | "">(todo?.related_type ?? context?.type ?? "");
-  const [relatedId, setRelatedId] = useState(String(todo?.related_id ?? context?.id ?? ""));
-  const relatedNumber = Number(relatedId);
-  const validLink = !relatedType || (Number.isSafeInteger(relatedNumber) && relatedNumber > 0);
+  const [relatedId, setRelatedId] = useState<number | null>(todo?.related_id ?? context?.id ?? null);
+  const validLink = !relatedType || relatedId !== null;
   const save = useMutation({
     mutationFn: async () => {
       const data = {
@@ -70,7 +133,7 @@ export function TodoEditor({ todo, context, initialTitle, initialColor, initialP
         reminder_at: reminderAt === originalReminder ? (todo?.reminder_at ?? null) : (reminderAt || null),
         email_reminder: Boolean(reminderAt) && email,
         related_type: relatedType || null,
-        related_id: relatedType ? relatedNumber : null,
+        related_id: relatedType ? relatedId : null,
       };
       return todo ? api.put(`${endpoint}/${todo.id}`, { ...data, version: todo.version }) : api.post(endpoint, data);
     },
@@ -106,14 +169,15 @@ export function TodoEditor({ todo, context, initialTitle, initialColor, initialP
                 onChange={(event) => setEmail(event.target.checked)} />
             } />
             <TextField select label="Link to" value={relatedType}
-              onChange={(event) => setRelatedType(event.target.value as RelatedType | "")}>
+              onChange={(event) => {
+                setRelatedType(event.target.value as RelatedType | "");
+                setRelatedId(null);
+              }}>
               <MenuItem value="">No link</MenuItem>
               <MenuItem value="TICKET">Ticket</MenuItem>
               <MenuItem value="CLIENT">Client</MenuItem>
             </TextField>
-            {relatedType && <TextField required label={relatedType === "TICKET" ? "Ticket ID" : "Client ID"}
-              value={relatedId} onChange={(event) => setRelatedId(event.target.value)}
-              slotProps={{ htmlInput: { inputMode: "numeric", pattern: "[0-9]+" } }} />}
+            {relatedType && <TodoLinkPicker key={relatedType} type={relatedType} id={relatedId} onChange={setRelatedId} />}
           </Stack>
         </DialogContent>
         <DialogActions>
