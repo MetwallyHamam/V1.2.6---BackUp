@@ -284,6 +284,7 @@ class Client(Base):
     address: Mapped[str | None] = mapped_column(Unicode(1000))
     notes: Mapped[str | None] = mapped_column(UnicodeText)
     support_started_at: Mapped[date | None] = mapped_column(Date)
+    checklist_engineer_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id", name="fk_clients_checklist_engineer"))
     contract_service_status: Mapped[str] = mapped_column(String(30), default="NO_ACTIVE_CONTRACT")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

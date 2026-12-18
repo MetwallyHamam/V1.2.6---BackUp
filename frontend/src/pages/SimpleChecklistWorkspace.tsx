@@ -15,9 +15,6 @@ import {
   MenuItem,
   Paper,
   Stack,
-  Step,
-  StepLabel,
-  Stepper,
   Table,
   TableBody,
   TableCell,
@@ -112,7 +109,6 @@ type ExecutionDraft = {
 type Filter = "ALL" | "ATTENTION" | "DUE" | "COMPLETED";
 type Engineer = { id: number; full_name: string };
 
-const executionSteps = ["Overview", "Record results", "Review and complete"];
 const resultLabels: Record<string, string> = {
   PENDING: "Not recorded",
   COMPLETE: "Complete",
@@ -220,8 +216,6 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
   const [historyTo, setHistoryTo] = useState("");
   const [transferUserId, setTransferUserId] = useState("");
   const [draftItems, setDraftItems] = useState<DraftItem[]>([]);
-  const [executionStep, setExecutionStep] = useState(0);
-  const [taskIndex, setTaskIndex] = useState(0);
   const [savedDraft, setSavedDraft] = useState<ExecutionDraft | null>(null);
   const [serviceProvided, setServiceProvided] = useState("");
   const [clientSummary, setClientSummary] = useState("");
@@ -358,8 +352,6 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
   const openEvent = (event: Occurrence) => {
     setError("");
     setDraftItems([]);
-    setExecutionStep(0);
-    setTaskIndex(0);
     setSavedDraft(null);
     setSelected(event);
   };
@@ -1307,7 +1299,7 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
         open={Boolean(selected)}
         onClose={() => !save.isPending && setSelected(null)}
         fullWidth
-        maxWidth="md"
+        maxWidth="lg"
       >
         <DialogTitle>
           {selected?.client_name} · {selected?.template_name}
@@ -1330,16 +1322,16 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                 />
               </Stack>
               {(!monitor && !["COMPLETED", "CANCELLED"].includes(detail.data.status)) ? <>
-                <Stepper activeStep={executionStep} alternativeLabel>
-                  {executionSteps.map((label) => <Step key={label}><StepLabel>{label}</StepLabel></Step>)}
-                </Stepper>
-                {executionStep === 0 && <>
-                  <Typography variant="h6">Run checklist</Typography>
-                  <Typography>{detail.data.assigned_user_name || "Unassigned"} · {draftItems.length} tasks</Typography>
-                  <Typography color="text.secondary">Record a result for each task, then review the completion summary. Save progress to keep results and uploaded attachments available on another device.</Typography>
-                  {!draftItems.length && <Alert severity="warning">This checklist has no tasks to record.</Alert>}
-                </>}
-              {executionStep === 1 && draftItems.slice(taskIndex, taskIndex + 1).map((item) => {
+                <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+                  <Stack direction={{ xs: "column", sm: "row" }} justifyContent="space-between" gap={1}>
+                    <Typography variant="h6" fontWeight={850}>Run checklist</Typography>
+                    <Chip color="primary" variant="outlined" label={`${draftItems.filter(item => !taskIssue(item)).length} / ${draftItems.length} results recorded`} />
+                  </Stack>
+                  <Typography color="text.secondary" variant="body2" mt={0.5}>{detail.data.assigned_user_name || "Unassigned"}</Typography>
+                  <LinearProgress variant="determinate" value={draftItems.length ? 100 * draftItems.filter(item => !taskIssue(item)).length / draftItems.length : 0} sx={{ mt: 1.5, height: 6, borderRadius: 3 }} />
+                  {!draftItems.length && <Alert severity="warning" sx={{ mt: 1 }}>This checklist has no tasks to record.</Alert>}
+                </Paper>
+              {draftItems.map((item, index) => {
                 const update = (change: Partial<DraftItem>) =>
                   setDraftItems((current) =>
                     current.map((entry) =>
@@ -1349,8 +1341,10 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                 return (
                   <Paper key={item.id} variant="outlined" sx={{ p: 1.5 }}>
                     <Stack spacing={1}>
-                      <Typography color="text.secondary">Task {taskIndex + 1} of {draftItems.length}</Typography>
-                      <Typography fontWeight={850}>{item.title}</Typography>
+                      <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1}>
+                        <Typography fontWeight={850}>{index + 1}. {item.title}</Typography>
+                        <Chip size="small" variant="outlined" color={!taskIssue(item) ? "success" : "default"} label={resultLabels[item.state] ?? item.state} />
+                      </Stack>
                       {item.instructions && <Typography sx={{ whiteSpace: "pre-wrap" }}>{item.instructions}</Typography>}
                       {item.evidence_id && item.evidence_reference && !item.evidence_file && (
                         <Typography color="text.secondary">Saved attachment: {item.evidence_reference}</Typography>
@@ -1391,7 +1385,7 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                           size="small"
                           fullWidth
                           required
-                          label="Verified backup path or URL"
+                          label={item.resource_type === "CUSTOM" ? "Verified resource path or URL" : "Verified backup path or URL"}
                           value={item.resource_path}
                           onChange={(event) => update({ resource_path: event.target.value })}
                           helperText="Enter the path or URL you checked."
@@ -1433,17 +1427,9 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
                   </Paper>
                 );
               })}
-              {executionStep === 2 && <>
-                <Typography variant="h6">Review results</Typography>
-                {draftItems.map((item, index) => (
-                  <Stack key={item.id} direction="row" justifyContent="space-between" alignItems="center" gap={1}>
-                    <Typography>{item.title} · {resultLabels[item.state]}{item.create_follow_up_ticket && item.state === "NEED_ATTENTION" ? " · Follow-up ticket requested" : ""}</Typography>
-                    <Button onClick={() => { setError(""); setTaskIndex(index); setExecutionStep(1); }}>Edit result</Button>
-                  </Stack>
-                ))}
+                <Typography variant="h6" fontWeight={800}>Completion summary</Typography>
                 <TextField required disabled={save.isPending} label="Service provided" value={serviceProvided} inputProps={{ maxLength: 4000 }} onChange={(event) => setServiceProvided(event.target.value)} />
                 <TextField required disabled={save.isPending} multiline minRows={3} label="Client-visible completion summary" value={clientSummary} inputProps={{ maxLength: 4000 }} onChange={(event) => setClientSummary(event.target.value)} helperText="Summarize the completed work and any outstanding actions." />
-              </>}
               </> : <>
                 {draftItems.map((item) => (
                   <Paper key={item.id} variant="outlined" sx={{ p: 1.5 }}>
@@ -1482,39 +1468,16 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
             <>
               {savedDraft && <Typography variant="caption" role="status">Saved {new Date(savedDraft.saved_at).toLocaleString()}</Typography>}
               <Button disabled={save.isPending || !draftItems.length} onClick={() => { setError(""); save.mutate({ complete: false }); }}>Save progress</Button>
-              {executionStep > 0 && <Button disabled={save.isPending} onClick={() => {
-                setError("");
-                if (executionStep === 2) {
-                  setTaskIndex(draftItems.length - 1);
-                  setExecutionStep(1);
-                } else if (taskIndex > 0) setTaskIndex(taskIndex - 1);
-                else setExecutionStep(0);
-              }}>Back</Button>}
               <Button variant="contained" disabled={save.isPending || !draftItems.length} onClick={() => {
                 setError("");
-                if (executionStep === 0) {
-                  const firstIncomplete = draftItems.findIndex(taskIssue);
-                  setTaskIndex(Math.max(0, firstIncomplete));
-                  setExecutionStep(firstIncomplete === -1 ? 2 : 1);
-                  return;
-                }
-                if (executionStep === 1) {
-                  const issue = taskIssue(draftItems[taskIndex]);
-                  if (issue) { setError(issue); return; }
-                  const later = draftItems.findIndex((item, index) => index > taskIndex && taskIssue(item));
-                  const nextIncomplete = later === -1 ? draftItems.findIndex(taskIssue) : later;
-                  save.mutate({ complete: false }, { onSuccess: () => {
-                    if (nextIncomplete >= 0) setTaskIndex(nextIncomplete);
-                    else setExecutionStep(2);
-                  } });
-                  return;
-                }
+                const invalid = draftItems.find(taskIssue);
+                if (invalid) { setError(`${invalid.title}: ${taskIssue(invalid)}`); return; }
                 if (serviceProvided.trim().length < 3 || clientSummary.trim().length < 3) {
                   setError("Enter the service provided and a client-visible completion summary.");
                   return;
                 }
                 save.mutate({ complete: true });
-              }}>{executionStep === 0 ? "Continue" : executionStep === 1 ? "Save result and continue" : "Complete checklist"}</Button>
+              }}>Complete checklist</Button>
             </>
           )}
         </DialogActions>

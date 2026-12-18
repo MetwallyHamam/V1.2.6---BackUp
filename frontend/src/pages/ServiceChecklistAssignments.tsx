@@ -56,6 +56,8 @@ type Schedule = {
   name: string;
   template_id: number;
   client_id: number;
+  contract_id?: number | null;
+  is_contract_managed?: boolean;
   assigned_user_id: number | null;
   starts_at: string;
   next_generate_at: string;
@@ -112,6 +114,34 @@ export function ServiceChecklistAssignments({
     queryKey: ["service-checklist-schedules"],
     queryFn: async () =>
       (await api.get<Schedule[]>("/service-checklists/schedules")).data,
+  });
+  const provisionStatus = useQuery({
+    queryKey: ["service-checklist-contract-provision"],
+    queryFn: async () => (await api.get<{ missing: number; managed: number; unassigned: number }>("/service-checklists/contract-provision")).data,
+    enabled: hasPermission("service_checklist.schedule.manage"),
+  });
+  const provision = useMutation({
+    mutationFn: async () => {
+      let created = 0;
+      let remaining = 1;
+      while (remaining > 0) {
+        const { data } = await api.post<{ created: number; remaining: number }>("/service-checklists/contract-provision", null, { params: { limit: 25 } });
+        created += data.created;
+        remaining = data.remaining;
+        if (!data.created) break;
+      }
+      return { created, remaining };
+    },
+    onSuccess: async result => {
+      setError(`Created ${result.created} contract checklists.${result.remaining ? ` ${result.remaining} remain.` : ""}`);
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["service-checklist-contract-provision"] }),
+        cache.invalidateQueries({ queryKey: ["service-checklist-schedules"] }),
+        cache.invalidateQueries({ queryKey: ["service-checklist-occurrences"] }),
+        cache.invalidateQueries({ queryKey: ["service-checklist-templates"] }),
+      ]);
+    },
+    onError: cause => setError(apiErrorMessage(cause, "Contract checklists could not be provisioned.")),
   });
   const occurrences = useQuery({
     queryKey: ["service-checklist-occurrences"],
@@ -417,6 +447,16 @@ export function ServiceChecklistAssignments({
         </Alert>
       )}
       <Paper variant="outlined" sx={{ p: 2 }}>
+        <Stack direction={{ xs: "column", md: "row" }} gap={2} alignItems={{ md: "center" }}>
+          <Box flex={1}>
+            <Typography fontWeight={800}>Contract preventive maintenance</Typography>
+            <Typography color="text.secondary">New active contracts with a delivery date automatically create a recurring backup and log cleanup checklist.</Typography>
+            {provisionStatus.data && <Typography variant="body2">{provisionStatus.data.managed} managed ? {provisionStatus.data.missing} eligible clients missing ? {provisionStatus.data.unassigned} unassigned engineers</Typography>}
+          </Box>
+          <Button variant="outlined" disabled={provision.isPending || !provisionStatus.data?.missing} onClick={() => provision.mutate()}>{provision.isPending ? "Creating checklists?" : "Create missing contract checklists"}</Button>
+        </Stack>
+      </Paper>
+      <Paper variant="outlined" sx={{ p: 2 }}>
         <Stack
           direction={{ xs: "column", md: "row" }}
           gap={2}
@@ -514,6 +554,7 @@ export function ServiceChecklistAssignments({
                       })
                     }
                   >
+                    {!row.assigned_user_id && <MenuItem value="" disabled>Unassigned</MenuItem>}
                     {engineers.data?.map((engineer) => (
                       <MenuItem key={engineer.id} value={engineer.id}>
                         {engineer.full_name}
@@ -524,6 +565,7 @@ export function ServiceChecklistAssignments({
                 <TableCell>
                   {templateName(row.template_id)} ·{" "}
                   {frequency(row.interval_days)}
+                  {row.is_contract_managed && <Typography variant="caption" display="block">Contract-linked ? delivery {new Date(row.starts_at).toLocaleDateString()}</Typography>}
                   <Button
                     size="small"
                     sx={{ ml: 1, minWidth: 0, px: 0.75 }}

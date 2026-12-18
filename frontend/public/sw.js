@@ -1,8 +1,12 @@
 const BASE = new URL(self.registration.scope).pathname;
-const CACHE = `support-assistant-shell-v4:${BASE}`;
-const LEGACY_CACHE = "support-assistant-shell-v3";
+const CACHE = `support-assistant-shell-v8:${BASE}`;
+const LEGACY_CACHES = ["support-assistant-shell-v3", `support-assistant-shell-v4:${BASE}`, `support-assistant-shell-v5:${BASE}`, `support-assistant-shell-v6:${BASE}`, `support-assistant-shell-v7:${BASE}`];
 const ASSISTANT = `${BASE}support-assistant-app`;
-const SHELL = [ASSISTANT, `${BASE}manifest.webmanifest`, `${BASE}support-hub-login.webp`];
+const INSTALL_METADATA = [
+  `${BASE}manifest.webmanifest`, `${BASE}supporthub.webmanifest`, `${BASE}mihub-brand-icon-maskable-512.png`,
+  ...[32, 180, 192, 512].flatMap(size => [`${BASE}support-assistant-icon-${size}.png`, `${BASE}mihub-brand-icon-${size}.png`]),
+];
+const SHELL = [ASSISTANT, `${BASE}support-hub-login.webp`, ...INSTALL_METADATA];
 
 self.addEventListener("push", event => {
   const ticket = event.data?.json();
@@ -22,11 +26,11 @@ self.addEventListener("notificationclick", event => {
 });
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL.map(path => new Request(path, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
-  event.waitUntil(caches.delete(LEGACY_CACHE).then(() => self.clients.claim()));
+  event.waitUntil(Promise.all(LEGACY_CACHES.map(name => caches.delete(name))).then(() => self.clients.claim()));
 });
 
 self.addEventListener("fetch", event => {
@@ -42,6 +46,17 @@ self.addEventListener("fetch", event => {
       void caches.open(CACHE).then(cache => cache.put(request, copy));
       return response;
     }).catch(() => caches.open(CACHE).then(async cache => (await cache.match(request)) || cache.match(ASSISTANT)).then(response => response || Response.error())));
+    return;
+  }
+  // Installed app identity is mutable. Use the current manifest and icons when online,
+  // keeping a cached copy only for offline startup. Hashed application bundles remain cache-first.
+  if (INSTALL_METADATA.includes(url.pathname)) {
+    event.respondWith(fetch(request, { cache: "no-store" }).then(async response => {
+      if (response.ok) {
+        await caches.open(CACHE).then(cache => cache.put(request, response.clone())).catch(() => undefined);
+      }
+      return response;
+    }).catch(async () => (await (await caches.open(CACHE)).match(request, { ignoreSearch: true })) || Response.error()));
     return;
   }
   if (!SHELL.includes(url.pathname) && !url.pathname.startsWith(`${BASE}assets/`)) return;

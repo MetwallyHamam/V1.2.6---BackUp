@@ -308,6 +308,8 @@ class ScheduleCreate(BaseModel):
 
 class ScheduleRead(ScheduleCreate):
     id: int
+    contract_id: int | None = None
+    is_contract_managed: bool = False
     next_generate_at: datetime
     is_active: bool
     is_paused: bool

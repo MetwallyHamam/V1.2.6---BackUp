@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import Select, and_, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -19,10 +19,15 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import Client
+from app.modules.contracts.models import Contract, ContractClientLink
 from app.modules.iam.models import AuditLog, User
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.service_checklists.attachments import evidence_path, store_evidence
+from app.modules.service_checklists.contract_provision import (
+    schedule_allows_date,
+    sync_contract_checklists,
+)
 from app.modules.service_checklists.models import (
     ServiceChecklistEvidence,
     ServiceChecklistOccurrence,
@@ -397,6 +402,8 @@ def carry_forward_client_items(db: Session, occurrence: ServiceChecklistOccurren
             .order_by(ServiceChecklistOccurrenceItem.display_order)
         )
     )
+    schedule = db.get(ServiceChecklistSchedule, occurrence.schedule_id) if occurrence.schedule_id else None
+    managed = bool(schedule and schedule.is_contract_managed)
     for item in source:
         db.add(
             ServiceChecklistOccurrenceItem(
@@ -410,8 +417,8 @@ def carry_forward_client_items(db: Session, occurrence: ServiceChecklistOccurren
                 is_required=item.is_required,
                 original_responsibility="MILLENSYS",
                 responsibility="MILLENSYS",
-                evidence_type="NONE",
-                evidence_required=False,
+                evidence_type=item.evidence_type if managed else "NONE",
+                evidence_required=item.evidence_required if managed else False,
                 state="PENDING",
             )
         )
@@ -459,13 +466,15 @@ def ensure_occurrence_ticket(
             "Scheduled Service ticket configuration is missing.",
         )
     now = server_now()
+    schedule = db.get(ServiceChecklistSchedule, occurrence.schedule_id) if occurrence.schedule_id else None
+    managed = schedule is not None and schedule.is_contract_managed
     ticket = Ticket(
         ticket_type_id=ticket_type.id,
         client_id=occurrence.client_id,
-        contract_id=None,
+        contract_id=schedule.contract_id if schedule and managed else None,
         created_by_user_id=actor.id,
         status_id=status.id,
-        assigned_user_id=occurrence.assigned_user_id or actor.id,
+        assigned_user_id=occurrence.assigned_user_id if managed else occurrence.assigned_user_id or actor.id,
         source_channel="SCHEDULED_SERVICE",
         creation_idempotency_key=f"service-checklist:{occurrence.id}",
         entitlement_status="PLANNED_SERVICE",
@@ -511,6 +520,35 @@ def ensure_occurrence_ticket(
             )
         )
     return ticket
+
+
+def recurrence_window(db: Session, occurrence: ServiceChecklistOccurrence) -> tuple[datetime, datetime, int] | None:
+    if occurrence.recurrence_days is None:
+        return None
+    schedule = db.get(ServiceChecklistSchedule, occurrence.schedule_id) if occurrence.schedule_id else None
+    if not schedule or not schedule.is_contract_managed:
+        days = occurrence.recurrence_days
+        return occurrence.scheduled_at + timedelta(days=days), occurrence.due_at + timedelta(days=days), days
+    from app.modules.service_checklists.contract_provision import contract_anchor, current_cycle
+
+    contract = db.get(Contract, schedule.contract_id) if schedule.contract_id else None
+    if not contract or not contract.delivery_date:
+        return None
+    anchor = contract_anchor(contract)
+    days = schedule.interval_days
+    candidate = current_cycle(anchor, days)
+    while candidate <= as_server_time(occurrence.scheduled_at) or candidate <= server_now():
+        candidate += timedelta(days=days)
+    if not schedule_allows_date(db, schedule, candidate):
+        return None
+    return candidate, candidate + timedelta(minutes=schedule.duration_minutes), days
+
+
+def advance_managed_schedule(db: Session, occurrence: ServiceChecklistOccurrence, next_row: ServiceChecklistOccurrence) -> None:
+    schedule = db.get(ServiceChecklistSchedule, occurrence.schedule_id) if occurrence.schedule_id else None
+    if schedule and schedule.is_contract_managed and as_server_time(schedule.next_generate_at) <= as_server_time(next_row.scheduled_at):
+        schedule.next_generate_at = next_row.scheduled_at + timedelta(days=schedule.interval_days)
+        schedule.version += 1
 
 
 def sync_occurrence_ticket_tasks(db: Session, occurrence: ServiceChecklistOccurrence) -> None:
@@ -1509,14 +1547,9 @@ def complete_occurrence(
     )
     next_row = None
     template = db.get(ServiceChecklistTemplate, row.template_id)
-    if (
-        row.recurrence_days
-        and template
-        and template.is_active
-        and template.schedule_mode == "SCHEDULED"
-    ):
-        scheduled_at = row.scheduled_at + timedelta(days=row.recurrence_days)
-        due_at = row.due_at + timedelta(days=row.recurrence_days)
+    window = recurrence_window(db, row)
+    if window and template and template.is_active and template.schedule_mode == "SCHEDULED":
+        scheduled_at, due_at, recurrence_days = window
         next_row = db.scalar(
             select(ServiceChecklistOccurrence).where(
                 ServiceChecklistOccurrence.template_id == row.template_id,
@@ -1533,12 +1566,14 @@ def complete_occurrence(
                     assigned_user_id=row.assigned_user_id,
                     scheduled_at=scheduled_at,
                     due_at=due_at,
-                    recurrence_days=row.recurrence_days,
+                    recurrence_days=recurrence_days,
                 ),
                 actor,
                 schedule_id=row.schedule_id,
             )
             audit(db, actor, next_row, "service_checklist.occurrence.next_generated")
+        if next_row:
+            advance_managed_schedule(db, row, next_row)
     audit(db, actor, row, "service_checklist.occurrence.completed")
     db.commit()
     db.refresh(row)
@@ -1786,13 +1821,9 @@ def quick_complete_occurrence(
     )
     next_row = None
     template = db.get(ServiceChecklistTemplate, row.template_id)
-    if (
-        row.recurrence_days
-        and template
-        and template.is_active
-        and template.schedule_mode == "SCHEDULED"
-    ):
-        scheduled_at = row.scheduled_at + timedelta(days=row.recurrence_days)
+    window = recurrence_window(db, row)
+    if window and template and template.is_active and template.schedule_mode == "SCHEDULED":
+        scheduled_at, due_at, recurrence_days = window
         next_row = db.scalar(
             select(ServiceChecklistOccurrence).where(
                 ServiceChecklistOccurrence.template_id == row.template_id,
@@ -1808,12 +1839,14 @@ def quick_complete_occurrence(
                     client_id=row.client_id,
                     assigned_user_id=row.assigned_user_id,
                     scheduled_at=scheduled_at,
-                    due_at=row.due_at + timedelta(days=row.recurrence_days),
-                    recurrence_days=row.recurrence_days,
+                    due_at=due_at,
+                    recurrence_days=recurrence_days,
                 ),
                 actor,
                 schedule_id=row.schedule_id,
             )
+        if next_row:
+            advance_managed_schedule(db, row, next_row)
     audit(db, actor, row, "service_checklist.quick_completed")
     db.commit()
     db.refresh(row)
@@ -2007,6 +2040,49 @@ def schedule_read(db: Session, row: ServiceChecklistSchedule) -> ScheduleRead:
         last_evidence_gaps=latest_read.evidence_gaps if latest_read else 0,
     )
     return ScheduleRead(**values)
+
+
+def missing_contract_checklists_query() -> Select[tuple[int]]:
+    eligible = select(Contract.id).where(
+        Contract.is_active.in_([True]), Contract.status == "ACTIVE", Contract.is_shared_default.in_([False]),
+        Contract.delivery_date.is_not(None), Contract.delivery_date <= Contract.end_date,
+        Contract.end_date >= server_now().date(),
+        or_(Contract.client_id == Client.id, Contract.client_links.any(ContractClientLink.client_id == Client.id)),
+    ).correlate(Client).exists()
+    missing = ~select(ServiceChecklistSchedule.id).where(
+        ServiceChecklistSchedule.client_id == Client.id,
+        ServiceChecklistSchedule.is_contract_managed.in_([True]),
+    ).correlate(Client).exists()
+    return cast(Select[tuple[int]], select(Client.id).where(Client.is_active.in_([True]), eligible, missing))
+
+
+@router.get("/contract-provision")
+def contract_checklist_provision_status(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("service_checklist.schedule.manage")),
+) -> dict[str, int]:
+    missing = db.scalar(select(func.count()).select_from(missing_contract_checklists_query().subquery())) or 0
+    managed = db.scalar(select(func.count(ServiceChecklistSchedule.id)).where(
+        ServiceChecklistSchedule.is_contract_managed.in_([True]), ServiceChecklistSchedule.is_active.in_([True]),
+    )) or 0
+    unassigned = db.scalar(select(func.count(ServiceChecklistSchedule.id)).where(
+        ServiceChecklistSchedule.is_contract_managed.in_([True]), ServiceChecklistSchedule.is_active.in_([True]),
+        ServiceChecklistSchedule.assigned_user_id.is_(None),
+    )) or 0
+    return {"missing": int(missing), "managed": int(managed), "unassigned": int(unassigned)}
+
+
+@router.post("/contract-provision")
+def provision_missing_contract_checklists(
+    limit: int = Query(default=25, ge=1, le=100),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("service_checklist.schedule.manage")),
+) -> dict[str, int]:
+    ids = {cast(int, row[0]) for row in db.execute(missing_contract_checklists_query().order_by(Client.id).limit(limit)).all()}
+    created = sync_contract_checklists(db, ids, actor)
+    db.commit()
+    remaining = db.scalar(select(func.count()).select_from(missing_contract_checklists_query().subquery())) or 0
+    return {"created": created, "remaining": int(remaining)}
 
 
 @router.get("/schedules", response_model=list[ScheduleRead])
@@ -2392,7 +2468,14 @@ def set_schedule_cadence(
         sync_ticket_status(db, occurrence, actor, "CANCELLED", reason)
     previous_interval = row.interval_days
     row.interval_days = data.interval_days
-    row.next_generate_at = now + timedelta(days=data.interval_days)
+    if row.is_contract_managed:
+        from app.modules.service_checklists.contract_provision import contract_anchor, current_cycle
+
+        contract = db.get(Contract, row.contract_id) if row.contract_id else None
+        if contract and contract.delivery_date:
+            row.next_generate_at = current_cycle(contract_anchor(contract), data.interval_days) + timedelta(days=data.interval_days)
+    else:
+        row.next_generate_at = now + timedelta(days=data.interval_days)
     row.version += 1
     db.add(
         AuditLog(
@@ -2429,6 +2512,10 @@ def reassign_schedule(
     assignee = checklist_assignee(db, data.assigned_user_id)
     previous_user_id = row.assigned_user_id
     row.assigned_user_id = assignee.id
+    if row.is_contract_managed:
+        linked_client = db.get(Client, row.client_id)
+        if linked_client:
+            linked_client.checklist_engineer_user_id = assignee.id
     row.version += 1
     open_rows = list(
         db.scalars(
@@ -2469,6 +2556,10 @@ def _transfer_schedule(
 ) -> int:
     previous_user_id = row.assigned_user_id
     row.assigned_user_id = assigned_user_id
+    if row.is_contract_managed:
+        linked_client = db.get(Client, row.client_id)
+        if linked_client:
+            linked_client.checklist_engineer_user_id = assigned_user_id
     row.version += 1
     open_rows = list(
         db.scalars(
@@ -2838,6 +2929,8 @@ def generate_due_schedules(
     )
     for schedule in schedules:
         while as_server_time(schedule.next_generate_at) <= horizon and generated < 500:
+            if not schedule_allows_date(db, schedule, schedule.next_generate_at):
+                break
             exists = db.scalar(
                 select(ServiceChecklistOccurrence.id).where(
                     ServiceChecklistOccurrence.schedule_id == schedule.id,

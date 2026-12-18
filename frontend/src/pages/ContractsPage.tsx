@@ -613,6 +613,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
       included_request_limit: data.included_request_limit
         ? Number(data.included_request_limit)
         : null,
+      delivery_date: data.delivery_date || null,
       renewal_notice_date: data.renewal_notice_date || null,
       status: "ACTIVE",
       is_active: true,
@@ -626,6 +627,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
       status: data.status,
       start_date: data.start_date,
       end_date: data.end_date,
+      delivery_date: data.delivery_date || null,
       renewal_notice_date: data.renewal_notice_date || null,
       timezone: String(data.timezone).trim(),
       calendar_id: Number(data.calendar_id),
@@ -1176,6 +1178,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                 slotProps={{ inputLabel: { shrink: true } }}
               />
             </Stack>
+            <TextField type="date" name="delivery_date" label="Delivery date" fullWidth margin="normal" slotProps={{ inputLabel: { shrink: true } }} helperText="Starts the client preventive maintenance checklist." />
             <TextField
               type="date"
               name="renewal_notice_date"
@@ -1552,7 +1555,8 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       margin="normal"
                       slotProps={{ inputLabel: { shrink: true } }}
                     />
-                    <TextField
+                    <TextField type="date" name="delivery_date" label="Delivery date" defaultValue={selected.delivery_date ?? ""} fullWidth margin="normal" slotProps={{ inputLabel: { shrink: true } }} helperText="Starts the client preventive maintenance checklist." />
+                <TextField
                       type="date"
                       name="renewal_notice_date"
                       label={t("contractsPage.renewalNotice")}

@@ -130,6 +130,10 @@ from app.modules.contracts.models import Contract, ContractClientLink
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
 from app.modules.reports.spreadsheet import XLSX_MEDIA_TYPE, spreadsheet
+from app.modules.service_checklists.contract_provision import (
+    sync_contract_checklists,
+    validate_client_checklist_engineer,
+)
 
 router = APIRouter(prefix="/clients", tags=["clients"])
 catalog_router = APIRouter(tags=["CRM catalogs"])
@@ -761,6 +765,8 @@ def create_client(
 
 def create_client_record(db: Session, data: ClientCreate, actor: User, *, commit: bool = True) -> Client:
     permissions = effective_permissions(db, actor).permissions
+    if data.checklist_engineer_user_id is not None:
+        validate_client_checklist_engineer(db, actor, data.checklist_engineer_user_id)
     if "client.manage" not in permissions:
         if "project.create" not in permissions or actor.department_id is None:
             raise AuthorizationError("Client creation requires Project Management and an owning department.")
@@ -977,6 +983,8 @@ def update_client_record(db: Session, client_id: int, data: ClientUpdate, actor:
     if not client:
         raise NotFoundError()
     changes = data.model_dump(exclude_unset=True)
+    if "checklist_engineer_user_id" in changes:
+        validate_client_checklist_engineer(db, actor, changes["checklist_engineer_user_id"])
     shared_department_ids = changes.pop("shared_department_ids", None)
     old_path = " > ".join(item.name for item in get_client_path(db, client.id))
     if "parent_client_id" in changes:
@@ -1050,6 +1058,8 @@ def update_client_record(db: Session, client_id: int, data: ClientUpdate, actor:
     for key, value in changes.items():
         setattr(client, key, value)
     db.flush()
+    if "checklist_engineer_user_id" in changes or "is_active" in changes:
+        sync_contract_checklists(db, {client.id}, actor)
     audit_values: dict[str, object] = dict(changes)
     if "parent_client_id" in changes:
         audit_values["old_hierarchy_path"] = old_path

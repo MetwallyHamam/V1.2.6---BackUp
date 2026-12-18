@@ -16,6 +16,7 @@ class ContractCreate(BaseModel):
     start_date: date
     end_date: date
     acceptance_date: date | None = None
+    delivery_date: date | None = None
     renewal_notice_date: date | None = None
     timezone: str = "Africa/Cairo"
     calendar_id: int
@@ -42,6 +43,8 @@ class ContractCreate(BaseModel):
     def dates_are_valid(self) -> "ContractCreate":
         if self.end_date <= self.start_date:
             raise ValueError("Contract end date must be after start date.")
+        if self.delivery_date and self.delivery_date > self.end_date:
+            raise ValueError("Contract delivery date must not follow the contract end date.")
         return self
 
 
@@ -89,6 +92,7 @@ class ContractUpdate(BaseModel):
     start_date: date | None = None
     end_date: date | None = None
     acceptance_date: date | None = None
+    delivery_date: date | None = None
     renewal_notice_date: date | None = None
     timezone: str | None = Field(default=None, max_length=100)
     calendar_id: int | None = None

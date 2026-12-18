@@ -1,15 +1,20 @@
+import base64
 import csv
+import hashlib
+import hmac
 import io
+import json
 from datetime import date, datetime, time
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
 from app.core.clock import server_clock_settings, server_now, server_timezone
+from app.core.config import get_settings
 from app.core.exceptions import AuthorizationError, ConflictError
 from app.db.session import get_db
 from app.modules.clients.models import Client
@@ -93,82 +98,109 @@ def operational_payload(
     date_to: date,
     client_id: int | None,
     department_id: int | None,
+    *,
+    report: Literal["all", "clients", "departments"] = "all",
+    client_limit: int | None = None,
+    client_cursor: str | None = None,
+    client_search: str | None = None,
 ) -> dict[str, object]:
     start, end = bounds(date_from, date_to)
     permissions = set(effective_permissions(db, user).permissions)
-    clients_query = select(Client).order_by(Client.name)
-    if "ticket.view.all" not in permissions:
-        visible_client_ids = (
-            visible_ticket_query(db, user).with_only_columns(Ticket.client_id).distinct()
-        )
-        clients_query = clients_query.where(Client.id.in_(visible_client_ids))
-    if client_id is not None:
-        clients_query = clients_query.where(Client.id == client_id)
-    clients = list(db.scalars(clients_query))
     client_rows: list[dict[str, object]] = []
-    for client in clients:
-        tickets = (
-            db.scalar(
-                select(func.count(Ticket.id)).where(
-                    Ticket.client_id == client.id,
-                    Ticket.created_at >= start,
-                    Ticket.created_at <= end,
-                )
+    next_client_cursor = None
+    if report in {"all", "clients"}:
+        clients_query = select(Client.id, Client.name).order_by(Client.name, Client.id)
+        if "ticket.view.all" not in permissions:
+            visible_client_ids = (
+                visible_ticket_query(db, user).with_only_columns(Ticket.client_id).distinct()
             )
-            or 0
-        )
-        entitlements = list(
-            db.scalars(
-                select(ClientVisitEntitlement).where(
-                    ClientVisitEntitlement.client_id == client.id,
-                    ClientVisitEntitlement.service_period_end >= date_from,
-                    ClientVisitEntitlement.service_period_start <= date_to,
-                )
+            clients_query = clients_query.where(Client.id.in_(visible_client_ids))
+        if client_id is not None:
+            clients_query = clients_query.where(Client.id == client_id)
+        search = (client_search or "").strip()
+        if search:
+            clients_query = clients_query.where(or_(
+                Client.name.icontains(search, autoescape=True), Client.code.icontains(search, autoescape=True),
+            ))
+        scope = json.dumps([user.id, str(date_from), str(date_to), client_id, search, client_limit])
+        secret = get_settings().secret_key.encode()
+
+        def sign(value: str) -> str:
+            return hmac.new(secret, f"operations-clients:{scope}:{value}".encode(), hashlib.sha256).hexdigest()
+
+        if client_cursor:
+            try:
+                value, signature = client_cursor.rsplit(".", 1)
+                if not hmac.compare_digest(sign(value), signature):
+                    raise ValueError
+                name, last_id = json.loads(base64.urlsafe_b64decode(value).decode())
+                if not isinstance(name, str) or not isinstance(last_id, int) or last_id < 1:
+                    raise ValueError
+            except (ValueError, TypeError, UnicodeError) as exc:
+                raise HTTPException(status_code=400, detail="Invalid operational report client cursor.") from exc
+            clients_query = clients_query.where(or_(
+                Client.name > name, and_(Client.name == name, Client.id > last_id),
+            ))
+        if client_limit is not None:
+            clients_query = clients_query.limit(client_limit + 1)
+        clients = db.execute(clients_query).all()
+        if client_limit is not None and len(clients) > client_limit:
+            clients = clients[:client_limit]
+            last_id, last_name = clients[-1]
+            value = base64.urlsafe_b64encode(json.dumps([last_name, last_id], ensure_ascii=False).encode()).decode()
+            next_client_cursor = f"{value}.{sign(value)}"
+
+        # Aggregate only the clients in this page. Chunk full CSV exports to stay below
+        # SQL Server's parameter limit without issuing individual queries per client.
+        for offset in range(0, len(clients), 200):
+            batch = clients[offset:offset + 200]
+            ids = [client.id for client in batch]
+            tickets_by_client = dict(db.execute(
+                select(Ticket.client_id, func.count(Ticket.id)).where(
+                    Ticket.client_id.in_(ids), Ticket.created_at >= start, Ticket.created_at <= end,
+                ).group_by(Ticket.client_id)
+            ).all())
+            entitlement_filter = (
+                ClientVisitEntitlement.client_id.in_(ids),
+                ClientVisitEntitlement.service_period_end >= date_from,
+                ClientVisitEntitlement.service_period_start <= date_to,
             )
-        )
-        entitlement_ids = [item.id for item in entitlements]
-        completed = (
-            db.scalar(
-                select(func.count(ClientVisitOccurrence.id)).where(
-                    ClientVisitOccurrence.client_id == client.id,
-                    ClientVisitOccurrence.status == "COMPLETED",
-                    ClientVisitOccurrence.actual_ended_at >= start,
-                    ClientVisitOccurrence.actual_ended_at <= end,
-                )
-            )
-            or 0
-        )
-        consumed = 0
-        if entitlement_ids:
-            consumed = (
-                db.scalar(
-                    select(func.coalesce(func.sum(VisitEntitlementLedgerEntry.quantity), 0)).where(
-                        VisitEntitlementLedgerEntry.entitlement_id.in_(entitlement_ids),
-                        VisitEntitlementLedgerEntry.entry_type.in_(["CONSUMPTION", "REVERSAL"]),
-                    )
-                )
-                or 0
-            )
-        entitled = sum(item.allowed_visits for item in entitlements)
-        client_rows.append(
-            {
-                "client_id": client.id,
-                "client": client.name,
-                "tickets_created": tickets,
-                "entitled_visits": entitled,
-                "completed_visits": completed,
-                "consumed_visits": -int(consumed),
-                "remaining_visits": entitled + int(consumed),
-                "evidence_url": f"/tickets?client_id={client.id}&created_from={date_from}&created_to={date_to}",
-            }
-        )
+            entitled_by_client = dict(db.execute(
+                select(ClientVisitEntitlement.client_id, func.sum(ClientVisitEntitlement.allowed_visits))
+                .where(*entitlement_filter).group_by(ClientVisitEntitlement.client_id)
+            ).all())
+            completed_by_client = dict(db.execute(
+                select(ClientVisitOccurrence.client_id, func.count(ClientVisitOccurrence.id)).where(
+                    ClientVisitOccurrence.client_id.in_(ids), ClientVisitOccurrence.status == "COMPLETED",
+                    ClientVisitOccurrence.actual_ended_at >= start, ClientVisitOccurrence.actual_ended_at <= end,
+                ).group_by(ClientVisitOccurrence.client_id)
+            ).all())
+            consumed_by_client = dict(db.execute(
+                select(ClientVisitEntitlement.client_id, func.sum(VisitEntitlementLedgerEntry.quantity))
+                .join(VisitEntitlementLedgerEntry, VisitEntitlementLedgerEntry.entitlement_id == ClientVisitEntitlement.id)
+                .where(*entitlement_filter, VisitEntitlementLedgerEntry.entry_type.in_(["CONSUMPTION", "REVERSAL"]))
+                .group_by(ClientVisitEntitlement.client_id)
+            ).all())
+            for client in batch:
+                entitled = int(entitled_by_client.get(client.id, 0) or 0)
+                consumed = int(consumed_by_client.get(client.id, 0) or 0)
+                client_rows.append({
+                    "client_id": client.id,
+                    "client": client.name,
+                    "tickets_created": int(tickets_by_client.get(client.id, 0) or 0),
+                    "entitled_visits": entitled,
+                    "completed_visits": int(completed_by_client.get(client.id, 0) or 0),
+                    "consumed_visits": -consumed,
+                    "remaining_visits": entitled + consumed,
+                    "evidence_url": f"/tickets?client_id={client.id}&created_from={date_from}&created_to={date_to}",
+                })
 
     departments_query = select(Department).order_by(Department.name)
     if "dashboard.executive" not in permissions:
         departments_query = departments_query.where(Department.id == user.department_id)
     if department_id is not None:
         departments_query = departments_query.where(Department.id == department_id)
-    departments = list(db.scalars(departments_query))
+    departments = list(db.scalars(departments_query)) if report in {"all", "departments"} else []
     department_rows: list[dict[str, object]] = []
     for department in departments:
         user_ids = list(
@@ -295,6 +327,7 @@ def operational_payload(
         "warnings": [],
         "definitions": definitions,
         "clients": client_rows,
+        "next_client_cursor": next_client_cursor,
         "departments": department_rows,
     }
 
@@ -367,10 +400,17 @@ def operational_report(
     date_to: date,
     client_id: int | None = None,
     department_id: int | None = None,
+    report: Literal["all", "clients", "departments"] = "all",
+    client_limit: int = Query(default=25, ge=1, le=100),
+    client_cursor: str | None = Query(default=None, max_length=2048),
+    client_search: str | None = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("dashboard.manager")),
 ) -> dict[str, object]:
-    return operational_payload(db, user, date_from, date_to, client_id, department_id)
+    return operational_payload(
+        db, user, date_from, date_to, client_id, department_id, report=report,
+        client_limit=client_limit, client_cursor=client_cursor, client_search=client_search,
+    )
 
 
 @router.get("/dashboard-inventory")
@@ -514,10 +554,13 @@ def operational_export(
     report: Literal["clients", "departments"] = Query(),
     client_id: int | None = None,
     department_id: int | None = None,
+    client_search: str | None = Query(default=None, max_length=200),
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("report.export")),
 ) -> StreamingResponse:
-    payload = operational_payload(db, user, date_from, date_to, client_id, department_id)
+    payload = operational_payload(
+        db, user, date_from, date_to, client_id, department_id, report=report, client_search=client_search,
+    )
     rows = payload[report]
     assert isinstance(rows, list)
     output = io.StringIO()

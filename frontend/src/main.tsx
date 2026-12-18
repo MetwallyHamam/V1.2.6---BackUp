@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
 import { App } from './App'
 import { AuthProvider } from './auth/AuthContext'
-import { navigationManifest } from './auth/supportAssistantApp'
+import { initializeAppWindow, updateNavigationAppMetadata } from './auth/supportAssistantApp'
+import './components/SupportAssistantInstallButton'
 import { ApplicationErrorBoundary } from './components/ApplicationErrorBoundary'
 import { GlobalFeedback } from './components/GlobalFeedback'
 import { ApplicationTheme } from './theme/ApplicationTheme'
@@ -15,13 +16,12 @@ import './utils/serverTime'
 import { queryClient } from './queryClient'
 
 const appPath = window.location.pathname.slice(import.meta.env.BASE_URL.length - 1)
-document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute(
-  'href', `${import.meta.env.BASE_URL}${navigationManifest(appPath)}`,
-)
+initializeAppWindow(appPath)
+updateNavigationAppMetadata(appPath)
 
 if ('serviceWorker' in navigator && import.meta.env.PROD) {
   window.addEventListener('load', () => {
-    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+    void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL, updateViaCache: "none" }).catch(() => undefined)
   })
 }
 

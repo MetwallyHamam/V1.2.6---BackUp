@@ -248,3 +248,6 @@ def apply_renewal_update(
     recalculate_client_contract_service_status(
         db, {contract.client_id, *contract.linked_client_ids}
     )
+    from app.modules.service_checklists.contract_provision import sync_contract_checklists
+
+    sync_contract_checklists(db, contract.customer_ids, actor)

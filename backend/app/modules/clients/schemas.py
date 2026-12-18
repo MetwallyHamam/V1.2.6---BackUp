@@ -15,6 +15,7 @@ class ClientCreate(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     status_id: int
     owner_department_id: int | None = None
+    checklist_engineer_user_id: int | None = None
     shared_department_ids: list[int] = Field(default_factory=list)
     organization_id: int | None = None
     parent_client_id: int | None = None
@@ -35,6 +36,7 @@ class ClientUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=200)
     status_id: int | None = None
     owner_department_id: int | None = None
+    checklist_engineer_user_id: int | None = None
     shared_department_ids: list[int] | None = None
     organization_id: int | None = None
     parent_client_id: int | None = None
@@ -58,6 +60,7 @@ class ClientRead(OrmModel):
     name: str
     status_id: int
     owner_department_id: int | None = None
+    checklist_engineer_user_id: int | None = None
     shared_department_ids: list[int] = Field(default_factory=list)
     organization_id: int | None = None
     parent_client_id: int | None = None

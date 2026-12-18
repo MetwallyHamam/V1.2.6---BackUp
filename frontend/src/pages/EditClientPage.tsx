@@ -45,6 +45,7 @@ type Client = {
   name: string;
   status_id: number;
   owner_department_id: number | null;
+  checklist_engineer_user_id?: number | null;
   shared_department_ids: number[];
   parent_client_id: number | null;
   timezone: string;
@@ -157,6 +158,9 @@ export function EditClientPage() {
   const [cityOpen, setCityOpen] = useState(false);
   const [selectedCountryId, setSelectedCountryId] = useState("");
   const [ownerDepartmentId, setOwnerDepartmentId] = useState("");
+  const [checklistEngineerId, setChecklistEngineerId] = useState("");
+  const canAssignChecklist = hasPermission("service_checklist.schedule.manage") || hasPermission("service_checklist.reassign");
+  const checklistEngineers = useQuery({ queryKey: ["service-checklist-assignees"], queryFn: async () => (await api.get<Array<{ id: number; full_name: string }>>("/service-checklists/assignees")).data, enabled: canAssignChecklist });
   const [sharedDepartments, setSharedDepartments] = useState<Department[]>([]);
   const today = serverDateInput();
   const [reportFrom, setReportFrom] = useState(`${today.slice(0, 8)}01`);
@@ -205,6 +209,7 @@ export function EditClientPage() {
   useEffect(() => {
     if (client.data && departments.data) {
       setOwnerDepartmentId(String(client.data.owner_department_id ?? ""));
+      setChecklistEngineerId(String(client.data.checklist_engineer_user_id ?? ""));
       setSharedDepartments(
         departments.data.filter((department) =>
           client.data!.shared_department_ids.includes(department.id),
@@ -339,6 +344,7 @@ export function EditClientPage() {
       name: String(values.name).trim(),
       status_id: Number(values.status_id),
       owner_department_id: Number(ownerDepartmentId),
+      ...(canAssignChecklist && checklistEngineerId !== String(client.data?.checklist_engineer_user_id ?? "") ? { checklist_engineer_user_id: checklistEngineerId ? Number(checklistEngineerId) : null } : {}),
       shared_department_ids: sharedDepartments
         .map((department) => department.id)
         .filter((departmentId) => departmentId !== Number(ownerDepartmentId)),
@@ -654,6 +660,9 @@ export function EditClientPage() {
             />
           )}
         />
+        {canAssignChecklist && <TextField select fullWidth margin="normal" label="Dedicated checklist engineer" value={checklistEngineerId} onChange={event => setChecklistEngineerId(event.target.value)} helperText="Applies to current and future contract-managed maintenance checklists.">
+          <MenuItem value="">Unassigned</MenuItem>{checklistEngineers.data?.map(engineer => <MenuItem key={engineer.id} value={String(engineer.id)}>{engineer.full_name}</MenuItem>)}
+        </TextField>}
         <input type="hidden" name="parent_client_id" value={selectedParentId ?? ""} />
         <Autocomplete<Client | HierarchyNode>
           key={id}

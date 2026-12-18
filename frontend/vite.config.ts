@@ -29,6 +29,10 @@ export default defineConfig(({ mode }) => {
         dependencies.filter((dependency) => !/\/query-[^/]+\.js$/.test(dependency)),
     },
     rollupOptions: {
+      input: {
+        main: 'index.html',
+        assistant: 'assistant-index.html',
+      },
       output: {
         manualChunks(id) {
           if (id.indexOf('node_modules') === -1) return undefined

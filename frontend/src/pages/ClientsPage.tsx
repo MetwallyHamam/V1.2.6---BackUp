@@ -271,6 +271,9 @@ function ClientDirectory() {
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [contractClient, setContractClient] = useState<Client | null>(null)
   const [ownerDepartmentId, setOwnerDepartmentId] = useState('')
+  const [checklistEngineerId, setChecklistEngineerId] = useState('')
+  const canAssignChecklist = hasPermission('service_checklist.schedule.manage') || hasPermission('service_checklist.reassign')
+  const checklistEngineers = useQuery({ queryKey: ['service-checklist-assignees'], queryFn: async () => (await api.get<Array<{id:number;full_name:string}>>('/service-checklists/assignees')).data, enabled: dialogOpen && canAssignChecklist })
   const [sharedDepartments, setSharedDepartments] = useState<Department[]>([])
   const [parentClient, setParentClient] = useState<Client | null>(null)
   const [parentClientSearch, setParentClientSearch] = useState('')
@@ -342,6 +345,7 @@ function ClientDirectory() {
       setDialogOpen(false)
       setAccesses([])
       setOwnerDepartmentId('')
+      setChecklistEngineerId('')
       setSharedDepartments([])
       setParentClient(null)
       setParentClientSearch('')
@@ -404,6 +408,7 @@ function ClientDirectory() {
       address: String(data.address).trim() || null,
       status_id: Number(data.status_id),
       owner_department_id: Number(data.owner_department_id),
+      ...(checklistEngineerId ? { checklist_engineer_user_id: Number(checklistEngineerId) } : {}),
       organization_id: organizationId ? Number(organizationId) : null,
       shared_department_ids: sharedDepartments.map(department => department.id).filter(id => id !== Number(data.owner_department_id)),
       parent_client_id: parentClient?.id ?? null,
@@ -777,6 +782,9 @@ function ClientDirectory() {
             <TextField name="owner_department_id" label={t('clients.ownerDepartment')} select required fullWidth margin="normal" value={ownerDepartmentId} onChange={event => { setOwnerDepartmentId(event.target.value); setSharedDepartments(current => current.filter(department => department.id !== Number(event.target.value))) }}>
               {departments.data?.map(department => <MenuItem key={department.id} value={department.id}>{getLocalizedName(department, language)}</MenuItem>)}
             </TextField>
+            {canAssignChecklist && <TextField select fullWidth margin="normal" label="Dedicated checklist engineer" value={checklistEngineerId} onChange={event => setChecklistEngineerId(event.target.value)} helperText="The maintenance checklist is created when a delivered active contract is linked.">
+              <MenuItem value="">Unassigned</MenuItem>{checklistEngineers.data?.map(engineer => <MenuItem key={engineer.id} value={String(engineer.id)}>{engineer.full_name}</MenuItem>)}
+            </TextField>}
             <MobileMultiAutocomplete options={(departments.data ?? []).filter(department => department.id !== Number(ownerDepartmentId))} value={sharedDepartments} onChange={(_, value) => setSharedDepartments(value)} getOptionLabel={department => getLocalizedName(department, language)} isOptionEqualToValue={(option, value) => option.id === value.id} renderInput={params => <TextField {...params} label={t('clients.sharedDepartments')} margin="normal" helperText={t('clients.sharedHint')} />} />
             <Autocomplete
               fullWidth
@@ -849,6 +857,7 @@ function ClientDirectory() {
               <Typography variant="h6">{String(clientReview.name ?? '')}</Typography>
               <Typography>{t('clients.status')} · {getLocalizedName(statuses.data?.find(item => item.id === Number(clientReview.status_id)), language)}</Typography>
               <Typography>{t('clients.ownerDepartment')} · {getLocalizedName(departments.data?.find(item => item.id === Number(ownerDepartmentId)), language)}</Typography>
+              {canAssignChecklist && <Typography>Dedicated checklist engineer ? {checklistEngineers.data?.find(item => String(item.id) === checklistEngineerId)?.full_name ?? 'Unassigned'}</Typography>}
               {organizationId && <Typography>{t('clients.organization')} · {organizations.data?.find(item => item.id === Number(organizationId))?.name}</Typography>}
               {sharedDepartments.length > 0 && <Typography>{t('clients.sharedDepartments')} · {sharedDepartments.map(item => getLocalizedName(item, language)).join(', ')}</Typography>}
               {parentClient && <Typography>{t('clients.parentOptional')} · {parentClient.name}</Typography>}
@@ -868,7 +877,7 @@ function ClientDirectory() {
             </Stack>}
           </DialogContent>
           <DialogActions>
-            <Button type="button" disabled={create.isPending} onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setSharedDepartments([]); setParentClient(null); setParentClientSearch('') }}>{t('clients.cancel')}</Button>
+            <Button type="button" disabled={create.isPending} onClick={() => { setDialogOpen(false); setAccesses([]); setSelectedCountry(null); setOwnerDepartmentId(''); setChecklistEngineerId(''); setSharedDepartments([]); setParentClient(null); setParentClientSearch('') }}>{t('clients.cancel')}</Button>
             <Box flexGrow={1} />
             {clientStep > 0 && <Button type="button" disabled={create.isPending || createOrganization.isPending} onClick={() => { setClientStep(clientStep - 1); setClientStepError('') }}>{t('clients.wizard.back')}</Button>}
             <Button type="submit" variant="contained" disabled={create.isPending || createOrganization.isPending}>{t(clientStep === clientReviewStep ? 'clients.saveClient' : 'clients.wizard.next')}</Button>

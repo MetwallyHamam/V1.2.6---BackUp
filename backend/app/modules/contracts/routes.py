@@ -92,8 +92,8 @@ from app.modules.contracts.schemas import (
     ContractTemplateRead,
     ContractTemplateTypeRead,
     ContractTemplateTypeWrite,
-    ContractTemplateWrite,
     ContractTemplateVisit,
+    ContractTemplateWrite,
     ContractTypeClientPage,
     ContractTypeDefaultsPreview,
     ContractTypeRead,
@@ -139,7 +139,15 @@ from app.modules.projects.models import (
     ProjectDeliveryScope,
 )
 from app.modules.projects.numbering import lock_number_allocation
-from app.modules.projects.schemas import DeliveryCoverageDecision, DeliveryCoverageRequestRead, UnassignedDeliveryScopeRead
+from app.modules.projects.schemas import (
+    DeliveryCoverageDecision,
+    DeliveryCoverageRequestRead,
+    UnassignedDeliveryScopeRead,
+)
+from app.modules.service_checklists.contract_provision import (
+    sync_contract_checklists,
+    validate_client_checklist_engineer,
+)
 from app.modules.tickets.inquiry import inquiry_sla_exempt
 from app.modules.tickets.models import Ticket, TicketType
 from app.modules.tickets.service import ensure_ticket_access
@@ -2338,6 +2346,7 @@ def create_contract_record(data: ContractCreate, db: Session, actor: User) -> Co
     recalculate_client_contract_service_status(
         db, {contract.client_id, *contract.linked_client_ids}
     )
+    sync_contract_checklists(db, contract.customer_ids, actor)
     return contract
 
 
@@ -2401,6 +2410,8 @@ def create_contract_from_template_record(
         source_template_version=item.version,
         onboarding_idempotency_key=data.idempotency_key,
     )
+    if contract.delivery_date and contract.delivery_date > contract.end_date:
+        raise ConflictError("INVALID_CONTRACT_DELIVERY_DATE", "Delivery date must not follow the contract end date.")
     for key, value in data.change_overrides.items():
         if key in {
             "support_summary",
@@ -2478,6 +2489,7 @@ def create_contract_from_template_record(
             ),
         )
     )
+    sync_contract_checklists(db, {client.id}, actor)
     return contract
 
 
@@ -2487,6 +2499,8 @@ def onboard_client(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("client.manage")),
 ) -> ClientOnboardingRead:
+    if data.client.checklist_engineer_user_id is not None:
+        validate_client_checklist_engineer(db, actor, data.client.checklist_engineer_user_id)
     if data.client.owner_department_id is None:
         raise ConflictError(
             "OWNER_DEPARTMENT_REQUIRED", "Select the department that owns this client."
@@ -2780,6 +2794,7 @@ def apply_template_to_contract(
         reconcile_contract_dates(db, contract, contract.start_date, new_end, actor)
         contract.end_date = new_end
         recalculate_client_contract_service_status(db, contract.customer_ids)
+        sync_contract_checklists(db, contract.customer_ids, actor)
     if "COVERAGE" in sections:
         existing = list(
             db.scalars(
@@ -2989,6 +3004,7 @@ def apply_contract_client_selection(
         ensure_contract_client_access(db, actor, customer_id)
     replace_contract_clients(db, contract, selected)
     recalculate_client_contract_service_status(db, affected_clients)
+    sync_contract_checklists(db, affected_clients, actor)
     db.add(
         AuditLog(
             actor_user_id=actor.id,
@@ -3044,6 +3060,8 @@ def update_contract(
             changes.get("applies_to_all_clients", contract.applies_to_all_clients))
     start_date = changes.get("start_date", contract.start_date)
     end_date = changes.get("end_date", contract.end_date)
+    if changes.get("delivery_date") and changes["delivery_date"] > end_date:
+        raise ConflictError("INVALID_CONTRACT_DELIVERY_DATE", "Delivery date must not follow the contract end date.")
     reconcile_contract_dates(db, contract, start_date, end_date, actor)
     old_values = {field: getattr(contract, field) for field in changes}
     for field, value in changes.items():
@@ -3077,6 +3095,7 @@ def update_contract(
     recalculate_client_contract_service_status(
         db, previous_clients | contract.customer_ids
     )
+    sync_contract_checklists(db, previous_clients | contract.customer_ids, actor)
     db.commit()
     db.refresh(contract)
     return contract
@@ -4143,6 +4162,7 @@ def transition_contract_lifecycle(
         if successor:
             affected_clients.update({successor.client_id, *successor.linked_client_ids})
     recalculate_client_contract_service_status(db, affected_clients)
+    sync_contract_checklists(db, affected_clients, actor)
     db.commit()
     return {"contract_id": contract.id, "stage": _lifecycle_stage(contract, latest, server_today()), "renewal_id": latest.id if latest else None}
 

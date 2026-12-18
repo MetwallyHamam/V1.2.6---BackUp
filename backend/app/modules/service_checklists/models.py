@@ -11,6 +11,7 @@ from sqlalchemy import (
     Unicode,
     UnicodeText,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -193,6 +194,8 @@ class ServiceChecklistSchedule(Base):
     __tablename__ = "service_checklist_schedules"
     __table_args__ = (
         UniqueConstraint("template_id", "client_id", "starts_at"),
+        Index("uq_checklist_contract_client", "client_id", unique=True,
+              mssql_where=text("is_contract_managed = 1"), sqlite_where=text("is_contract_managed = 1")),
         Index(
             "ix_service_checklist_schedule_generation", "is_active", "is_paused", "next_generate_at"
         ),
@@ -203,6 +206,8 @@ class ServiceChecklistSchedule(Base):
     template_id: Mapped[int] = mapped_column(IdType, ForeignKey("service_checklist_templates.id"))
     client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
     assigned_user_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("users.id"))
+    contract_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("contracts.id", name="fk_checklist_schedule_contract", ondelete="SET NULL"))
+    is_contract_managed: Mapped[bool] = mapped_column(Boolean, default=False)
     starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     next_generate_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     interval_days: Mapped[int] = mapped_column(Integer)

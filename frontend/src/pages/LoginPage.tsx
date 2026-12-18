@@ -24,7 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "../auth/AuthContext";
-import { appReturnPath, configuredCallCenterLanding, isSupportAssistantAppPath, isSupportAssistantWindow, supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { appReturnPath, assistantLoginContext, configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { consumeReturnPath, consumeSessionEndReason } from "../api/client";
 
 type Form = { login: string; password: string };
@@ -79,10 +79,10 @@ export function supportAssistantLoginDestination(
   if (user.require_password_change) return `${supportAssistantAppPath}/change-password`;
   const from = state?.from;
   if (from?.pathname && isSupportAssistantAppPath(from.pathname) &&
-    (from.pathname !== supportAssistantAppPath || from.search || from.hash)) {
+    ![`${supportAssistantAppPath}/login`, `${supportAssistantAppPath}/change-password`, `${supportAssistantAppPath}/unauthorized`].includes(from.pathname.toLowerCase())) {
     return `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`;
   }
-  return configuredCallCenterLanding(user, true) ?? supportAssistantAppPath;
+  return supportAssistantAppPath;
 }
 
 export function implementationLoginDestination(
@@ -125,6 +125,11 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
     return reason ? (messages[reason] ?? "Please sign in again.") : "";
   });
   const [savedReturnPath] = useState(() => consumeReturnPath());
+  const loginState = location.state as LoginNavigationState | null;
+  const savedPath = appReturnPath(savedReturnPath);
+  const assistant = !implementation && assistantLoginContext(location.pathname, window.name,
+    loginState?.from?.pathname, loginState?.manualLogout ? null : savedPath);
+
   const {
     register,
     handleSubmit,
@@ -139,18 +144,13 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         navigate(implementationLoginDestination(user, location.state as LoginNavigationState | null), { replace: true });
         return;
       }
-      const loginState = location.state as LoginNavigationState | null;
-      const savedPath = appReturnPath(savedReturnPath);
-      const savedAssistantPath = savedPath && isSupportAssistantAppPath(savedPath.split(/[?#]/)[0]) ? savedPath : null;
-      const assistant = isSupportAssistantAppPath(location.pathname) ||
-        isSupportAssistantWindow(window.name) ||
-        (!loginState?.manualLogout && !!savedAssistantPath && !loginState?.from?.pathname);
       if (assistant) {
         const from = loginState?.from;
-        const destination = !user.require_password_change && !from?.pathname && savedAssistantPath
-          ? savedAssistantPath
-          : supportAssistantLoginDestination(user, loginState);
-        navigate(destination, {
+        const savedAssistantPath = savedPath && isSupportAssistantAppPath(savedPath.split(/[?#]/)[0]) ? savedPath : null;
+        const restoredState = !from?.pathname && savedAssistantPath && !loginState?.manualLogout
+          ? { from: { pathname: savedAssistantPath.split(/[?#]/)[0], search: new URL(savedAssistantPath, window.location.origin).search, hash: new URL(savedAssistantPath, window.location.origin).hash } }
+          : loginState;
+        navigate(supportAssistantLoginDestination(user, restoredState), {
           replace: true,
           state: user.require_password_change ? { from } : from?.state,
         });
@@ -182,28 +182,29 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         display: "grid",
         gridTemplateRows: "1fr",
         overflowY: "auto",
-        px: { xs: 2.5, sm: 5, lg: 7 },
-        pt: { xs: 2.5, sm: 4 },
-        pb: { xs: 3, sm: 4 },
+        px: assistant ? { xs: 1.5, sm: 2.5 } : { xs: 2.5, sm: 5, lg: 7 },
+        pt: assistant ? "max(16px, env(safe-area-inset-top))" : { xs: 2.5, sm: 4 },
+        pb: assistant ? "max(16px, env(safe-area-inset-bottom))" : { xs: 3, sm: 4 },
         bgcolor: "#07172a",
         backgroundImage: "linear-gradient(180deg, rgba(5,16,32,.08), rgba(5,16,32,.42) 80%, rgba(5,16,32,.88)), url(" + loginBackground + ")",
         backgroundPosition: { xs: "center, 68% center", md: "center, center center" },
         backgroundSize: "cover",
-        [artworkLayout]: {
+        ...(!assistant && { [artworkLayout]: {
           backgroundImage: "url(" + loginBackground + ")",
           backgroundSize: "100% 100%",
           backgroundPosition: "center",
           backgroundRepeat: "no-repeat",
           bgcolor: "#051138",
-        },
+        } }),
+        ...(assistant && { backgroundImage: "linear-gradient(155deg, #064e57 0%, #08776e 100%)", alignItems: "safe center" }),
       }}
     >
       <Box sx={{
         display: "grid",
         alignItems: "center",
-        justifyItems: { xs: "center", md: "start" },
-        py: { xs: 3, md: 4 },
-        pl: { md: "clamp(0px, 3vw, 70px)" },
+        justifyItems: assistant ? "center" : { xs: "center", md: "start" },
+        py: assistant ? 0 : { xs: 3, md: 4 },
+        pl: assistant ? 0 : { md: "clamp(0px, 3vw, 70px)" },
       }}>
         <Paper
           component="form"
@@ -212,19 +213,20 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
           elevation={0}
           sx={{
             width: "100%", maxWidth: 410, boxSizing: "border-box",
-            px: { xs: 3, sm: 4 }, py: { xs: 3, sm: 3.5 },
+            px: assistant ? { xs: 2, sm: 3 } : { xs: 3, sm: 4 }, py: assistant ? 2.5 : { xs: 3, sm: 3.5 },
             borderRadius: 4, bgcolor: "#f8fafc",
             boxShadow: "0 24px 80px rgba(2, 13, 29, .38)",
           }}
         >
-          <Typography component="h1" variant="h4" fontWeight={900} color="#0a1f46" gutterBottom>
-            {t(implementation ? "auth.implementation.signIn" : "auth.welcomeBack")}
+          {assistant && <Box component="img" src={`${import.meta.env.BASE_URL}support-assistant-icon-192.png`} alt="MIHUB Support Assistant" sx={{ display: "block", width: 64, height: 64, borderRadius: 3, mb: 2, mx: "auto" }} />}
+          <Typography component="h1" variant={assistant ? "h5" : "h4"} fontWeight={900} color="#0a1f46" gutterBottom textAlign={assistant ? "center" : undefined}>
+            {t(assistant ? "auth.assistantSignIn" : implementation ? "auth.implementation.signIn" : "auth.welcomeBack")}
           </Typography>
           <Typography
             color="text.secondary"
-            sx={{ mb: 3, "@media (max-height: 700px)": { mb: 1 } }}
+            sx={{ mb: assistant ? 1.5 : 3, textAlign: assistant ? "center" : undefined, "@media (max-height: 700px)": { mb: 1 } }}
           >
-            {t(implementation ? "auth.implementation.prompt" : "auth.workspacePrompt")}
+            {t(assistant ? "auth.assistantPrompt" : implementation ? "auth.implementation.prompt" : "auth.workspacePrompt")}
           </Typography>
           {sessionNotice && (
             <Alert severity="warning" sx={{ mb: 2 }}>
@@ -323,10 +325,10 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
           >
             {isSubmitting ? t("auth.signingIn") : t("auth.signIn")}
           </Button>
-          <Button fullWidth component={Link} to="/forgot-password" target={isSupportAssistantAppPath(location.pathname) ? "_blank" : undefined} rel="noopener" sx={{ mt: 1, color: "#0a1f46" }}>
+          <Button fullWidth component={Link} to="/forgot-password" target={assistant ? "_blank" : undefined} rel="noopener" sx={{ mt: 1, color: "#0a1f46" }}>
             {t("auth.forgotPassword")}
           </Button>
-          {!isSupportAssistantAppPath(location.pathname) && <Button fullWidth component={Link}
+          {!assistant && <Button fullWidth component={Link}
             to={implementation ? "/login" : implementationLoginPath} sx={{ color: "#0a1f46" }}>
             {t(implementation ? "auth.implementation.supportSignIn" : "auth.implementation.signIn")}
           </Button>}

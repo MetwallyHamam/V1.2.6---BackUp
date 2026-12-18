@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.clients.models import ClientStatus
+from app.modules.clients.models import Client, ClientStatus
 from app.modules.iam.models import Department, DepartmentMembership, User
 from app.modules.tickets.models import TicketComment, TicketType
 
@@ -115,3 +115,45 @@ def test_department_achievement_deduplicates_and_uses_effective_membership(
         ]
         == 1
     )
+
+
+def test_client_report_cursor_search_and_full_export(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    assert status_id is not None
+    matching = [Client(code=f"CURSOR-REPORT-{index}", name=name, status_id=status_id)
+                for index, name in enumerate(("Cursor Client", "Cursor Client", "Cursor Later"))]
+    database.add_all(matching)
+    database.commit()
+    expected = [row.id for row in sorted(matching, key=lambda row: (row.name, row.id))]
+    endpoint = "/api/v1/reports/operations"
+    params = {"date_from": "2026-08-01", "date_to": "2026-08-31", "report": "clients",
+              "client_limit": 1, "client_search": "CURSOR-REPORT"}
+    actual = []
+    cursor = None
+    for _ in expected:
+        page = client.get(endpoint, headers=admin_headers,
+                          params={**params, **({"client_cursor": cursor} if cursor else {})})
+        assert page.status_code == 200, page.text
+        payload = page.json()
+        assert payload["departments"] == []
+        assert len(payload["clients"]) == 1
+        actual.append(payload["clients"][0]["client_id"])
+        cursor = payload["next_client_cursor"]
+        if cursor:
+            mismatched = client.get(endpoint, headers=admin_headers,
+                                    params={**params, "client_limit": 2, "client_cursor": cursor})
+            assert mismatched.status_code == 400
+            tampered = client.get(endpoint, headers=admin_headers,
+                                  params={**params, "client_cursor": cursor + "invalid"})
+            assert tampered.status_code == 400
+    assert actual == expected
+    assert cursor is None
+    exported = client.get(f"{endpoint}/export.csv", headers=admin_headers, params=params)
+    assert exported.status_code == 200, exported.text
+    for row in matching:
+        assert f"{row.id},{row.name}," in exported.text
+    departments = client.get(endpoint, headers=admin_headers, params={**params, "report": "departments"})
+    assert departments.status_code == 200, departments.text
+    assert departments.json()["clients"] == []

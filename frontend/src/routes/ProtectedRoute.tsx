@@ -3,14 +3,14 @@ import { Box, CircularProgress, Stack, Typography } from '@mui/material'
 import { useAuth } from '../auth/AuthContext'
 import { deliveryWorkspaceLanding, implementationEntryPath, implementationLoginPath, implementationPasswordPath, isAllowedDeliveryRoute, isImplementationEntryRoute, preferredWorkspace } from '../auth/projectWorkspaceAccess'
 import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from '../auth/adminWorkspaceAccess'
-import { configuredCallCenterLanding, isSupportAssistantAppPath, isSupportAssistantWindow, supportAssistantAppPath } from '../auth/supportAssistantApp'
+import { configuredCallCenterLanding, isLegacyAssistantPath, isSupportAssistantAppPath, isSupportAssistantWindow, supportAssistantAppPath } from '../auth/supportAssistantApp'
 
 export function ProtectedRoute() {
   const { user, hasPermission, initializing, reconnecting } = useAuth()
   const location = useLocation()
   if (initializing) return <Box sx={{minHeight:'70vh',display:'grid',placeItems:'center'}}><Stack alignItems="center" gap={2}><CircularProgress aria-label="Restoring session"/><Typography>{reconnecting?'Connection interrupted. Retrying without signing you out…':'Restoring your session…'}</Typography></Stack></Box>
-  if (isSupportAssistantWindow(window.name) && ["/", "/home"].includes(location.pathname)) {
-    return <Navigate to={supportAssistantAppPath} replace />
+  if (isSupportAssistantWindow(window.name) && (["/", "/home"].includes(location.pathname) || isLegacyAssistantPath(location.pathname))) {
+    return <Navigate to={`${supportAssistantAppPath}${location.search}${location.hash}`} replace />
   }
   const assistant = isSupportAssistantAppPath(location.pathname)
   const implementation = isImplementationEntryRoute(location.pathname)
@@ -25,7 +25,7 @@ export function ProtectedRoute() {
     const defaultDestination = assistant ? supportAssistantAppPath
       : user.user_type === 'CLIENT_PORTAL' ? '/portal'
         : implementation ? implementationEntryPath : '/'
-    const configured = implementation ? null : configuredCallCenterLanding({
+    const configured = implementation || assistant ? null : configuredCallCenterLanding({
       ...user,
       permissions: ['support_assistant.call_center.access', 'ticket.create'].filter(hasPermission),
     }, assistant)

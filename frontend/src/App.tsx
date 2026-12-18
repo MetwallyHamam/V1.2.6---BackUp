@@ -2,7 +2,7 @@ import { Box, CircularProgress } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { navigationManifest } from "./auth/supportAssistantApp";
+import { updateNavigationAppMetadata } from "./auth/supportAssistantApp";
 import { api } from "./api/client";
 import { useAuth } from "./auth/AuthContext";
 import { AppLayout } from "./layouts/AppLayout";
@@ -424,9 +424,7 @@ function ImplementationEntry() {
 export function App() {
   const location = useLocation();
   useEffect(() => {
-    document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.setAttribute(
-      'href', `${import.meta.env.BASE_URL}${navigationManifest(location.pathname)}`,
-    );
+    updateNavigationAppMetadata(location.pathname);
   }, [location.pathname]);
   const serverClock = useQuery({
     queryKey: ["server-clock"],

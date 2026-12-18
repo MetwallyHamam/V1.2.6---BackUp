@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../auth/AuthContext";
 import { LoginPage, implementationLoginDestination, loginDestination, supportAssistantLoginDestination } from "../pages/LoginPage";
 import "../i18n/config";
-import { appReturnPath, isSupportAssistantAppPath, isSupportAssistantWindow, navigationManifest } from "../auth/supportAssistantApp";
+import { appReturnPath, assistantLoginContext, isSupportAssistantAppPath, isSupportAssistantWindow, navigationManifest, updateNavigationAppMetadata } from "../auth/supportAssistantApp";
 
 test("renders login page", () => {
   render(
@@ -29,7 +29,7 @@ test("manual logout sends the next account to its own default page", () => {
   ).toBe("/dashboard");
 });
 
-test("uses the configured Create Ticket landing for Call Center in both sign-in flows", () => {
+test("uses the configured Create Ticket landing in MIHUB and the dedicated Assistant landing in the app", () => {
   const agent = {
     require_password_change: false,
     default_page: "ticket-create",
@@ -41,7 +41,7 @@ test("uses the configured Create Ticket landing for Call Center in both sign-in 
   expect(loginDestination(agent, { from: { pathname: "/tickets/42" } }, null)).toBe("/tickets/42");
   expect(loginDestination(agent, { from: { pathname: "/support-workspace", search: "?tab=mine" } }, null)).toBe("/support-workspace?tab=mine");
   expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app" } }))
-    .toBe("/support-assistant-app/tickets/create");
+    .toBe("/support-assistant-app");
   expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app/tickets/42" } }))
     .toBe("/support-assistant-app/tickets/42");
   expect(supportAssistantLoginDestination({ ...agent, permissions: ["support_assistant.call_center.access"] }, null))
@@ -89,7 +89,45 @@ test("keeps the Assistant entry independent of global default pages and normaliz
   expect(isSupportAssistantAppPath("/Support-Assistant-App/Login")).toBe(true);
   expect(isSupportAssistantWindow("support-assistant")).toBe(true);
   expect(isSupportAssistantWindow("support-hub")).toBe(false);
-  expect(navigationManifest("/support-workspace")).toBe("manifest.webmanifest");
+  expect(navigationManifest("/support-workspace")).toBe("supporthub.webmanifest");
   expect(navigationManifest("/support-assistant-app/login")).toBe("manifest.webmanifest");
   expect(navigationManifest("/home")).toBe("supporthub.webmanifest");
+});
+
+test("switches the installed Assistant identity and restores MIHUB metadata", () => {
+  const originalNodes = new Set(document.head.children);
+  const title = document.title;
+  const base = "/MILLENSYS/MIHUB/";
+  document.head.insertAdjacentHTML("beforeend", '<link rel="manifest" /><link rel="icon" /><link rel="apple-touch-icon" /><meta name="theme-color" />');
+  try {
+    updateNavigationAppMetadata("/support-assistant-app/login", base);
+    expect(document.title).toBe("MIHUB Support Assistant");
+    expect(document.querySelector('link[rel="manifest"]')?.getAttribute("href")).toBe(`${base}manifest.webmanifest`);
+    expect(document.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe(`${base}support-assistant-icon-32.png`);
+    expect(document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(`${base}support-assistant-icon-180.png`);
+    updateNavigationAppMetadata("/home", base);
+    expect(document.title).toBe("MIHUB");
+    expect(document.querySelector('link[rel="manifest"]')?.getAttribute("href")).toBe(`${base}supporthub.webmanifest`);
+    expect(document.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe(`${base}mihub-brand-icon-32.png`);
+    expect(document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(`${base}mihub-brand-icon-180.png`);
+  } finally {
+    for (const node of Array.from(document.head.children)) {
+      if (!originalNodes.has(node) && node.matches('link[rel="manifest"],link[rel="icon"],link[rel="apple-touch-icon"],meta[name="theme-color"]')) node.remove();
+    }
+    document.title = title;
+  }
+});
+
+
+test("keeps the Assistant login compact and independent of a global sign-in redirect", () => {
+  expect(assistantLoginContext("/login", "support-assistant", "/home")).toBe(true);
+  expect(assistantLoginContext("/login", "", "/support-assistant-app")).toBe(true);
+  expect(assistantLoginContext("/login", "support-hub", "/home")).toBe(false);
+  expect(supportAssistantLoginDestination({ require_password_change: false, default_page: "home" }, { from: { pathname: "/home" } })).toBe("/support-assistant-app");
+  expect(supportAssistantLoginDestination({ require_password_change: false, default_page: "home" }, { from: { pathname: "/support-assistant-app/login" } })).toBe("/support-assistant-app");
+  render(<MemoryRouter initialEntries={["/support-assistant-app/login"]}><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
+  expect(screen.getByRole("heading", { name: "Support Assistant sign-in" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "MIHUB Support Assistant" })).toBeVisible();
+  expect(screen.getByRole("button", { name: /sign in/i })).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Implementation sign-in" })).not.toBeInTheDocument();
 });

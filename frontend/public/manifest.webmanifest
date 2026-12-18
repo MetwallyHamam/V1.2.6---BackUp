@@ -1,5 +1,5 @@
 {
-  "name": "Millensys Support Assistant",
+  "name": "MIHUB Support Assistant",
   "short_name": "Support Assistant",
   "description": "Focused operational console connected to Millensys Support Hub.",
   "id": "./support-workspace",
@@ -7,13 +7,19 @@
   "scope": "./support-assistant-app",
   "display": "standalone",
   "background_color": "#f5f7fb",
-  "theme_color": "#1565c0",
+  "theme_color": "#075e73",
   "icons": [
     {
-      "src": "./support-hub-login.webp",
-      "sizes": "any",
-      "type": "image/webp",
+      "src": "./support-assistant-icon-192.png?v=20261218-headset",
+      "sizes": "192x192",
+      "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "./support-assistant-icon-512.png?v=20261218-headset",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

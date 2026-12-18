@@ -415,11 +415,13 @@ def process_contract_lifecycle(
     )
     body_template = body_row.value if body_row else "Contract {contract_number} ({contract_name}) expires on {end_date}. {renewal_status}"
     expired = reminders = emails = follow_ups = 0
+    expired_contract_ids: set[int] = set()
     for contract in contracts:
         if contract.status == "ACTIVE" and contract.end_date < today:
             contract.status = "EXPIRED"
             contract.is_active = False
             expired += 1
+            expired_contract_ids.add(contract.id)
             for entitlement in db.scalars(
                 select(ClientVisitEntitlement).where(
                     ClientVisitEntitlement.contract_id == contract.id,
@@ -611,6 +613,18 @@ def process_contract_lifecycle(
     recalculate_client_contract_service_status(
         db, {row.client_id for row in contracts} | linked_client_ids, today
     )
+    if expired_contract_ids:
+        from app.modules.service_checklists.contract_provision import sync_contract_checklists
+        from app.modules.service_checklists.models import ServiceChecklistSchedule
+
+        schedules = list(db.scalars(select(ServiceChecklistSchedule).where(
+            ServiceChecklistSchedule.is_contract_managed.in_([True]),
+            ServiceChecklistSchedule.contract_id.in_(expired_contract_ids),
+        )))
+        for schedule in sorted(schedules, key=lambda row: row.client_id):
+            owner = db.get(User, schedule.created_by_user_id)
+            if owner:
+                sync_contract_checklists(db, {schedule.client_id}, owner)
     db.commit()
     if metrics is not None:
         metrics.update({

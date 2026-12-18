@@ -56,39 +56,43 @@ it("requires task evidence and a client summary before completing a checklist", 
       id: 1, client_id: 2, client_name: "Example Client", template_name: "Backup verification",
       is_active: true, is_paused: false, interval_days: 7, next_generate_at: due,
       last_occurrence_id: 77, last_status: "SCHEDULED", last_due_at: due,
-      last_required_complete: 0, last_required_total: 1, last_evidence_gaps: 0,
+      last_required_complete: 0, last_required_total: 2, last_evidence_gaps: 0,
     }] : {
       id: 77, occurrence_number: "CHK-77", client_name: "Example Client",
       template_name: "Backup verification", status: "SCHEDULED", due_at: due, version: 4,
       items: [{ id: 10, title: "Verify backup", instructions: "Confirm the latest backup.",
-        state: "PENDING", is_required: true, responsibility: "MILLENSYS", evidence_type: "LINK", evidence_required: true }],
+        state: "PENDING", is_required: true, responsibility: "MILLENSYS", evidence_type: "LINK", evidence_required: true },
+        { id: 11, title: "Verify logs", instructions: "Confirm log cleanup.", resource_type: "CUSTOM", state: "PENDING", is_required: true, responsibility: "MILLENSYS", evidence_type: "LINK", evidence_required: true }],
     },
   }));
   renderPage(<SimpleChecklistWorkspace />);
   fireEvent.click(await screen.findByRole("button", { name: "Open checklist" }));
   const dialog = within(await screen.findByRole("dialog"));
-  fireEvent.click(await dialog.findByRole("button", { name: "Continue" }));
-  expect(dialog.getByText("Confirm the latest backup.")).toBeInTheDocument();
+  expect(await dialog.findByText("Confirm the latest backup.")).toBeInTheDocument();
+  expect(dialog.getByText("Confirm log cleanup.")).toBeInTheDocument();
+  expect(dialog.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
   fireEvent.click(dialog.getByRole("button", { name: "Save progress" }));
   await dialog.findByText(/^Saved /);
   expect(api.put).toHaveBeenCalledWith(
     "/service-checklists/occurrences/77/execution-draft",
-    expect.objectContaining({ version: 4, items: [expect.objectContaining({ state: "PENDING" })] }),
+    expect.objectContaining({ version: 4, items: [expect.objectContaining({ state: "PENDING" }), expect.objectContaining({ state: "PENDING" })] }),
   );
   expect(api.post).not.toHaveBeenCalled();
-  fireEvent.mouseDown(dialog.getByRole("combobox", { name: "Result" }));
+  fireEvent.mouseDown(dialog.getAllByRole("combobox", { name: "Result" })[0]);
   fireEvent.click(await screen.findByRole("option", { name: "Complete" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Save result and continue" }));
-  expect(dialog.getByText("Enter the verified path or URL.")).toBeInTheDocument();
+  fireEvent.click(dialog.getByRole("button", { name: "Complete checklist" }));
+  expect(dialog.getByText(/Enter the verified path or URL/)).toBeInTheDocument();
   fireEvent.change(dialog.getByLabelText(/Verified backup path or URL/), { target: { value: "backups/latest" } });
-  fireEvent.click(dialog.getByRole("button", { name: "Save result and continue" }));
+  fireEvent.mouseDown(dialog.getAllByRole("combobox", { name: "Result" })[1]);
+  fireEvent.click(await screen.findByRole("option", { name: "Complete" }));
+  fireEvent.change(dialog.getByLabelText(/Verified resource path or URL/), { target: { value: "logs/cleanup" } });
   fireEvent.click(await dialog.findByRole("button", { name: "Complete checklist" }));
   expect(api.post).not.toHaveBeenCalled();
   fireEvent.change(dialog.getByLabelText(/Client-visible completion summary/), { target: { value: "Latest backup verified." } });
   fireEvent.click(dialog.getByRole("button", { name: "Complete checklist" }));
   await waitFor(() => expect(api.post).toHaveBeenCalledWith(
     "/service-checklists/occurrences/77/quick-complete",
-    expect.objectContaining({ version: 5, complete: true, items: [expect.objectContaining({ item_id: 10, choice: "DONE" })] }),
+    expect.objectContaining({ version: 5, complete: true, items: [expect.objectContaining({ item_id: 10, choice: "DONE" }), expect.objectContaining({ item_id: 11, choice: "DONE" })] }),
   ));
 });
 

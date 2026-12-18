@@ -47,8 +47,8 @@ test.each([
 
 test.each([
   ['/change-password', '/tickets/create'],
-  ['/support-assistant-app/change-password', '/support-assistant-app/tickets/create'],
-])('sends a Call Center agent from %s to the configured intake screen after a password change', (passwordPath, intakePath) => {
+  ['/support-assistant-app/change-password', '/support-assistant-app'],
+])('sends a Call Center agent from %s to the correct app landing after a password change', (passwordPath, intakePath) => {
   auth.user = { id: 1, user_type: 'EMPLOYEE', require_password_change: false, default_page: 'ticket-create' }
   auth.permissions.add('support_assistant.call_center.access')
   auth.permissions.add('ticket.create')
@@ -59,4 +59,21 @@ test.each([
     </Route>
   </Routes></MemoryRouter>)
   expect(screen.getByRole('heading', { name: 'Create ticket' })).toBeInTheDocument()
+})
+
+
+test.each(['/home', '/support-workspace'])('recovers an older Assistant shortcut opening %s', (path) => {
+  const previousName = window.name
+  window.name = 'support-assistant'
+  try {
+    render(<MemoryRouter initialEntries={[`${path}?tab=mine`]}><Routes>
+      <Route path="/support-assistant-app/login" element={<LoginDestination />} />
+      <Route element={<ProtectedRoute />}>
+        <Route path={path} element={<div>Global workspace</div>} />
+        <Route path="/support-assistant-app" element={<div>Assistant</div>} />
+      </Route>
+    </Routes></MemoryRouter>)
+    expect(screen.getByText('Login destination /support-assistant-app?tab=mine')).toBeInTheDocument()
+    expect(screen.queryByText('Global workspace')).not.toBeInTheDocument()
+  } finally { window.name = previousName }
 })

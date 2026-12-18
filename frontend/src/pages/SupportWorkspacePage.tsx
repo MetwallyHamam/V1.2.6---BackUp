@@ -8,6 +8,7 @@ import {
   HourglassBottom,
   Inbox,
   InfoOutlined,
+  InstallDesktop,
   Launch,
   MoreVert,
   PersonAdd,
@@ -73,6 +74,7 @@ import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { CallCenterAssistant } from "./CallCenterAssistant";
+import { SupportAssistantInstallButton } from "../components/SupportAssistantInstallButton";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { QuickActions } from "../components/QuickActions";
 import { PersonalTodos, TodoEditor } from "../components/PersonalTodos";
@@ -1429,6 +1431,9 @@ function StandardSupportWorkspace() {
           )}
         </Box>
         <Stack direction="row" sx={{ marginInlineStart: "auto" }}>
+          {isAssistantApp ? <SupportAssistantInstallButton /> : <Tooltip title={t("supportWorkspace.installApp")}>
+            <IconButton aria-label={t("supportWorkspace.installApp")} component="a" href={`${import.meta.env.BASE_URL}support-assistant-app`} target="_blank" rel="noopener noreferrer"><InstallDesktop /></IconButton>
+          </Tooltip>}
           <Tooltip title={t("supportWorkspace.aboutAssistant")}>
             <IconButton
               sx={{ display: { xs: "none", sm: "inline-flex" } }}
