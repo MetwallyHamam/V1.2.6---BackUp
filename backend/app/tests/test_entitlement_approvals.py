@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.modules.clients.models import Client, ClientStatus
 from app.modules.contracts.models import BusinessCalendar, TicketSlaClock
 from app.modules.entitlements.models import EntitlementApproval, EntitlementApprovalHistory
-from app.modules.tickets.models import TicketType
+from app.modules.tickets.models import Ticket, TicketType
 
 
 def approval_payload(database: Session) -> dict[str, object]:
@@ -125,6 +125,34 @@ def test_internal_out_of_contract_ticket_reaches_queue_filter_and_dashboard(
     dashboard = client.get("/api/v1/dashboards/summary", headers=admin_headers)
     assert dashboard.status_code == 200, dashboard.text
     assert dashboard.json()["pending_approvals"] >= 1
+
+    approval = next(item for item in queue.json() if item["ticket_id"] == ticket_id)
+    rejected = client.post(
+        f"/api/v1/entitlement-approvals/{approval['id']}/decision",
+        json={"decision": "REJECTED", "comment": "Support exception denied."},
+        headers=admin_headers,
+    )
+    assert rejected.status_code == 200, rejected.text
+    for legacy in (False, True):
+        if legacy:
+            ticket = database.get(Ticket, ticket_id)
+            assert ticket is not None
+            ticket.entitlement_status = "EXCLUDED"
+            database.commit()
+        detail = client.get(f"/api/v1/tickets/{ticket_id}", headers=admin_headers).json()
+        assert detail["entitlement_approval_rejected"] is True
+        visible = client.get("/api/v1/tickets", params={"client_id": customer["id"], "open_only": True}, headers=admin_headers)
+        assert visible.status_code == 200, visible.text
+        assert all(item["id"] != ticket_id for item in visible.json())
+        assignment = client.post(
+            f"/api/v1/tickets/{ticket_id}/assignment",
+            json={"version": detail["version"], "assigned_user_id": approval["requested_by_user_id"]},
+            headers=admin_headers,
+        )
+        assert assignment.status_code == 409, assignment.text
+        assert assignment.json()["error"]["code"] == "TICKET_ENTITLEMENT_REJECTED"
+        transitions = client.get(f"/api/v1/tickets/{ticket_id}/allowed-transitions", headers=admin_headers)
+        assert transitions.json() == []
 
 
 def test_product_only_contract_ignores_service_for_entitlement(

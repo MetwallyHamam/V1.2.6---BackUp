@@ -72,6 +72,7 @@ function notifyApiError(error: AxiosError) {
   // Presence is best-effort background telemetry. A transient heartbeat
   // failure must never interrupt the user's current workflow with a toast.
   if (error.config?.url?.includes("/auth/presence")) return;
+  const originPath = (error.config as (InternalAxiosRequestConfig & { _accessOriginPath?: string }) | undefined)?._accessOriginPath;
   const notificationSuppressed = (
     error.config as
       | (InternalAxiosRequestConfig & { suppressErrorNotification?: boolean })
@@ -98,6 +99,7 @@ function notifyApiError(error: AxiosError) {
     body?.error?.code === "FORBIDDEN" &&
     required
   ) {
+    if (originPath && originPath !== window.location.pathname) return;
     window.dispatchEvent(
       new CustomEvent("support-hub-access-required", {
         detail: { permission: required },
@@ -132,6 +134,8 @@ export const api = axios.create({
 });
 
 api.interceptors.request.use((config) => {
+  const request = config as InternalAxiosRequestConfig & { _accessOriginPath?: string };
+  request._accessOriginPath ??= window.location.pathname;
   if (!config.headers.get("X-Correlation-ID"))
     config.headers.set("X-Correlation-ID", randomUuid());
   return config;

@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
+import { MemoryRouter } from 'react-router-dom'
 import { GlobalFeedback } from '../components/GlobalFeedback'
 
 describe('GlobalFeedback', () => {
   it('shows backend API messages', async () => {
-    render(<GlobalFeedback><div>Application</div></GlobalFeedback>)
+    render(<MemoryRouter><GlobalFeedback><div>Application</div></GlobalFeedback></MemoryRouter>)
 
     act(() => {
       window.dispatchEvent(new CustomEvent('support-hub-api-error', { detail: { message: 'Visit period must be within contract dates.' } }))
@@ -14,7 +15,7 @@ describe('GlobalFeedback', () => {
   })
 
   it('identifies required fields that fail native validation', async () => {
-    render(<GlobalFeedback><label>Client<input name="client_id" required /></label></GlobalFeedback>)
+    render(<MemoryRouter><GlobalFeedback><label>Client<input name="client_id" required /></label></GlobalFeedback></MemoryRouter>)
 
     fireEvent.invalid(screen.getByRole('textbox'))
 
@@ -22,7 +23,7 @@ describe('GlobalFeedback', () => {
   })
 
   it('explains that transient connection failures preserve the session',async()=>{
-    render(<GlobalFeedback><div>Application</div></GlobalFeedback>)
+    render(<MemoryRouter><GlobalFeedback><div>Application</div></GlobalFeedback></MemoryRouter>)
     act(()=>window.dispatchEvent(new CustomEvent('support-hub-session-unavailable')))
     expect(await screen.findByText(/session was not signed out/i)).toBeInTheDocument()
   })

@@ -24,7 +24,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "../auth/AuthContext";
-import { configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { appReturnPath, configuredCallCenterLanding, isSupportAssistantAppPath, isSupportAssistantWindow, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { consumeReturnPath, consumeSessionEndReason } from "../api/client";
 
 type Form = { login: string; password: string };
@@ -65,11 +65,8 @@ export function loginDestination(
     requested?.pathname?.startsWith("/") && !requested.pathname.startsWith("//")
       ? `${requested.pathname}${requested.search ?? ""}${requested.hash ?? ""}`
       : null;
-  const safeSaved =
-    savedReturnPath?.startsWith("/") && !savedReturnPath.startsWith("//")
-      ? savedReturnPath
-      : null;
-  if (callCenterLanding && (!requested?.pathname || ["/", "/home", "/my-workspace", "/support-workspace"].includes(requested.pathname))) {
+  const safeSaved = appReturnPath(savedReturnPath);
+  if (callCenterLanding && (!requested?.pathname || ["/", "/home", "/my-workspace"].includes(requested.pathname))) {
     return callCenterLanding;
   }
   return returnTo ?? safeSaved ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
@@ -142,10 +139,18 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         navigate(implementationLoginDestination(user, location.state as LoginNavigationState | null), { replace: true });
         return;
       }
-      if (isSupportAssistantAppPath(location.pathname)) {
-        const loginState = location.state as LoginNavigationState | null;
+      const loginState = location.state as LoginNavigationState | null;
+      const savedPath = appReturnPath(savedReturnPath);
+      const savedAssistantPath = savedPath && isSupportAssistantAppPath(savedPath.split(/[?#]/)[0]) ? savedPath : null;
+      const assistant = isSupportAssistantAppPath(location.pathname) ||
+        isSupportAssistantWindow(window.name) ||
+        (!loginState?.manualLogout && !!savedAssistantPath && !loginState?.from?.pathname);
+      if (assistant) {
         const from = loginState?.from;
-        navigate(supportAssistantLoginDestination(user, loginState), {
+        const destination = !user.require_password_change && !from?.pathname && savedAssistantPath
+          ? savedAssistantPath
+          : supportAssistantLoginDestination(user, loginState);
+        navigate(destination, {
           replace: true,
           state: user.require_password_change ? { from } : from?.state,
         });

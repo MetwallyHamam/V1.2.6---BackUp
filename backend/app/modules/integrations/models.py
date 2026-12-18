@@ -74,3 +74,55 @@ class IntegrationApiClient(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+
+class SyncConnector(Base):
+    __tablename__ = "integration_sync_connectors"
+    __table_args__ = (
+        UniqueConstraint("name", name="uq_sync_connector_name"),
+        UniqueConstraint("key_prefix", name="uq_sync_connector_key_prefix"),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(150))
+    key_prefix: Mapped[str] = mapped_column(String(24))
+    key_hash: Mapped[str] = mapped_column(String(64))
+    actor_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))
+    client_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("clients.id"))
+    operations_json: Mapped[str] = mapped_column(Text)
+    mappings_json: Mapped[str] = mapped_column(Text, default="{}")
+    is_active: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SyncRecordLink(Base):
+    __tablename__ = "integration_sync_links"
+    __table_args__ = (
+        UniqueConstraint("connector_id", "entity", "external_id", name="uq_sync_external_record"),
+        UniqueConstraint("connector_id", "entity", "record_id", name="uq_sync_internal_record"),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    connector_id: Mapped[int] = mapped_column(IdType, ForeignKey("integration_sync_connectors.id"))
+    entity: Mapped[str] = mapped_column(String(12))
+    external_id: Mapped[str] = mapped_column(String(150))
+    record_id: Mapped[int] = mapped_column(IdType)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
+class SyncEvent(Base):
+    __tablename__ = "integration_sync_events"
+    __table_args__ = (
+        UniqueConstraint("connector_id", "event_id", name="uq_sync_event"),
+        Index("ix_sync_event_history", "connector_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    connector_id: Mapped[int] = mapped_column(IdType, ForeignKey("integration_sync_connectors.id"))
+    event_id: Mapped[str] = mapped_column(String(150))
+    operation: Mapped[str] = mapped_column(String(30))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result_json: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

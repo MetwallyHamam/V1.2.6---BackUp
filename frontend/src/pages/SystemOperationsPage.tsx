@@ -32,6 +32,7 @@ import { OutlookEmailSettings } from "./OutlookEmailSettings";
 import { TicketNotificationSettings } from "./TicketNotificationSettings";
 import { SupportAssistantSettings } from "./SupportAssistantSettings";
 import { InboundIntegrationSettings } from "./InboundIntegrationSettings";
+import { IntegrationStudio } from "./IntegrationStudio";
 
 type Status = {
   database: { status: string; name: string; migration: string };
@@ -192,8 +193,8 @@ export function SystemOperationsPage() {
     : "general";
   const [generalDirty, setGeneralDirty] = useState(false);
   const [integrationTab, setIntegrationTab] = useState<
-    "outlook" | "smtp" | "whatsapp" | "local-ai"
-  >("outlook");
+    "studio" | "outlook" | "smtp" | "whatsapp" | "local-ai"
+  >("studio");
   const [localAiMode, setLocalAiMode] = useState<"LOCAL" | "REMOTE">("LOCAL");
   const [aiProvider, setAiProvider] = useState<"OLLAMA" | "OPENAI">("OLLAMA");
   const [aiModel, setAiModel] = useState("qwen2.5:3b");
@@ -1077,6 +1078,7 @@ export function SystemOperationsPage() {
             variant="scrollable"
             scrollButtons="auto"
           >
+            <Tab value="studio" label="Integration Studio" />
             <Tab
               value="outlook"
               label={t("systemOperations.thirdParty.outlook")}
@@ -1090,6 +1092,7 @@ export function SystemOperationsPage() {
           </Tabs>
         </Paper>
       )}
+      {tab === "third-party-integrations" && integrationTab === "studio" && <IntegrationStudio />}
       {tab === "third-party-integrations" && integrationTab === "outlook" && (
         <OutlookEmailSettings />
       )}

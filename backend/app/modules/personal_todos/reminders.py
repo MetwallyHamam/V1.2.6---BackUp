@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import select, true, update
 from sqlalchemy.orm import Session
 
 from app.core.clock import server_now
@@ -25,7 +25,7 @@ def queue_due_todos(db: Session, *, now: datetime | None = None, limit: int = 10
     )
     candidates = list(db.execute(
         select(PersonalTodo.id, PersonalTodo.version).join(User, User.id == PersonalTodo.owner_id)
-        .where(*due, User.is_active.is_(True), User.user_type == "EMPLOYEE")
+        .where(*due, User.is_active == true(), User.user_type == "EMPLOYEE")
         .order_by(PersonalTodo.reminder_at, PersonalTodo.id).limit(limit)
     ))
     queued = 0

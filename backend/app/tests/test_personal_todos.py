@@ -1,7 +1,9 @@
 from datetime import timedelta
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
+from sqlalchemy.dialects import mssql
 from sqlalchemy.orm import Session
 
 from app.core.clock import server_now
@@ -50,6 +52,15 @@ def test_personal_todo_owner_and_lifecycle(
     assert reopened.status_code == 200 and reopened.json()["completed_at"] is None
 
 
+def test_due_reminder_query_uses_sql_server_bit_equality() -> None:
+    database = Mock(spec=Session)
+    database.execute.return_value = []
+    assert queue_due_todos(database) == 0
+    statement = database.execute.call_args.args[0]
+    sql = str(statement.compile(dialect=mssql.dialect(), compile_kwargs={"literal_binds": True}))
+    assert "users.is_active = 1" in sql
+
+
 def test_due_reminder_is_queued_once_and_completed_task_cancels_email(
     client: TestClient, admin_headers: dict[str, str], database: Session,
 ) -> None:
@@ -59,6 +70,13 @@ def test_due_reminder_is_queued_once_and_completed_task_cancels_email(
     first = client.post(PATH, headers=admin_headers, json=reminder).json()
     second = client.post(PATH, headers=admin_headers, json=reminder).json()
     assert queue_due_todos(database, now=now) == 0
+    owner = database.scalar(select(User).where(User.username == "admin"))
+    assert owner is not None
+    owner.is_active = False
+    database.commit()
+    assert queue_due_todos(database, now=due + timedelta(seconds=1)) == 0
+    owner.is_active = True
+    database.commit()
     assert queue_due_todos(database, now=due + timedelta(seconds=1)) == 2
     assert queue_due_todos(database, now=due + timedelta(seconds=2)) == 0
     assert database.scalar(select(func.count()).select_from(Notification).where(

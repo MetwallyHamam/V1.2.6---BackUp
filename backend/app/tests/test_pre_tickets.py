@@ -505,6 +505,12 @@ def test_pre_ticket_queue_search_returns_paged_rows_and_total(client, admin_head
     assert found.status_code == 200, found.text
     assert found.headers["x-total-count"] == "1"
     assert [item["id"] for item in found.json()] == [created.json()["id"]]
+    count = client.get("/api/v1/pre-tickets/queue", headers=admin_headers, params={
+        "search": "production queue", "count_only": True,
+    })
+    assert count.status_code == 200, count.text
+    assert count.headers["x-total-count"] == found.headers["x-total-count"]
+    assert count.json() == []
     exported = client.get("/api/v1/pre-tickets/queue/export", headers=admin_headers, params={"search": "production queue"})
     assert exported.status_code == 200, exported.text
     assert exported.headers["content-type"].startswith("text/csv")

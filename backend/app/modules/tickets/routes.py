@@ -1,13 +1,38 @@
 import hashlib
+import hmac
 import json
 import re
 from datetime import UTC, datetime, time, timedelta
 from difflib import SequenceMatcher
 from typing import Literal
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
-from sqlalchemy import and_, case, false, func, literal_column, or_, select, update
+from sqlalchemy import (
+    String,
+    and_,
+    case,
+    cast,
+    false,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.dialects.mssql import DATETIMEOFFSET
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -45,6 +70,11 @@ from app.modules.contracts.models import (
     TicketSlaInterval,
 )
 from app.modules.contracts.service import evaluate_entitlement
+from app.modules.entitlements.ticket_work import (
+    ensure_ticket_not_rejected,
+    rejected_ticket_predicate,
+    ticket_approval_rejected,
+)
 from app.modules.iam.models import AuditLog, Department, DepartmentHierarchyAssignment, User
 from app.modules.iam.organization import active_on, department_descendant_ids
 from app.modules.iam.service import effective_permissions
@@ -126,6 +156,7 @@ from app.modules.tickets.schemas import (
     TicketRelationRead,
     TicketRequesterUpdate,
     TicketResolutionHistoryRead,
+    TicketShareEmailRequest,
     TicketShiftHandoverComplete,
     TicketShiftHandoverCreate,
     TicketSlaPreviewRead,
@@ -322,8 +353,10 @@ def get_personal_workspace(
 @router.get("/my-workspace/tickets", response_model=PersonalWorkspaceTicketPage)
 def list_personal_workspace_tickets(
     state: Literal["unresolved", "awaiting-closure"] = "unresolved",
+    count_only: bool = False,
     limit: int = Query(default=10, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None, max_length=256),
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> PersonalWorkspaceTicketPage:
@@ -332,7 +365,7 @@ def list_personal_workspace_tickets(
     statement = (
         visible_ticket_query(db, user)
         .join(TicketStatus, Ticket.status_id == TicketStatus.id)
-        .where(Ticket.assigned_user_id == user.id)
+        .where(Ticket.assigned_user_id == user.id, ~rejected_ticket_predicate())
     )
     awaiting_closure = or_(
         TicketStatus.code == "RESOLVED",
@@ -346,7 +379,9 @@ def list_personal_workspace_tickets(
             ~awaiting_closure,
             TicketStatus.code.not_in(["CLOSED", "CANCELLED"]),
         )
-    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    total = db.scalar(select(func.count()).select_from(statement.with_only_columns(Ticket.id).subquery())) or 0
+    if count_only:
+        return PersonalWorkspaceTicketPage(total=total, items=[])
     resolution_due = (
         select(func.min(TicketSlaClock.due_at))
         .where(
@@ -356,20 +391,62 @@ def list_personal_workspace_tickets(
         )
         .scalar_subquery()
     )
-    due_at = func.coalesce(resolution_due, Ticket.due_at)
-    rows = db.execute(
+    # Closure tickets are already resolved and do not display resolution deadlines.
+    due_at = func.coalesce(resolution_due, Ticket.due_at) if state == "unresolved" else literal(None)
+    sql_server = db.get_bind().dialect.name == "mssql"
+    cursor_key = get_settings().secret_key.encode()
+
+    def sign(boundary: str) -> str:
+        return hmac.new(cursor_key, f"workspace:{user.id}:{state}:{limit}:{boundary}".encode(), "sha256").hexdigest()
+
+    def timestamp(value: str):
+        return cast(literal(value, String(45)), DATETIMEOFFSET) if sql_server else datetime.fromisoformat(value)
+
+    if cursor:
+        try:
+            due_value, updated_value, id_value, signature = cursor.split("|")
+            if offset or not hmac.compare_digest(sign(f"{due_value}|{updated_value}|{id_value}"), signature):
+                raise ValueError
+            updated = timestamp(updated_value)
+            ticket_id = int(id_value)
+            after_updated = or_(Ticket.updated_at < updated, and_(Ticket.updated_at == updated, Ticket.id < ticket_id))
+            if state == "awaiting-closure":
+                statement = statement.where(after_updated)
+            elif due_value == "None":
+                statement = statement.where(due_at.is_(None), after_updated)
+            else:
+                due = timestamp(due_value)
+                statement = statement.where(or_(due_at.is_(None), due_at > due, and_(due_at == due, after_updated)))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid workspace ticket cursor.") from exc
+
+    cursor_updated = cast(Ticket.updated_at, String(45)) if sql_server else Ticket.updated_at
+    cursor_due = cast(due_at, String(45)) if sql_server else due_at
+    ordering = (Ticket.updated_at.desc(), Ticket.id.desc())
+    if state == "unresolved":
+        ordering = (case((due_at.is_(None), 1), else_=0), due_at, *ordering)
+    page_statement = (
         statement.join(Client, Client.id == Ticket.client_id)
         .with_only_columns(
             Ticket.id, Ticket.ticket_number, Ticket.subject, Client.name.label("client_name"),
             TicketStatus.name.label("status"), Ticket.priority, due_at.label("due_at"),
+            cursor_due.label("cursor_due"), cursor_updated.label("cursor_updated"),
         )
-        .order_by(case((due_at.is_(None), 1), else_=0), due_at, Ticket.updated_at.desc(), Ticket.id.desc())
-        .offset(offset)
-        .limit(limit)
+        .order_by(*ordering)
+        .limit(limit + 1)
     )
+    if offset:
+        page_statement = page_statement.offset(offset)
+    rows = db.execute(page_statement).mappings().all()
+    next_cursor = None
+    if len(rows) > limit:
+        last = rows[limit - 1]
+        boundary = f"{last.cursor_due}|{last.cursor_updated}|{last.id}"
+        next_cursor = f"{boundary}|{sign(boundary)}"
     return PersonalWorkspaceTicketPage(
         total=total,
-        items=[PersonalWorkspaceTicket.model_validate(row) for row in rows.mappings()],
+        items=[PersonalWorkspaceTicket.model_validate(row) for row in rows[:limit]],
+        next_cursor=next_cursor,
     )
 
 
@@ -800,6 +877,10 @@ def _is_shared_support_assignee(db: Session, user_id: int | None) -> bool:
 def attach_ticket_queue_evidence(db: Session, tickets: list[Ticket]) -> list[Ticket]:
     if not tickets:
         return tickets
+    possible_rejections = {ticket.id for ticket in tickets if ticket.entitlement_status in {"EXCLUDED", "APPROVAL_REJECTED"}}
+    rejected_ids = set(db.scalars(select(Ticket.id).where(
+        Ticket.id.in_(possible_rejections), rejected_ticket_predicate(),
+    ))) if possible_rejections else set()
     user_ids = {
         user_id
         for ticket in tickets
@@ -898,6 +979,7 @@ def attach_ticket_queue_evidence(db: Session, tickets: list[Ticket]) -> list[Tic
     configured = db.get(SiteSetting, "default_assignee_user_id")
     shared_user_id = int(configured.value) if configured and configured.value.isdigit() else None
     for ticket in tickets:
+        ticket.__dict__["entitlement_approval_rejected"] = ticket.id in rejected_ids
         creator = users.get(ticket.created_by_user_id)
         client = clients.get(ticket.client_id)
         requester = (
@@ -973,7 +1055,11 @@ def _trusted_database_id_literals(values: list[int]) -> list[object]:
 
 @router.get("", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
 def list_tickets(
+    request: Request,
     response: Response,
+    count_only: bool = False,
+    cursor_page: bool = False,
+    cursor: str | None = Query(default=None, max_length=256),
     search: str | None = Query(default=None, max_length=100),
     ticket_number: str | None = Query(default=None, max_length=100),
     subject: str | None = Query(default=None, max_length=300),
@@ -1058,6 +1144,13 @@ def list_tickets(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> list[Ticket]:
+    if cursor_page and (
+        sort_by != "updated_at" or sort_direction != "desc" or assistant_module or offset or count_only
+    ):
+        raise HTTPException(status_code=400, detail="Cursor paging requires the default ticket sort.")
+    if cursor and not cursor_page:
+        raise HTTPException(status_code=400, detail="Cursor paging must be enabled.")
+
     def query_ids(value: str | None) -> set[int]:
         return {int(part) for part in (value or "").split(",") if part.strip().isdigit()}
 
@@ -1094,6 +1187,7 @@ def list_tickets(
         base_statement = base_statement.where(Ticket.id.in_(uat_ticket_ids))
     assistant_queue_default_scope = False
     if assistant_module:
+        base_statement = base_statement.where(~rejected_ticket_predicate())
         required = {
             "queue": "support_assistant.queue.view",
             "mine": "support_assistant.mine.view",
@@ -1358,6 +1452,53 @@ def list_tickets(
     response.headers["X-Total-Count"] = str(
         db.scalar(select(func.count()).select_from(statement.order_by(None).subquery())) or 0
     )
+    if count_only:
+        return []
+
+    if cursor_page:
+        response.headers["Access-Control-Expose-Headers"] = "X-Total-Count, X-Next-Cursor"
+        # Bind the boundary to this account and the exact query that produced it.
+        scope = json.dumps([
+            user.id,
+            sorted((key, value) for key, value in request.query_params.multi_items() if key != "cursor"),
+        ])
+        cursor_key = get_settings().secret_key.encode()
+        sql_server = db.get_bind().dialect.name == "mssql"
+
+        def sign(boundary: str) -> str:
+            return hmac.new(cursor_key, f"ticket-list:{scope}:{boundary}".encode(), "sha256").hexdigest()
+
+        if cursor:
+            try:
+                updated_value, ticket_id_value, signature = cursor.split("|")
+                boundary = f"{updated_value}|{ticket_id_value}"
+                if not hmac.compare_digest(sign(boundary), signature):
+                    raise ValueError
+                updated_at = (
+                    cast(literal(updated_value, String(45)), DATETIMEOFFSET)
+                    if sql_server else datetime.fromisoformat(updated_value)
+                )
+                ticket_id = int(ticket_id_value)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail="Invalid ticket page cursor.") from exc
+            statement = statement.where(or_(
+                Ticket.updated_at < updated_at,
+                and_(Ticket.updated_at == updated_at, Ticket.id > ticket_id),
+            ))
+
+        # SQL Server datetimeoffset(7) can store more precision than Python datetime.
+        # Keep the exact database value in the cursor so tied rows stay reachable.
+        cursor_timestamp = cast(Ticket.updated_at, String(45)) if sql_server else Ticket.updated_at
+        page = db.execute(
+            statement.add_columns(cursor_timestamp).order_by(Ticket.updated_at.desc(), Ticket.id).limit(limit + 1)
+        ).all()
+        tickets = [ticket for ticket, _ in page[:limit]]
+        if len(page) > limit:
+            last, timestamp = page[limit - 1]
+            boundary = f"{timestamp}|{last.id}"
+            response.headers["X-Next-Cursor"] = f"{boundary}|{sign(boundary)}"
+        return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, tickets))
+
     sort_column = {
         "updated_at": Ticket.updated_at,
         "created_at": Ticket.created_at,
@@ -1458,6 +1599,7 @@ def bulk_assign_tickets(
                 f"{ticket.ticket_number} was updated by another user. Refresh and try again.",
             )
         ensure_ticket_access(db, actor, ticket)
+        ensure_ticket_not_rejected(db, ticket)
         if ticket.entitlement_status == "PENDING_APPROVAL":
             raise ConflictError(
                 "TICKET_AWAITING_ENTITLEMENT_APPROVAL",
@@ -2136,6 +2278,60 @@ def department_requests(
     return attach_ticket_sla_evidence(db, children)
 
 
+@router.post(
+    "/{ticket_id}/share-email",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(current_employee)],
+)
+def share_ticket_email(
+    ticket_id: int,
+    data: TicketShareEmailRequest,
+    db: Session = Depends(get_db),
+    actor: User = Depends(current_user),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, str]:
+    ticket = locked_ticket(db, ticket_id)
+    if not ticket or ticket.archived_at is not None:
+        raise NotFoundError()
+    ensure_ticket_access(db, actor, ticket)
+    if not settings.smtp_enabled:
+        raise ConflictError("SHARE_EMAIL_UNAVAILABLE", "Ticket sharing by email is currently unavailable.")
+
+    key = f"ticket-share:{ticket.id}:{actor.id}:{data.request_id}"
+    if db.scalar(select(EventOutbox.id).where(
+        EventOutbox.event_type == "TICKET_SHARE_EMAIL", EventOutbox.deduplication_key == key,
+    )):
+        return {"status": "queued"}
+    recipient = (
+        db.scalar(select(User).where(User.email_normalized == data.recipient_email.casefold()))
+        if data.recipient_email
+        else db.get(User, ticket.assigned_user_id) if ticket.assigned_user_id else None
+    )
+    if not recipient or not recipient.is_active or recipient.user_type != "EMPLOYEE" or not recipient.email:
+        raise ConflictError("SHARE_RECIPIENT_UNAVAILABLE", "Choose an active employee with a registered email address.")
+    try:
+        ensure_ticket_access(db, recipient, ticket)
+    except AuthorizationError as exc:
+        raise AuthorizationError("The selected employee cannot view this ticket.") from exc
+
+    db.add(EventOutbox(
+        event_type="TICKET_SHARE_EMAIL",
+        aggregate_type="ticket",
+        aggregate_id=str(ticket.id),
+        deduplication_key=key,
+        payload_json=json.dumps({"recipient_user_id": recipient.id}),
+    ))
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="Ticket",
+        entity_id=str(ticket.id),
+        action="ticket.share.email_queued",
+        new_values_json=json.dumps({"recipient_user_id": recipient.id}),
+    ))
+    db.commit()
+    return {"status": "queued"}
+
+
 @router.get("/{ticket_id}", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def get_ticket(
     ticket_id: int,
@@ -2190,10 +2386,15 @@ def edit_ticket(
     db: Session = Depends(get_db),
     actor: User = Depends(current_user),
 ) -> Ticket:
+    return edit_ticket_record(db, ticket_id, data, actor)
+
+
+def edit_ticket_record(db: Session, ticket_id: int, data: TicketEdit, actor: User, *, commit: bool = True) -> Ticket:
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if ticket.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(
             "TICKET_AWAITING_ENTITLEMENT_APPROVAL",
@@ -2383,8 +2584,11 @@ def edit_ticket(
             new_values_json=json.dumps(changes, default=str),
         )
     )
-    db.commit()
-    db.refresh(ticket)
+    if commit:
+        db.commit()
+        db.refresh(ticket)
+    else:
+        db.flush()
     return ticket
 
 
@@ -2542,6 +2746,8 @@ def allowed_ticket_transitions(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, user, ticket)
+    if ticket_approval_rejected(db, ticket):
+        return []
     current = db.get(TicketStatus, ticket.status_id)
     if not current:
         raise NotFoundError("Ticket status does not exist.")
@@ -2800,6 +3006,7 @@ def create_ticket_task(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if data.assigned_user_id:
         assignee = db.get(User, data.assigned_user_id)
         if not assignee or not assignee.is_active or assignee.user_type != "EMPLOYEE":
@@ -2838,6 +3045,7 @@ def update_ticket_task(
     if not ticket or not task:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     changes = data.model_dump(exclude_unset=True)
     if changes.get("assigned_user_id"):
         assignee = db.get(User, changes["assigned_user_id"])
@@ -2891,7 +3099,7 @@ def ticket_work_timer(
         and (ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE or ticket.routing_status != "RETURNED")
     )
     return {
-        "can_start": can_start,
+        "can_start": can_start and not ticket_approval_rejected(db, ticket),
         "running_ticket_id": current.ticket_id if current is not None and deadline and deadline > now else None,
         "started_at": as_server_time(current.started_at) if current is not None and deadline and deadline > now else None,
         "expires_at": deadline if deadline and deadline > now else None,
@@ -2983,6 +3191,7 @@ def create_ticket_worklog(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if actor.user_type != "EMPLOYEE":
         raise AuthorizationError("Only employees can record worklogs.")
     lock_worklog_owner(db, actor.id)
@@ -3038,6 +3247,7 @@ def update_ticket_worklog(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if item.user_id != actor.id or not (item.status == "DRAFT" or (item.is_automatic and item.status == "SUBMITTED")):
         raise AuthorizationError("Only the owner can edit a draft or an automatic worklog awaiting approval.")
     if item.version != data.version:
@@ -3099,6 +3309,7 @@ def submit_ticket_worklog(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if item.user_id != actor.id or item.status != "DRAFT":
         raise AuthorizationError("Only the owner can submit a draft worklog.")
     result = db.connection().execute(update(TicketWorklog).where(
@@ -3198,6 +3409,7 @@ def create_checklist_item(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     item = TicketChecklistItem(
         ticket_id=ticket_id, created_by_user_id=actor.id, **data.model_dump()
     )
@@ -3235,6 +3447,7 @@ def update_checklist_item(
     if not ticket or not item:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     changes = data.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(item, field, value)
@@ -3311,6 +3524,7 @@ def create_comment(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if data.is_internal:
         permissions = set(effective_permissions(db, actor).permissions)
         if "ticket.comment.internal" not in permissions:
@@ -3561,6 +3775,7 @@ async def upload_attachment(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     permissions = set(effective_permissions(db, actor).permissions)
     if not permissions.intersection({"ticket.comment.public", "ticket.change.status"}):
         raise AuthorizationError("You do not have permission to upload ticket attachments.")
@@ -3773,6 +3988,7 @@ def create_shift_handover(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     permissions = set(effective_permissions(db, actor).permissions)
     if ticket.assigned_user_id != actor.id and "ticket.assign.team" not in permissions:
         raise AuthorizationError(
@@ -3891,6 +4107,7 @@ def complete_shift_handover(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     permissions = set(effective_permissions(db, actor).permissions)
     if (
         actor.id not in {ticket.assigned_user_id, ticket.shift_handover_to_user_id}
@@ -3946,6 +4163,7 @@ def assign_ticket(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if ticket.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(
             "TICKET_AWAITING_ENTITLEMENT_APPROVAL",
@@ -4134,6 +4352,7 @@ def list_help_routing_options(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if ticket.assigned_user_id != actor.id or ticket.entitlement_status == "PENDING_APPROVAL":
         raise AuthorizationError("Only the assigned engineer can select routing options after approval.")
     if department_id is None:
@@ -4187,6 +4406,7 @@ def request_department_help(
     if not parent:
         raise NotFoundError()
     ensure_ticket_access(db, actor, parent)
+    ensure_ticket_not_rejected(db, parent)
     if parent.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(
             "TICKET_AWAITING_ENTITLEMENT_APPROVAL",
@@ -4421,6 +4641,7 @@ def list_escalation_recipients(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if ticket.assigned_user_id != actor.id or ticket.entitlement_status == "PENDING_APPROVAL":
         raise AuthorizationError("Only the assigned engineer can select an escalation recipient after approval.")
     statement = select(User).where(
@@ -4455,6 +4676,7 @@ def escalate_ticket(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    ensure_ticket_not_rejected(db, ticket)
     if ticket.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(
             "TICKET_AWAITING_ENTITLEMENT_APPROVAL",

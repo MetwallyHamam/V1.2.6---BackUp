@@ -20,7 +20,7 @@ function metricValue(metric:Metric){if(metric.value===null)return"—";if(metric
 
 export function UnifiedOperationsExecutivePanel({periodStart,periodEnd}:{periodStart:string;periodEnd:string}){
  const [accountId,setAccountId]=useState("");const [organizationId,setOrganizationId]=useState("");const [selected,setSelected]=useState<Metric|null>(null);const params=useMemo(()=>executiveOperationsParams(periodStart,periodEnd,accountId,organizationId),[periodStart,periodEnd,accountId,organizationId]);const valid=Boolean(periodStart&&periodEnd&&periodStart<=periodEnd);
- const options=useQuery({queryKey:["project-options","executive-operations"],queryFn:async()=>(await api.get<Options>("/projects/options")).data,staleTime:300000});
+ const options=useQuery({queryKey:["project-options"],queryFn:async({signal})=>(await api.get<Options>("/projects/options",{signal})).data,staleTime:300000});
  const projection=useQuery({queryKey:["project-analytics","EXECUTIVE",params],queryFn:async()=>(await api.get<Projection>("/project-analytics/projections/EXECUTIVE",{params})).data,enabled:valid,staleTime:120000});
  const portfolio=useQuery({queryKey:["executive-project-portfolio",params],queryFn:async()=>(await api.get<Portfolio>("/project-analytics/executive/portfolio",{params})).data,enabled:valid,staleTime:120000});
  const detail=useQuery({queryKey:["executive-project-drilldown",selected?.code,params],queryFn:async()=>(await api.get<Drilldown>(`/project-analytics/projections/kpi/${selected?.code}/drilldown`,{params})).data,enabled:Boolean(selected&&valid)});

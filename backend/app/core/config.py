@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     monitoring_webhook_key: str = Field(default="local-monitoring-key-change-me", min_length=16)
     inbound_email_webhook_key: str = Field(default="local-email-key-change-me", min_length=16)
     integration_actor_username: str = "admin"
+    integration_pull_targets_json: str = "{}"
     microsoft_graph_tenant_id: str | None = None
     microsoft_graph_client_id: str | None = None
     microsoft_graph_client_secret: str | None = None

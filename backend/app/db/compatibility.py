@@ -5,8 +5,11 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0320_personal_card_style"
+EXPECTED_DATABASE_REVISION = "0321_integration_sync"
 REQUIRED_COLUMNS = {
+    "integration_sync_connectors": {"id", "key_hash", "actor_user_id", "operations_json", "mappings_json", "is_active"},
+    "integration_sync_links": {"connector_id", "entity", "external_id", "record_id"},
+    "integration_sync_events": {"connector_id", "event_id", "fingerprint", "result_json"},
     "personal_notes": {"id", "owner_id", "request_key", "title", "body", "pinned", "archived_at", "updated_at", "version", "color", "priority"},
     "personal_todos": {"id", "owner_id", "title", "reminder_at", "reminder_key", "reminder_queued_at", "version", "color", "priority"},
     "ticket_work_sessions": {"ticket_id", "user_id", "started_at", "ended_at"},

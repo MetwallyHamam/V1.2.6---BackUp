@@ -1,8 +1,8 @@
 import { Add, Close, PushPinOutlined, StickyNote2Outlined } from "@mui/icons-material";
 import { Alert, Box, Button, Card, Chip, ClickAwayListener, Drawer, IconButton, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography, useMediaQuery, useTheme } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useLayoutEffect, useState } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { randomUuid } from "../utils/randomUuid";
@@ -50,14 +50,16 @@ function noteContents(note?: Note): NoteContents {
 }
 
 export function useNotesNavigation() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
   return {
     view: params.get("notes"),
     navigate: (view: string | null) => {
       const next = new URLSearchParams(params);
       if (view === null) next.delete("notes");
       else next.set("notes", view);
-      setParams(next, { replace: true });
+      navigate({ search: next.toString(), hash: location.hash }, { replace: true, state: location.state });
     },
   };
 }
@@ -264,7 +266,24 @@ export function PersonalNotesButton() {
   const theme = useTheme();
   const desktop = useMediaQuery(theme.breakpoints.up("lg"));
   const location = useLocation();
-  const { view, navigate } = useNotesNavigation();
+  const { view: urlView, navigate } = useNotesNavigation();
+  const openView = useRef(urlView);
+  const closing = useRef(false);
+  // Route-owned query updates can omit the drawer parameter while it is open.
+  const view = closing.current ? null : (urlView ?? openView.current);
+  useLayoutEffect(() => {
+    if (closing.current) {
+      if (urlView === null) closing.current = false;
+      return;
+    }
+    if (urlView === null && view !== null) navigate(view);
+    else openView.current = urlView;
+  }, [navigate, urlView, view]);
+  const dismiss = () => {
+    closing.current = true;
+    openView.current = null;
+    navigate(null);
+  };
   const noteId = Number(view);
   const viewingNote = Number.isSafeInteger(noteId) && noteId > 0;
   const editing = viewingNote || view === "new";
@@ -275,9 +294,9 @@ export function PersonalNotesButton() {
     if (!open) setDismissRequested(false);
     else if (dismissRequested && !unsaved) {
       setDismissRequested(false);
-      navigate(null);
+      dismiss();
     }
-  }, [dismissRequested, navigate, open, unsaved]);
+  }, [dismissRequested, dismiss, open, unsaved]);
   const detail = useQuery({
     queryKey: [...queryKey(user?.id), "detail", noteId],
     queryFn: async () => (await api.get<Note>(endpoint + "/" + noteId)).data,
@@ -288,11 +307,13 @@ export function PersonalNotesButton() {
   const close = () => {
     if (!open) return;
     if (unsaved) setDismissRequested(true);
-    else navigate(null);
+    else dismiss();
   };
   return (
     <ClickAwayListener onClickAway={(event) => {
-      if (desktop && !(event.target instanceof Element && event.target.closest("[data-open-personal-note]"))) close();
+      const navigation = event.target instanceof Element &&
+        event.target.closest("a[href], header, nav, [role='menuitem'], [data-open-personal-note]");
+      if (desktop && !navigation) close();
     }}>
       <Box>
         <Tooltip title="My Notes"><IconButton color="inherit" aria-label="Open My Notes"

@@ -624,7 +624,7 @@ function StandardSupportWorkspace() {
           params: { assistant_module: "queue", limit: 50, offset: 0 },
         })
       ).data,
-    enabled: tabAccess.queue,
+    enabled: tabAccess.queue && module !== "queue",
     refetchInterval: refreshMs,
     refetchIntervalInBackground: false,
   });
@@ -835,14 +835,20 @@ function StandardSupportWorkspace() {
       user?.id,
       backlogDates.from,
       backlogDates.to,
+      backlogCountFilters,
+      tabAccess,
+      settings?.mine_show_resolved,
+      settings?.mine_show_closed,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const ticketCount = async (
         assistant_module: Exclude<Module, "pre-tickets" | "ops">,
         status_code?: string,
       ) => {
         const response = await api.get<TicketCard[]>("/tickets", {
+          signal,
           params: {
+            count_only: true,
             assistant_module,
             status_code,
             incomplete_resolution_only:
@@ -865,7 +871,9 @@ function StandardSupportWorkspace() {
                 ? "/pre-tickets/queue"
                 : "/pre-tickets/mine";
               const response = await api.get<PreTicketCard[]>(path, {
+                signal,
                 params: {
+                  count_only: true,
                   unconverted_only: true,
                   submitted_from: today,
                   submitted_to: today,
@@ -906,7 +914,9 @@ function StandardSupportWorkspace() {
               result[key] = `${completed}/${all}`;
             } else if (key === "backlog") {
               const response = await api.get<TicketCard[]>("/tickets", {
+                signal,
                 params: {
+                  count_only: true,
                   assistant_module: "backlog",
                   created_from: backlogDates.from,
                   created_to: backlogDates.to,
@@ -1639,23 +1649,7 @@ function StandardSupportWorkspace() {
             defaultValue: "Set as default tab",
           })}
         </MenuItem>
-        {hasPermission("ticket.copy") && (
-          <MenuItem
-            onClick={() => {
-              if (menu)
-                openSupportHubPath(`/tickets/create?copy_from=${menu.ticket.id}`, {
-                  state: {
-                    returnTo: `/support-workspace?tab=${module}`,
-                  },
-                });
-              setMenu(null);
-            }}
-          >
-            {t("supportWorkspace.copyToNewTicket", {
-              defaultValue: "Copy to new ticket",
-            })}
-          </MenuItem>
-        )}
+
       </Menu>
       <Menu
         anchorEl={personalTabMenu?.anchor}

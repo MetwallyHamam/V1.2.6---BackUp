@@ -406,9 +406,10 @@ export function CreateTicketPage({
     (item) => item.code === setting("ticket_type_id")?.default_value,
   )?.id;
   const clients = useQuery({
-    queryKey: ["clients", "ticket-create", "ranked"],
-    queryFn: async () =>
-      (await api.get<Client[]>("/clients/ticket-options")).data,
+    queryKey: ["clients", "ticket-options"],
+    queryFn: async ({ signal }) =>
+      (await api.get<Client[]>("/clients/ticket-options", { signal })).data,
+    staleTime: 60_000,
   });
   const selectedClient = clients.data?.find(
     (item) => item.id === selectedClientId,

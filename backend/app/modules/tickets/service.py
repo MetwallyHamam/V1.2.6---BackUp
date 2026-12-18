@@ -54,6 +54,10 @@ from app.modules.entitlements.models import (
     EntitlementApproval,
     EntitlementApprovalHistory,
 )
+from app.modules.entitlements.ticket_work import (
+    ensure_ticket_not_rejected,
+    rejected_ticket_predicate,
+)
 from app.modules.iam.models import AuditLog, Profile, User, UserProfile
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
@@ -1085,6 +1089,7 @@ def apply_ticket_filters(
             )
         )
     if open_only:
+        statement = statement.where(~rejected_ticket_predicate())
         if not include_pending_approval_in_open:
             statement = statement.where(
                 func.coalesce(Ticket.entitlement_status, "") != "PENDING_APPROVAL"
@@ -1100,6 +1105,8 @@ def apply_ticket_filters(
         statement = statement.where(Ticket.assigned_user_id.is_(None))
     elif unassigned_only:
         statement = statement.where(unassigned_queue_predicate(Ticket.assigned_user_id))
+    if due_soon or needs_attention or breached_only:
+        statement = statement.where(~rejected_ticket_predicate())
     if due_soon:
         now = server_now()
         statement = statement.where(
@@ -1988,6 +1995,7 @@ def transition_ticket(
     source: str = "UI",
 ) -> Ticket:
     lock_ticket_work(db, ticket.id)
+    ensure_ticket_not_rejected(db, ticket)
     refresh_pending_contract_entitlement(db, ticket, actor)
     if ticket.entitlement_status == "PENDING_APPROVAL":
         raise ConflictError(

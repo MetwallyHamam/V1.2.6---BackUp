@@ -92,3 +92,7 @@ Administrators or a scheduler trigger delivery with
 
 Each outbox event is delivered once. Webhook failures use exponential backoff and move
 to a durable dead-letter state after `TEAMS_MAX_ATTEMPTS`.
+
+## Client and ticket synchronization
+
+See [Integration Studio](INTEGRATION_STUDIO.md) for the configurable synchronization API, request builder and Swagger documentation.

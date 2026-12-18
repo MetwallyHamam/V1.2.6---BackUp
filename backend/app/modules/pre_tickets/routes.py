@@ -139,16 +139,18 @@ def submit_pre_ticket(data: PreTicketCreate, db: Session = Depends(get_db), acto
 
 
 @router.get("/mine", response_model=list[PreTicketRead])
-def my_pre_tickets(response: Response, db: Session = Depends(get_db), actor: User = Depends(require_permission("ticket.pre_ticket.view.own")), unconverted_only: bool = False, submitted_from: date | None = None, submitted_to: date | None = None, sort_direction: str = Query("desc", pattern="^(asc|desc)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> list[EngineerPreTicket]:
+def my_pre_tickets(response: Response, db: Session = Depends(get_db), actor: User = Depends(require_permission("ticket.pre_ticket.view.own")), unconverted_only: bool = False, submitted_from: date | None = None, submitted_to: date | None = None, sort_direction: str = Query("desc", pattern="^(asc|desc)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), count_only: bool = False) -> list[EngineerPreTicket]:
     statement = select(EngineerPreTicket).where(EngineerPreTicket.submitted_by_user_id == actor.id)
     statement = _daily_pre_ticket_filters(statement, unconverted_only, submitted_from, submitted_to)
     response.headers["X-Total-Count"] = str(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+    if count_only:
+        return []
     ordering = EngineerPreTicket.submitted_at.asc() if sort_direction == "asc" else EngineerPreTicket.submitted_at.desc()
     return list(db.scalars(statement.order_by(ordering).offset(offset).limit(limit)))
 
 
 @router.get("/queue", response_model=list[PreTicketRead])
-def queue_pre_tickets(response: Response, db: Session = Depends(get_db), _: User = Depends(require_permission("ticket.pre_ticket.queue.view")), status_filter: str | None = Query(None, alias="status"), search: str | None = Query(None, min_length=1, max_length=100), unconverted_only: bool = False, submitted_from: date | None = None, submitted_to: date | None = None, sort_direction: str = Query("asc", pattern="^(asc|desc)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> list[EngineerPreTicket]:
+def queue_pre_tickets(response: Response, db: Session = Depends(get_db), _: User = Depends(require_permission("ticket.pre_ticket.queue.view")), status_filter: str | None = Query(None, alias="status"), search: str | None = Query(None, min_length=1, max_length=100), unconverted_only: bool = False, submitted_from: date | None = None, submitted_to: date | None = None, sort_direction: str = Query("asc", pattern="^(asc|desc)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0), count_only: bool = False) -> list[EngineerPreTicket]:
     statement = select(EngineerPreTicket)
     statement = _daily_pre_ticket_filters(statement, unconverted_only, submitted_from, submitted_to)
     if status_filter:
@@ -157,6 +159,8 @@ def queue_pre_tickets(response: Response, db: Session = Depends(get_db), _: User
         pattern = f"%{search.strip().lower()}%"
         statement = statement.where(or_(func.lower(EngineerPreTicket.pre_ticket_number).like(pattern), func.lower(EngineerPreTicket.title).like(pattern), func.lower(EngineerPreTicket.status).like(pattern)))
     response.headers["X-Total-Count"] = str(db.scalar(select(func.count()).select_from(statement.subquery())) or 0)
+    if count_only:
+        return []
     ordering = EngineerPreTicket.submitted_at.asc() if sort_direction == "asc" else EngineerPreTicket.submitted_at.desc()
     return list(db.scalars(statement.order_by(ordering).offset(offset).limit(limit)))
 

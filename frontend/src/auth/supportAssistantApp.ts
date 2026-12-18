@@ -1,7 +1,28 @@
 export const supportAssistantAppPath = "/support-assistant-app";
 
 export function isSupportAssistantAppPath(pathname: string) {
-  return pathname === supportAssistantAppPath || pathname.startsWith(`${supportAssistantAppPath}/`);
+  const path = pathname.toLowerCase();
+  return path === supportAssistantAppPath || path.startsWith(`${supportAssistantAppPath}/`);
+}
+
+export function isSupportAssistantWindow(name: string) {
+  return name === "support-assistant";
+}
+
+export function appReturnPath(path: string | null | undefined, base = import.meta.env.BASE_URL) {
+  if (!path?.startsWith("/") || path.startsWith("//") || path.includes("\\")) return null;
+  const prefix = base.replace(/\/$/, "");
+  if (prefix && path.toLowerCase().startsWith(prefix.toLowerCase() + "/")) {
+    const relative = path.slice(prefix.length);
+    return relative.startsWith("//") ? null : relative;
+  }
+  return path;
+}
+
+export function navigationManifest(pathname: string) {
+  return isSupportAssistantAppPath(pathname) || pathname.toLowerCase() === "/support-workspace"
+    ? "manifest.webmanifest"
+    : "supporthub.webmanifest";
 }
 
 export function supportAssistantReturnPath(path: string | undefined) {

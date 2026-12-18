@@ -72,6 +72,28 @@ def smtp_group_sender(settings: Settings) -> GroupEmailSender:
 
 
 def _recipients(db: Session, item: EventOutbox) -> list[tuple[EmailRecipient, Notification]]:
+    if item.event_type == "TICKET_SHARE_EMAIL":
+        from app.core.exceptions import AuthorizationError
+        from app.modules.tickets.service import ensure_ticket_access
+
+        payload = json.loads(item.payload_json)
+        ticket = db.get(Ticket, int(item.aggregate_id))
+        user = db.get(User, payload["recipient_user_id"])
+        if not ticket or ticket.archived_at is not None or not user or not user.is_active or user.user_type != "EMPLOYEE" or not user.email:
+            return []
+        try:
+            ensure_ticket_access(db, user, ticket)
+        except AuthorizationError:
+            return []
+        return [(user, Notification(
+            recipient_user_id=user.id,
+            notification_type="TICKET_SHARE",
+            severity="INFO",
+            title=f"MIHUB ticket {ticket.ticket_number}",
+            message=f"A colleague shared ticket {ticket.ticket_number} with you.",
+            deep_link=f"/tickets/{ticket.id}",
+            deduplication_key=str(item.deduplication_key),
+        ))]
     if item.event_type == TODO_EMAIL_EVENT:
         payload = json.loads(item.payload_json)
         result = db.execute(
@@ -79,8 +101,8 @@ def _recipients(db: Session, item: EventOutbox) -> list[tuple[EmailRecipient, No
                 PersonalTodo.id == int(item.aggregate_id),
                 PersonalTodo.reminder_key == payload["reminder_key"],
                 PersonalTodo.completed_at.is_(None),
-                PersonalTodo.email_reminder.is_(True),
-                User.is_active.is_(True),
+                PersonalTodo.email_reminder.in_([True]),
+                User.is_active.in_([True]),
                 User.user_type == "EMPLOYEE",
             )
         ).one_or_none()
@@ -456,6 +478,8 @@ def process_email_outbox(
                     body = f"{notification.message}\n\nOpen the KPI workspace:\n{link}"
                 elif item.event_type == "CONTRACT_EXPIRATION_EMAIL":
                     body = f"{notification.message}\n\nOpen the contract workspace:\n{link}"
+                elif item.event_type == "TICKET_SHARE_EMAIL":
+                    body = f"{notification.message}\n\nOpen Ticket Details:\n{link}"
                 elif item.event_type == TODO_EMAIL_EVENT:
                     body = f"{notification.message}\n\nOpen My To-Do:\n{link}"
                 elif item.event_type == "WORK_ASSIGNMENT_EMAIL":

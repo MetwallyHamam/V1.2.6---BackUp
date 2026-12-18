@@ -1,4 +1,10 @@
-# Release Steps and Development Recovery Log
+﻿# Release Steps and Development Recovery Log
+
+## 1.66.174 — 2026-12-18
+
+Live IIS deployment completed. Integration Studio and My Workspace cursor paging are available. Database revision `0321_integration_sync` verified. See [release details](docs/RELEASE-1.66.174.md).
+
+
 
 ## 1.66.173 — 2026-12-14
 
@@ -4589,4 +4595,5 @@ Status: implementation verified; not yet packaged or published.
 - No new migration is required; database compatibility remains `0282_uat_defect_links`. The configured live SQL Server database was not modified.
 - Ruff, strict Mypy, 11 focused backend UAT tests, frontend lint with one pre-existing warning, all 137 frontend tests, TypeScript, and the production frontend build passed.
 - Packaging, publication, local IIS smoke testing, and section 15A.6 release gates are intentionally deferred.
+
 

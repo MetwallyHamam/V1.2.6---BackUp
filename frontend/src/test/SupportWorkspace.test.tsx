@@ -178,6 +178,7 @@ test("a Pre-Ticket-only user opens the available module without loading tickets"
 test("an authorized ticket user receives the compact open queue", async () => {
   state.permissions = new Set([
     "ticket.view.team",
+    "ticket.copy",
     "ticket.create",
     "support_assistant.queue.view",
     "support_assistant.ops.view",
@@ -215,6 +216,10 @@ test("an authorized ticket user receives the compact open queue", async () => {
   );
   renderWorkspace();
   expect(await screen.findByText("INC-000007")).toBeInTheDocument();
+  const queueRequests = state.get.mock.calls.filter(([url, config]) =>
+    url === "/tickets" && config?.params?.assistant_module === "queue");
+  expect(queueRequests.filter(([, config]) => !config?.params?.count_only)).toHaveLength(1);
+  expect(queueRequests.some(([, config]) => config?.params?.count_only)).toBe(true);
   const opsTab = screen.getByRole("tab", { name: "Ops" });
   expect(opsTab).not.toHaveAttribute("href");
   fireEvent.click(opsTab);
@@ -224,10 +229,11 @@ test("an authorized ticket user receives the compact open queue", async () => {
   const tabMenu = screen.getByRole("menu");
   expect(tabMenu).toHaveTextContent("Set as default tab");
   expect(tabMenu).not.toHaveTextContent("Ops");
+  expect(tabMenu).not.toHaveTextContent("Copy to new ticket");
   fireEvent.click(screen.getByRole("menuitem", { name: "Set as default tab" }));
   expect(
     screen.queryByText(
-      "A compact operational workspace using your existing Support Hub access.",
+      "A compact operational workspace using your existing MIHUB access.",
     ),
   ).not.toBeInTheDocument();
   fireEvent.click(
@@ -235,11 +241,11 @@ test("an authorized ticket user receives the compact open queue", async () => {
   );
   expect(
     screen.getByText(
-      "A compact operational workspace using your existing Support Hub access.",
+      "A compact operational workspace using your existing MIHUB access.",
     ),
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: "Open Support Hub" }),
+    screen.getByRole("button", { name: "Open MIHUB" }),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Assistant width" }));
   expect(
@@ -277,6 +283,7 @@ test("an authorized ticket user receives the compact open queue", async () => {
   expect(
     screen.getByRole("menuitem", { name: "Pin to top" }),
   ).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "Copy to new ticket" })).toBeInTheDocument();
   expect(
     screen.queryByRole("button", { name: "More ticket actions" }),
   ).not.toBeInTheDocument();

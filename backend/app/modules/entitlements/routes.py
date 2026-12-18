@@ -25,6 +25,7 @@ from app.modules.entitlements.schemas import (
     ApprovalRead,
     ApprovalRevokeWrite,
 )
+from app.modules.entitlements.ticket_work import REJECTED_ENTITLEMENT
 from app.modules.iam.models import AuditLog, Profile, User, UserProfile
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import Notification
@@ -137,7 +138,8 @@ def decide_approval(
     if item.ticket_id:
         ticket = db.get(Ticket, item.ticket_id)
         if ticket and ticket.entitlement_status == "PENDING_APPROVAL":
-            ticket.entitlement_status = "OVERRIDDEN" if data.decision == "APPROVED" else "EXCLUDED"
+            ticket.entitlement_status = "OVERRIDDEN" if data.decision == "APPROVED" else REJECTED_ENTITLEMENT
+            ticket.version += 1
             ticket.entitlement_override_reason = data.comment
             if data.decision == "APPROVED":
                 item.consumed_by_user_id = actor.id

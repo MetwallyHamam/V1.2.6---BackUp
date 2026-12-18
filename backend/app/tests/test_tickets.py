@@ -117,6 +117,82 @@ def test_personal_workspace_tickets_only_show_the_signed_in_assignee(
         assert response.status_code == 200, response.text
         assert response.json()["total"] == 1
         assert [item["ticket_number"] for item in response.json()["items"]] == [expected]
+        count = client.get(endpoint, headers=admin_headers, params={"state": state, "count_only": True})
+        assert count.status_code == 200, count.text
+        assert count.json() == {"total": 1, "items": [], "next_cursor": None}
+
+
+def test_workspace_cursor_pages_due_dates_and_closure(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    admin_id = database.scalar(select(User.id).where(User.username_normalized == "admin"))
+    type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    statuses = {status.code: status.id for status in database.scalars(select(TicketStatus))}
+    now = server_now()
+    for number, code, due in (
+        ("DUE-A", "PENDING_INTERNAL", now), ("DUE-B", "PENDING_INTERNAL", now),
+        ("NO-DUE", "PENDING_INTERNAL", None), ("CLOSE-A", "RESOLVED", now),
+        ("CLOSE-B", "RESOLVED", None),
+    ):
+        database.add(Ticket(ticket_number=number, subject=number, description="Workspace cursor test",
+                            client_id=client_id, ticket_type_id=type_id, status_id=statuses[code],
+                            assigned_user_id=admin_id, created_by_user_id=admin_id, created_at=now,
+                            updated_at=now, due_at=due, impact="LOW", urgency="LOW", priority="P4"))
+    database.commit()
+    endpoint = "/api/v1/tickets/my-workspace/tickets"
+    for state, expected in (("unresolved", ["DUE-B", "DUE-A", "NO-DUE"]),
+                            ("awaiting-closure", ["CLOSE-B", "CLOSE-A"])):
+        cursor = None
+        actual = []
+        for _ in expected:
+            response = client.get(endpoint, headers=admin_headers,
+                                  params={"state": state, "limit": 1, **({"cursor": cursor} if cursor else {})})
+            assert response.status_code == 200, response.text
+            page = response.json()
+            actual.extend(item["ticket_number"] for item in page["items"])
+            cursor = page["next_cursor"]
+            if cursor:
+                invalid = client.get(endpoint, headers=admin_headers,
+                                     params={"state": state, "limit": 2, "cursor": cursor})
+                assert invalid.status_code == 400
+        assert actual == expected
+        assert cursor is None
+
+
+def test_ticket_cursor_preserves_order_for_equal_timestamps(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    status_id = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "PENDING_INTERNAL"))
+    admin_id = database.scalar(select(User.id).where(User.username_normalized == "admin"))
+    at = server_now()
+    for number in ("PAGING-A", "PAGING-B", "PAGING-C"):
+        database.add(Ticket(
+            ticket_number=number, subject=number, description="Cursor list test ticket",
+            client_id=client_id, ticket_type_id=ticket_type_id, status_id=status_id,
+            created_by_user_id=admin_id, created_at=at, updated_at=at,
+            impact="LOW", urgency="LOW", priority="P4",
+        ))
+    database.commit()
+    endpoint = "/api/v1/tickets"
+    params = {"client_id": str(client_id), "limit": "2", "cursor_page": "true"}
+    first = client.get(endpoint, headers=admin_headers, params=params)
+    assert first.status_code == 200, first.text
+    assert [row["ticket_number"] for row in first.json()] == ["PAGING-A", "PAGING-B"]
+    cursor = first.headers["x-next-cursor"]
+    second = client.get(endpoint, headers=admin_headers, params={**params, "cursor": cursor})
+    assert second.status_code == 200, second.text
+    assert [row["ticket_number"] for row in second.json()] == ["PAGING-C"]
+    assert "x-next-cursor" not in second.headers
+
+    changed = client.get(endpoint, headers=admin_headers, params={**params, "limit": "1", "cursor": cursor})
+    assert changed.status_code == 400
+    count = client.get(endpoint, headers=admin_headers, params={"client_id": client_id, "count_only": True})
+    assert count.status_code == 200, count.text
+    assert count.headers["x-total-count"] == "3"
+    assert count.json() == []
 
 
 def test_ticket_search_matches_client_name_and_code(
@@ -3453,3 +3529,65 @@ def test_self_assignment_requires_only_self_permission_and_moves_ticket_to_assig
         },
     )
     assert forbidden.status_code == 403, forbidden.text
+
+
+
+def test_share_ticket_email_respects_access_and_links_to_ticket_details(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    from uuid import uuid4
+
+    from app.modules.notifications.email_service import process_email_outbox
+    from app.tests.conftest import TEST_SETTINGS
+
+    owner = database.scalar(select(User).where(User.username_normalized == "admin"))
+    assert owner is not None
+    other = User(
+        username="share-other", username_normalized="share-other",
+        email="share-other@example.com", email_normalized="share-other@example.com",
+        full_name="Other Engineer", user_type="EMPLOYEE", password_hash=owner.password_hash,
+    )
+    database.add(other)
+    client_id = create_test_client(client, admin_headers, database)
+    ticket = Ticket(
+        ticket_number="SHARE-001", subject="Share access test", description="Share access test",
+        client_id=client_id,
+        ticket_type_id=database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT")),
+        status_id=database.scalar(select(TicketStatus.id).where(TicketStatus.code == "NEW")),
+        created_by_user_id=owner.id, assigned_user_id=owner.id,
+        impact="LOW", urgency="LOW", priority="P4",
+    )
+    database.add(ticket)
+    database.commit()
+
+    settings = TEST_SETTINGS.model_copy(update={"smtp_enabled": True})
+    original_override = client.app.dependency_overrides[get_settings]
+    client.app.dependency_overrides[get_settings] = lambda: settings
+    endpoint = f"/api/v1/tickets/{ticket.id}/share-email"
+    try:
+        denied = client.post(endpoint, headers=admin_headers, json={
+            "request_id": str(uuid4()), "recipient_email": other.email,
+        })
+        assert denied.status_code == 403
+        request = {"request_id": str(uuid4())}
+        for _ in range(2):
+            response = client.post(endpoint, headers=admin_headers, json=request)
+            assert response.status_code == 202, response.text
+        explicit = client.post(endpoint, headers=admin_headers, json={
+            "request_id": str(uuid4()), "recipient_email": owner.email,
+        })
+        assert explicit.status_code == 202, explicit.text
+    finally:
+        client.app.dependency_overrides[get_settings] = original_override
+
+    messages: list[tuple[str, str, str]] = []
+
+    def send(address: str, subject: str, body: str) -> None:
+        messages.append((address, subject, body))
+
+    assert process_email_outbox(database, settings, sender=send)["sent"] == 2
+    assert len(messages) == 2
+    for address, subject, body in messages:
+        assert address == owner.email
+        assert "SHARE-001" in subject
+        assert f"{settings.frontend_base_url.rstrip('/')}/tickets/{ticket.id}" in body

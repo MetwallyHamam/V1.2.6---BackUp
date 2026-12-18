@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, model_validator
 
 from app.modules.clients.schemas import WorkCategory
 
@@ -127,6 +128,7 @@ class TicketRead(BaseModel):
     status_id: int
     contract_id: int | None
     entitlement_status: str | None
+    entitlement_approval_rejected: bool = False
     entitlement_override_reason: str | None
     assigned_user_id: int | None
     assigned_user_name: str | None = None
@@ -289,6 +291,7 @@ class PersonalWorkspaceTicket(BaseModel):
 class PersonalWorkspaceTicketPage(BaseModel):
     items: list[PersonalWorkspaceTicket]
     total: int
+    next_cursor: str | None = None
 
 
 class PersonalWorkspaceUpdate(BaseModel):
@@ -802,6 +805,11 @@ class ResolutionOutcomeCreate(BaseModel):
 class ResolutionOutcomeRead(ResolutionOutcomeCreate):
     model_config = ConfigDict(from_attributes=True)
     id: int
+
+
+class TicketShareEmailRequest(BaseModel):
+    request_id: UUID
+    recipient_email: EmailStr | None = None
 
 
 class TicketAssigneeRead(BaseModel):

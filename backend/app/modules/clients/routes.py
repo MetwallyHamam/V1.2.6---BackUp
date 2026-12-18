@@ -15,12 +15,10 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.dependencies import require_any_permission, require_permission
 from app.core.clock import server_now, server_today
-from app.modules.contracts.models import Contract, ContractClientLink
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.base import Base
 from app.db.session import get_db
-from app.modules.reports.spreadsheet import XLSX_MEDIA_TYPE, spreadsheet
 from app.modules.clients.activity import clients_without_activity
 from app.modules.clients.credentials import decrypt_password, encrypt_password
 from app.modules.clients.hierarchy import (
@@ -122,14 +120,16 @@ from app.modules.clients.schemas import (
     VendorUpdate,
     WorkCategory,
 )
-from app.modules.iam.models import AuditLog, Department, User
-from app.modules.iam.service import effective_permissions
 from app.modules.clients.working_hours import (
     WorkingHourCategory,
     client_working_hours,
     pending_historical_worklogs,
     working_hours_for_period,
 )
+from app.modules.contracts.models import Contract, ContractClientLink
+from app.modules.iam.models import AuditLog, Department, User
+from app.modules.iam.service import effective_permissions
+from app.modules.reports.spreadsheet import XLSX_MEDIA_TYPE, spreadsheet
 
 router = APIRouter(prefix="/clients", tags=["clients"])
 catalog_router = APIRouter(tags=["CRM catalogs"])
@@ -756,6 +756,10 @@ def create_client(
     db: Session = Depends(get_db),
     actor: User = Depends(require_any_permission("client.manage", "project.manage.assigned")),
 ) -> Client:
+    return create_client_record(db, data, actor)
+
+
+def create_client_record(db: Session, data: ClientCreate, actor: User, *, commit: bool = True) -> Client:
     permissions = effective_permissions(db, actor).permissions
     if "client.manage" not in permissions:
         if "project.create" not in permissions or actor.department_id is None:
@@ -817,8 +821,11 @@ def create_client(
     if not requested_code:
         client.code = f"CLI-{client.id:06d}"
     audit(db, actor.id, "Client", client.id, "client.created", data.model_dump())
-    commit_or_conflict(db, "DUPLICATE_CLIENT", "The client code is already in use.")
-    db.refresh(client)
+    if commit:
+        commit_or_conflict(db, "DUPLICATE_CLIENT", "The client code is already in use.")
+        db.refresh(client)
+    else:
+        db.flush()
     return client
 
 
@@ -962,6 +969,10 @@ def update_client(
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("client.manage")),
 ) -> Client:
+    return update_client_record(db, client_id, data, actor)
+
+
+def update_client_record(db: Session, client_id: int, data: ClientUpdate, actor: User, *, commit: bool = True) -> Client:
     client = db.get(Client, client_id)
     if not client:
         raise NotFoundError()
@@ -1046,8 +1057,11 @@ def update_client(
             item.name for item in get_client_path(db, client.id)
         )
     audit(db, actor.id, "Client", client.id, "client.updated", audit_values)
-    db.commit()
-    db.refresh(client)
+    if commit:
+        db.commit()
+        db.refresh(client)
+    else:
+        db.flush()
     return client
 
 

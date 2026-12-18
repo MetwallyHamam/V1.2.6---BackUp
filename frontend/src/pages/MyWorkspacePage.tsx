@@ -19,6 +19,7 @@ type Assignment = { id: number; title: string; status: string; priority: string;
 type TicketState = "unresolved" | "awaiting-closure";
 type PersonalTickets = {
   total: number;
+  next_cursor?: string | null;
   items: Array<{ id: number; ticket_number: string | null; subject: string; client_name: string; status: string; priority: string; due_at: string | null }>;
 };
 const ticketPageSize = 10;
@@ -150,7 +151,8 @@ export function MyWorkspacePage() {
   const { user, hasPermission } = useAuth();
   const [tab, setTab] = useState(0), [customize, setCustomize] = useState(false);
   const [ticketTab, setTicketTab] = useState<TicketState>("unresolved");
-  const [ticketOffset, setTicketOffset] = useState(0);
+  const [ticketCursors, setTicketCursors] = useState<Array<string | null>>([null]);
+  const ticketCursor = ticketCursors[ticketCursors.length - 1];
   const ticketPanel = useRef<HTMLDivElement>(null);
   const workspace = useQuery({ queryKey: ["my-workspace", user?.id], enabled: Boolean(user), queryFn: async () => (await api.get<Workspace>("/tickets/my-workspace")).data });
   const savedViews = useQuery({ queryKey: ["saved-views", user?.id], enabled: hasPermission("ticket.view.all") || hasPermission("ticket.view.team") || hasPermission("ticket.view.department") || hasPermission("ticket.view.own"), queryFn: async () => (await api.get<Array<{ id: number; name: string }>>("/saved-views")).data });
@@ -178,18 +180,21 @@ export function MyWorkspacePage() {
   });
   const tasks = useQuery({ queryKey: ["workspace-work-assignments", user?.id], enabled: Boolean(user), queryFn: async () => (await api.get<Assignment[]>("/work-assignments", { params: { scope: "MINE", limit: 20 } })).data.filter((item) => item.assignees.some((assignee) => assignee.user_id === user?.id) && !["COMPLETED", "CANCELLED"].includes(item.status)) });
   const ticketOptions = (state: TicketState) => {
-    const offset = state === ticketTab ? ticketOffset : 0;
+    const cursor = state === ticketTab ? ticketCursor : null;
     return {
-      queryKey: ["workspace-personal-tickets", user?.id, state, offset],
+      queryKey: ["workspace-personal-tickets", user?.id, state, state === ticketTab ? cursor : "count"],
       enabled: user?.user_type === "EMPLOYEE",
-      queryFn: async () => (await api.get<PersonalTickets>("/tickets/my-workspace/tickets", { params: { state, limit: ticketPageSize, offset } })).data,
+      queryFn: async ({ signal }: { signal: AbortSignal }) => (await api.get<PersonalTickets>("/tickets/my-workspace/tickets", {
+        signal,
+        params: state === ticketTab ? { state, limit: ticketPageSize, cursor: cursor ?? undefined } : { state, count_only: true },
+      })).data,
       refetchInterval: 60_000,
     };
   };
   const unresolved = useQuery(ticketOptions("unresolved"));
   const awaitingClosure = useQuery(ticketOptions("awaiting-closure"));
   const tickets = ticketTab === "unresolved" ? unresolved : awaitingClosure;
-  const selectTicketTab = (state: TicketState) => { setTicketTab(state); setTicketOffset(0); };
+  const selectTicketTab = (state: TicketState) => { setTicketTab(state); setTicketCursors([null]); };
   const openTicketPanel = (state: TicketState) => {
     selectTicketTab(state);
     ticketPanel.current?.scrollIntoView({ block: "center" });
@@ -266,9 +271,9 @@ export function MyWorkspacePage() {
               </CardActionArea>
             </Card>
           ))}
-          {tickets.data && (ticketOffset > 0 || tickets.data.total > ticketPageSize) && <Stack direction="row" justifyContent="flex-end" gap={1} mt={1}>
-            <Button disabled={ticketOffset === 0} onClick={() => setTicketOffset(Math.max(0, ticketOffset - ticketPageSize))}>Previous</Button>
-            <Button disabled={ticketOffset + ticketPageSize >= tickets.data.total} onClick={() => setTicketOffset(ticketOffset + ticketPageSize)}>Next</Button>
+          {tickets.data && (ticketCursors.length > 1 || tickets.data.next_cursor) && <Stack direction="row" justifyContent="flex-end" gap={1} mt={1}>
+            <Button disabled={ticketCursors.length === 1 || tickets.isFetching} onClick={() => setTicketCursors(current => current.slice(0, -1))}>Previous</Button>
+            <Button disabled={!tickets.data.next_cursor || tickets.isFetching} onClick={() => { const next = tickets.data?.next_cursor; if (next) setTicketCursors(current => [...current, next]); }}>Next</Button>
           </Stack>}
         </Paper>
       </Grid>}

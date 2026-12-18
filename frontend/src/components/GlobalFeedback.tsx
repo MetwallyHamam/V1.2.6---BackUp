@@ -1,5 +1,6 @@
 import { Alert, Box, Snackbar } from '@mui/material'
 import { ReactNode, useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { capabilityForPermission, ProtectedCapability } from '../auth/permissionRegistry'
 import { AccessRequired } from './AccessRequired'
 
@@ -13,7 +14,11 @@ function fieldLabel(element: HTMLInputElement | HTMLSelectElement | HTMLTextArea
 
 export function GlobalFeedback({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [accessRequired,setAccessRequired]=useState<ProtectedCapability|null>(null)
+  const { pathname } = useLocation()
+  const [accessRequired, setAccessRequired] = useState<{ capability: ProtectedCapability; pathname: string } | null>(null)
+  useEffect(() => {
+    setAccessRequired(current => current?.pathname === pathname ? current : null)
+  }, [pathname])
   const lastNotice = useRef({ message: '', at: 0 })
 
   useEffect(() => {
@@ -27,7 +32,10 @@ export function GlobalFeedback({ children }: { children: ReactNode }) {
       const detail = (event as CustomEvent<{ message?: string }>).detail
       show(detail?.message || 'The request could not be completed.', 'error')
     }
-    const requestAccess=(event:Event)=>{const permission=(event as CustomEvent<{permission?:string}>).detail?.permission;if(permission)setAccessRequired(capabilityForPermission(permission))}
+    const requestAccess = (event: Event) => {
+      const permission = (event as CustomEvent<{ permission?: string }>).detail?.permission
+      if (permission) setAccessRequired({ capability: capabilityForPermission(permission), pathname })
+    }
     const reconnecting=()=>show('Connection interrupted. Your session is preserved while Support Hub reconnects.','warning')
     const unavailable=()=>show('Support Hub is temporarily unreachable. Your session was not signed out; retry when the connection returns.','warning')
     const restored=()=>show('Connection restored. Your session is active.','warning')
@@ -53,11 +61,11 @@ export function GlobalFeedback({ children }: { children: ReactNode }) {
       window.removeEventListener('support-hub-session-expiry-warning',expiryWarning)
       document.removeEventListener('invalid', invalid, true)
     }
-  }, [])
+  }, [pathname])
 
   return <>
     {children}
-    {accessRequired&&<Box sx={{position:'fixed',insetInlineEnd:16,bottom:16,zIndex:theme=>theme.zIndex.snackbar-1}}><AccessRequired capability={accessRequired} compact/></Box>}
+    {accessRequired?.pathname === pathname && <Box sx={{position:'fixed',insetInlineEnd:16,bottom:16,zIndex:theme=>theme.zIndex.snackbar-1}}><AccessRequired capability={accessRequired.capability} compact/></Box>}
     <Snackbar open={Boolean(notice)} autoHideDuration={7000} onClose={() => setNotice(null)} anchorOrigin={{ vertical: 'top', horizontal: 'center' }}>
       <Alert severity={notice?.severity ?? 'error'} variant="filled" onClose={() => setNotice(null)} sx={{ width: '100%' }}>{notice?.message}</Alert>
     </Snackbar>

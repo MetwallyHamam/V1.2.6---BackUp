@@ -1645,9 +1645,9 @@ export function TicketDetailPage() {
   const isChangeRequest =
     ticketTypes.data?.find((type) => type.id === ticket.data.ticket_type_id)
       ?.code === "CHANGE_REQUEST";
-  const approvalPending =
-    (ticket.data as Ticket & { entitlement_status?: string })
-      .entitlement_status === "PENDING_APPROVAL";
+  const entitlement = ticket.data as Ticket & { entitlement_status?: string; entitlement_approval_rejected?: boolean };
+  const approvalRejected = entitlement.entitlement_approval_rejected || entitlement.entitlement_status === "APPROVAL_REJECTED";
+  const approvalPending = approvalRejected || entitlement.entitlement_status === "PENDING_APPROVAL";
   const canPerformOwnedActions =
     ticket.data.assigned_user_id === user?.id && !approvalPending;
   const allowedStatuses = allowedTransitions.data ?? [];
@@ -1682,6 +1682,7 @@ export function TicketDetailPage() {
       ticket.data.sla_resolution_target_minutes != null);
   return (
     <>
+      {approvalRejected && <Alert severity="error" sx={{ mb: 2 }}>Contract approval was rejected. This ticket is available for review only.</Alert>}
       <TicketImplementationHistoryPanel ticketId={Number(id)} />
       {!assistant && ticket.data.escalation_parent_ticket_id && ticket.data.source_channel === "CR_DEVELOPMENT" && (
         <Box sx={{ mb: 2 }}>
@@ -2380,7 +2381,7 @@ export function TicketDetailPage() {
                 disabled={approvalPending}
                 title={
                   approvalPending
-                    ? t("ticketDetail.approvalBeforeAssignment")
+                    ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeAssignment")
                     : undefined
                 }
                 onClick={() => {
@@ -2630,7 +2631,7 @@ export function TicketDetailPage() {
               disabled={approvalPending}
               title={
                 approvalPending
-                  ? t("ticketDetail.approvalBeforeStatus")
+                  ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeStatus")
                   : undefined
               }
               sx={{ mt: 2 }}

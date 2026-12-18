@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { api } from "../api/client";
@@ -15,6 +15,9 @@ vi.mock("../api/client", () => ({
 
 it("creates a ticket-linked personal to-do with an email reminder from the shared editor", async () => {
   const close = vi.fn();
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: url === "/tickets/42" ? { id: 42, ticket_number: "INC-42", subject: "Copy Pricelist delay" } : [],
+  }));
   vi.mocked(api.post).mockResolvedValue({ data: {} });
   render(<QueryClientProvider client={new QueryClient()}>
     <MemoryRouter><TodoEditor context={todoContextFromPath("/tickets/42")} onClose={close} /></MemoryRouter>
@@ -52,3 +55,40 @@ it("opens a reminder link and completes the to-do through its card", async () =>
   await waitFor(() => expect(api.post).toHaveBeenCalledWith("/personal-todos/9/complete", { version: 1 }));
 });
 
+
+it("searches for tickets and clients, clearing the selection when the link type changes", async () => {
+  vi.mocked(api.post).mockClear();
+  vi.mocked(api.get).mockImplementation(async (url, config) => {
+    const search = (config?.params as { search?: string } | undefined)?.search;
+    if (url === "/tickets") return { data: search === "Pricelist"
+      ? [{ id: 42, ticket_number: "INC-42", subject: "Copy Pricelist delay" }] : [] };
+    return { data: { items: search === "Alfa" ? [{ id: 7, name: "Alfa Scan" }] : [] } };
+  });
+  render(<QueryClientProvider client={new QueryClient()}>
+    <MemoryRouter><TodoEditor onClose={vi.fn()} /></MemoryRouter>
+  </QueryClientProvider>);
+
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "Follow up" } });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Link to" }));
+  fireEvent.click(screen.getByRole("option", { name: "Ticket" }));
+  await waitFor(() => expect(screen.queryByRole("option", { name: "Ticket", hidden: true })).not.toBeInTheDocument());
+  act(() => screen.getByRole("combobox", { name: "Search tickets" }).focus());
+  fireEvent.change(screen.getByRole("combobox", { name: "Search tickets" }), { target: { value: "Pricelist" } });
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await waitFor(() => expect(api.get).toHaveBeenCalledWith("/tickets", expect.objectContaining({
+    params: expect.objectContaining({ search: "Pricelist" }),
+  })));
+  fireEvent.click(await screen.findByRole("option", { name: /INC-42.*Copy Pricelist delay/ }));
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Link to" }));
+  fireEvent.click(screen.getByRole("option", { name: "Client" }));
+  await waitFor(() => expect(screen.queryByRole("option", { name: "Client", hidden: true })).not.toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  act(() => screen.getByRole("combobox", { name: "Search clients" }).focus());
+  fireEvent.change(screen.getByRole("combobox", { name: "Search clients" }), { target: { value: "Alfa" } });
+  fireEvent.click(await screen.findByRole("option", { name: "Alfa Scan" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith("/personal-todos",
+    expect.objectContaining({ related_type: "CLIENT", related_id: 7 })));
+});

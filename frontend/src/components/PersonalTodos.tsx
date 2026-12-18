@@ -1,7 +1,7 @@
 import { Add, AlarmOutlined, CalendarTodayOutlined, ChecklistOutlined, CheckCircleOutline, ModeEditOutline } from "@mui/icons-material";
 import { Alert, Autocomplete, Box, Button, Card, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle, FormControlLabel, MenuItem, Paper, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useState, type FormEvent } from "react";
+import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -40,10 +40,13 @@ export function todoContextFromPath(path: string): TodoContext | undefined {
 
 type LinkOption = { id: number; label: string };
 type TicketOption = { id: number; ticket_number: string; subject: string };
-const ticketLinkOption = (ticket: TicketOption): LinkOption => ({
+type ClientOption = { id: number; name: string };
+
+const toTicketOption = (ticket: TicketOption): LinkOption => ({
   id: ticket.id,
   label: `${ticket.ticket_number} · ${ticket.subject}`,
 });
+const toClientOption = (client: ClientOption): LinkOption => ({ id: client.id, label: client.name });
 
 function TodoLinkPicker({ type, id, onChange }: {
   type: RelatedType;
@@ -59,25 +62,24 @@ function TodoLinkPicker({ type, id, onChange }: {
     queryKey: ["personal-todo-link-options", type, search],
     queryFn: async ({ signal }) => {
       const params = { search: search || undefined, limit: 20 };
-      if (ticket) return (await api.get<TicketOption[]>("/tickets", { signal, params })).data.map(ticketLinkOption);
-      const { data } = await api.get<{ items: { id: number; name: string }[] }>("/clients/search-page", {
+      if (ticket) return (await api.get<TicketOption[]>("/tickets", { signal, params })).data.map(toTicketOption);
+      const { data } = await api.get<{ items: ClientOption[] }>("/clients/search-page", {
         signal, params: { ...params, active_only: false },
       });
-      return data.items.map((client) => ({ id: client.id, label: client.name }));
+      return data.items.map(toClientOption);
     },
   });
   const existing = useQuery({
     queryKey: ["personal-todo-link", type, id],
     enabled: id !== null && selection?.id !== id,
-    queryFn: async ({ signal }) => {
-      if (ticket) return ticketLinkOption((await api.get<TicketOption>(`/tickets/${id}`, { signal })).data);
-      const { data } = await api.get<{ id: number; name: string }>(`/clients/${id}`, { signal });
-      return { id: data.id, label: data.name };
-    },
+    retry: false,
+    queryFn: async ({ signal }) => ticket
+      ? toTicketOption((await api.get<TicketOption>(`/tickets/${id}`, { signal })).data)
+      : toClientOption((await api.get<ClientOption>(`/clients/${id}`, { signal })).data),
   });
-  const value = id === null ? null : selection ?? existing.data ?? {
+  const value = useMemo(() => id === null ? null : selection ?? existing.data ?? {
     id, label: existing.isError ? `${label} details unavailable` : `Loading ${label.toLowerCase()}…`,
-  };
+  }, [id, selection, existing.data, existing.isError, label]);
 
   return (
     <Autocomplete

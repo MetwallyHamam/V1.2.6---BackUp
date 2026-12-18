@@ -3,12 +3,15 @@ import { Box, CircularProgress, Stack, Typography } from '@mui/material'
 import { useAuth } from '../auth/AuthContext'
 import { deliveryWorkspaceLanding, implementationEntryPath, implementationLoginPath, implementationPasswordPath, isAllowedDeliveryRoute, isImplementationEntryRoute, preferredWorkspace } from '../auth/projectWorkspaceAccess'
 import { adminWorkspacePath, adminWorkspacePermission, isAdminWorkspaceRoute } from '../auth/adminWorkspaceAccess'
-import { configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from '../auth/supportAssistantApp'
+import { configuredCallCenterLanding, isSupportAssistantAppPath, isSupportAssistantWindow, supportAssistantAppPath } from '../auth/supportAssistantApp'
 
 export function ProtectedRoute() {
   const { user, hasPermission, initializing, reconnecting } = useAuth()
   const location = useLocation()
   if (initializing) return <Box sx={{minHeight:'70vh',display:'grid',placeItems:'center'}}><Stack alignItems="center" gap={2}><CircularProgress aria-label="Restoring session"/><Typography>{reconnecting?'Connection interrupted. Retrying without signing you out…':'Restoring your session…'}</Typography></Stack></Box>
+  if (isSupportAssistantWindow(window.name) && ["/", "/home"].includes(location.pathname)) {
+    return <Navigate to={supportAssistantAppPath} replace />
+  }
   const assistant = isSupportAssistantAppPath(location.pathname)
   const implementation = isImplementationEntryRoute(location.pathname)
   const loginPath = assistant ? `${supportAssistantAppPath}/login` : implementation ? implementationLoginPath : '/login'

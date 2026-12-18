@@ -3,7 +3,7 @@ import json
 from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, case, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -97,25 +97,30 @@ def _default_sound(db: Session) -> bool:
     return not setting or setting.value == "true"
 
 
+def _notification_snapshot(db: Session, user_id: int) -> dict[str, int]:
+    unread_count, latest_id = db.execute(
+        select(
+            func.count(case((
+                and_(Notification.is_read == false(), Notification.dismissed_at.is_(None)),
+                Notification.id,
+            ))),
+            func.max(Notification.id),
+        ).where(Notification.recipient_user_id == user_id)
+    ).one()
+    return {"unread_count": unread_count, "latest_id": latest_id or 0}
+
+
 def notification_snapshot(user_id: int) -> dict[str, int]:
     with SessionLocal() as db:
-        unread_count = (
-            db.scalar(
-                select(func.count(Notification.id)).where(
-                    Notification.recipient_user_id == user_id,
-                    Notification.is_read.in_([False]),
-                    Notification.dismissed_at.is_(None),
-                )
-            )
-            or 0
-        )
-        latest_id = (
-            db.scalar(
-                select(func.max(Notification.id)).where(Notification.recipient_user_id == user_id)
-            )
-            or 0
-        )
-    return {"unread_count": unread_count, "latest_id": latest_id}
+        return _notification_snapshot(db, user_id)
+
+
+@router.get("/notifications/summary")
+def read_notification_summary(
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> dict[str, int]:
+    return _notification_snapshot(db, user.id)
 
 
 @router.get("/notifications", response_model=list[NotificationRead])
@@ -399,9 +404,15 @@ async def notification_socket(websocket: WebSocket, ticket: str = "") -> None:
             if snapshot != previous:
                 await websocket.send_json({"type": "notifications.changed", **snapshot})
                 previous = snapshot
-            # Notifications are durable in the database; a modest cadence avoids two
-            # aggregate queries every three seconds for every connected browser/tab.
-            await asyncio.sleep(60)
+            # Detect idle disconnects immediately. Client messages do not reset the polling interval.
+            try:
+                async with asyncio.timeout(60):
+                    while True:
+                        incoming = await websocket.receive()
+                        if incoming["type"] == "websocket.disconnect":
+                            return
+            except TimeoutError:
+                pass
     except WebSocketDisconnect:
         return
 

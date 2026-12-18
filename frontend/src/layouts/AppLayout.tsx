@@ -1,37 +1,74 @@
 import {
-  AccountTree,
-  Assessment,
-  AssignmentTurnedIn,
   AccountBalance,
+  AccountTree,
+  AdminPanelSettings,
+  Analytics,
   ArrowDropDown,
+  Assessment,
+  AssignmentInd,
+  BadgeOutlined,
   Business,
+  Category,
+  Checklist,
   ChevronRight,
+  ConfirmationNumber,
+  Construction,
+  CorporateFare,
+  CrisisAlert,
+  DashboardCustomize,
+  Dns,
+  EditNote,
+  ExpandMore,
+  FactCheck,
+  FolderSpecial,
+  Handshake,
+  HistoryEdu,
+  HomeRepairService,
+  HomeRounded,
+  Inbox,
   Insights,
   Language,
-  ConfirmationNumber,
-  FactCheck,
-  Dashboard,
-  Description,
-  Dns,
-  ExpandMore,
-  Group,
-  MenuBook,
-  ManageSearch,
+  Leaderboard,
+  LibraryBooks,
+  ManageAccounts,
   Menu as MenuIcon,
-  Notifications,
+  MenuBook,
+  MoveToInbox,
   Newspaper,
+  NotificationImportant,
+  Notifications,
+  OtherHouses,
   Person,
-  ReportProblem,
-  Security,
-  Storage,
+  PersonAddAlt1,
+  Policy,
+  PostAdd,
+  PublishedWithChanges,
+  ReceiptLong,
+  RecordVoiceOver,
+  Rule,
+  Science,
+  SettingsApplications,
   SettingsBackupRestore,
   SettingsSuggest,
+  SpaceDashboard,
+  StackedLineChart,
+  Summarize,
+  SupportAgent,
+  SwapHoriz,
+  TextSnippet,
+  Timer,
+  TrackChanges,
+  Troubleshoot,
+  Tune,
   UploadFile,
-  Warning,
-  WorkHistory,
+  Verified,
+  ViewKanban,
+  VpnKey,
   Widgets,
+  WorkHistory,
 } from "@mui/icons-material";
 import {
+  alpha,
   AppBar,
   Avatar,
   Badge,
@@ -51,6 +88,7 @@ import {
   ListItemButton,
   ListItemIcon,
   ListItemText,
+  lighten,
   InputLabel,
   Menu,
   MenuItem,
@@ -102,6 +140,24 @@ type NavigationItem = {
   color: string;
   visible: boolean;
 };
+
+function NavigationGlyph({ item }: { item: NavigationItem }) {
+  return (
+    <Box aria-hidden="true" sx={(theme) => ({
+      width: 28,
+      height: 28,
+      borderRadius: 2,
+      display: "inline-grid",
+      placeItems: "center",
+      flexShrink: 0,
+      color: theme.palette.mode === "dark" ? lighten(item.color, 0.45) : item.color,
+      bgcolor: alpha(item.color, theme.palette.mode === "dark" ? 0.22 : 0.10),
+      "& .MuiSvgIcon-root": { fontSize: 19 },
+    })}>
+      {item.icon}
+    </Box>
+  );
+}
 
 type NavigationSection = {
   label: string;
@@ -240,13 +296,9 @@ function SupportHubLayout() {
       queryClient.invalidateQueries({ queryKey: ["notification-preferences"] }),
   });
   const unreadNotifications = useQuery({
-    queryKey: ["notifications", "unread"],
-    queryFn: async () =>
-      (
-        await api.get<Array<{ id: number }>>("/notifications", {
-          params: { unread_only: true, date_scope: "ALL" },
-        })
-      ).data,
+    queryKey: ["notifications", "unread-summary", user?.id],
+    queryFn: async ({ signal }) =>
+      (await api.get<{ unread_count: number; latest_id: number }>("/notifications/summary", { signal })).data,
     enabled: Boolean(user),
     // WebSocket updates are primary. This is only a slow recovery poll when a
     // proxy or network silently interrupts realtime delivery.
@@ -363,10 +415,7 @@ function SupportHubLayout() {
 
   useEffect(() => {
     if (!unreadNotifications.data) return;
-    const latestId = unreadNotifications.data.reduce(
-      (latest, item) => Math.max(latest, item.id),
-      0,
-    );
+    const latestId = unreadNotifications.data.latest_id;
     const previousId = previousLatestNotificationId.current;
     const currentPreferences = notificationPreferencesRef.current;
     if (
@@ -439,7 +488,16 @@ function SupportHubLayout() {
           }
           if (typeof message.latest_id === "number")
             previousLatestNotificationId.current = message.latest_id;
-          void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+          if (typeof message.unread_count === "number" && typeof message.latest_id === "number") {
+            queryClient.setQueryData(["notifications", "unread-summary", realtimeUserId], {
+              unread_count: message.unread_count,
+              latest_id: message.latest_id,
+            });
+          }
+          void queryClient.invalidateQueries({
+            queryKey: ["notifications"],
+            predicate: (query) => query.queryKey[1] !== "unread-summary",
+          });
           void queryClient.invalidateQueries({
             queryKey: ["support-workspace"],
           });
@@ -524,7 +582,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.projectMyWork"),
           path: projectMyWorkPath,
-          icon: <AssignmentTurnedIn />,
+          icon: <AssignmentInd />,
           color: "#3949ab",
           visible: hasPermission("project.portfolio.view") && hasPermission(projectWorkspacePermission),
         },
@@ -566,22 +624,22 @@ function SupportHubLayout() {
         {
           label: "Work Assignments",
           path: "/work-assignments",
-          icon: <AssignmentTurnedIn />,
-          color: "#5e35b1",
+          icon: <Checklist />,
+          color: "#1565c0",
           visible: hasPermission("work_assignment.access"),
         },
         {
           label: t("navigation.home"),
           path: "/home",
-          icon: <Dashboard />,
+          icon: <HomeRounded />,
           color: "#1976d2",
           visible: true,
         },
         {
           label: t("navigation.supportAssistant"),
           path: "/support-workspace",
-          icon: <ManageSearch />,
-          color: "#1565c0",
+          icon: <SupportAgent />,
+          color: "#00796b",
           visible: canViewTickets || canUsePreTickets,
         },
         {
@@ -606,42 +664,42 @@ function SupportHubLayout() {
         {
           label: "Change Requests",
           path: "/change-requests",
-          icon: <FactCheck />,
+          icon: <PublishedWithChanges />,
           color: "#3949ab",
           visible: hasPermission("change_request.view"),
         },
         {
           label: t("serviceManagement.problems.title"),
           path: "/problems",
-          icon: <ReportProblem />,
-          color: "#ad6800",
+          icon: <Troubleshoot />,
+          color: "#a15a00",
           visible: hasPermission("problem.view"),
         },
         {
           label: t("serviceManagement.majorIncidents.title"),
           path: "/major-incidents",
-          icon: <Warning />,
+          icon: <CrisisAlert />,
           color: "#c62828",
           visible: hasPermission("major_incident.view"),
         },
         {
           label: "Ticket templates",
           path: "/ticket-templates",
-          icon: <Description />,
+          icon: <TextSnippet />,
           color: "#00838f",
           visible: hasPermission("ticket.template.manage"),
         },
         {
           label: t("navigation.engineerPreTickets"),
           path: "/tickets/pre-tickets",
-          icon: <Description />,
+          icon: <PostAdd />,
           color: "#6a1b9a",
           visible: canUsePreTickets,
         },
         {
           label: t("navigation.complaints"),
           path: "/complaints",
-          icon: <ReportProblem />,
+          icon: <RecordVoiceOver />,
           color: "#c62828",
           visible:
             hasPermission("complaint.create") ||
@@ -656,22 +714,22 @@ function SupportHubLayout() {
         {
           label: t("navigation.executiveDashboard"),
           path: "/dashboard",
-          icon: <Assessment />,
+          icon: <Leaderboard />,
           color: "#5e35b1",
           visible: canViewExecutiveDashboard,
         },
         {
           label: t("navigation.topManagementDashboards"),
           path: "/management-dashboards",
-          icon: <Assessment />,
-          color: "#283593",
+          icon: <SpaceDashboard />,
+          color: "#6a1b9a",
           visible: canViewTopManagementDashboard,
         },
         {
           label: t("navigation.reports"),
           path: "/reports",
-          icon: <Assessment />,
-          color: "#512da8",
+          icon: <Summarize />,
+          color: "#006b70",
           visible: canViewReports,
         },
       ],
@@ -689,7 +747,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.customerStructure"),
           path: "/customer-structure",
-          icon: <AccountTree />,
+          icon: <CorporateFare />,
           color: "#00695c",
           visible: hasPermission("customer_structure.access"),
         },
@@ -706,14 +764,14 @@ function SupportHubLayout() {
         {
           label: t("navigation.customerSuccess"),
           path: "/customer-success",
-          icon: <Insights />,
+          icon: <Handshake />,
           color: "#00838f",
           visible: hasPermission("customer_success.view"),
         },
         {
           label: t("navigation.contractWorkspace"),
           path: "/contracts",
-          icon: <Description />,
+          icon: <HistoryEdu />,
           color: "#3949ab",
           visible:
             hasPermission("contract.view") ||
@@ -751,14 +809,14 @@ function SupportHubLayout() {
         {
           label: "UAT",
           path: "/uat",
-          icon: <FactCheck />,
+          icon: <Science />,
           color: "#512da8",
           visible: hasPermission("uat.view"),
         },
         {
           label: t("navigation.employeeOnboarding"),
           path: "/onboarding",
-          icon: <Group />,
+          icon: <PersonAddAlt1 />,
           color: "#00897b",
           visible:
             hasPermission("onboarding.view.own") ||
@@ -772,71 +830,71 @@ function SupportHubLayout() {
         {
           label: t("navigation.projectWorkspace"),
           path: projectWorkspacePath,
-          icon: <Dashboard />,
+          icon: <ViewKanban />,
           color: "#3949ab",
           visible: hasPermission("project.portfolio.view") && hasPermission(projectWorkspacePermission),
         },
         {
           label: t("navigation.projects"),
           path: "/projects",
-          icon: <AccountTree />,
-          color: "#3949ab",
+          icon: <FolderSpecial />,
+          color: "#2458a6",
           visible: hasPermission("project.portfolio.view"),
         },
         {
           label: t("navigation.projectTemplates"),
           path: "/project-templates",
-          icon: <Description />,
-          color: "#3949ab",
+          icon: <DashboardCustomize />,
+          color: "#7442a2",
           visible: hasPermission("project.create") && hasPermission(projectWorkspacePermission),
         },
         {
           label: t("navigation.projectAnalytics", { defaultValue: "Project Analytics" }),
           path: "/project-analytics",
           icon: <Insights />,
-          color: "#5e35b1",
+          color: "#00695c",
           visible: hasPermission("analytics.project.view"),
         },
         {
           label: t("navigation.implementationWorkspace", { defaultValue: "Implementation Workspace" }),
           path: implementationWorkspacePath,
-          icon: <WorkHistory />,
+          icon: <Construction />,
           color: "#00796b",
           visible: hasPermission(implementationWorkspacePermission),
         },
         {
           label: t("navigation.implementationIntake", { defaultValue: "Implementation Intake" }),
           path: "/implementation-intake",
-          icon: <AssignmentTurnedIn />,
-          color: "#00796b",
+          icon: <MoveToInbox />,
+          color: "#ad5700",
           visible: hasPermission(implementationWorkspacePermission) && hasPermission("project.assignment.respond"),
         },
         {
           label: t("navigation.implementationAnalytics", { defaultValue: "Implementation Analytics" }),
           path: "/implementation-analytics",
-          icon: <Assessment />,
-          color: "#ef6c00",
+          icon: <StackedLineChart />,
+          color: "#2856a0",
           visible: hasPermission("analytics.implementation.view"),
         },
         {
           label: t("navigation.supportHandoverInbox", { defaultValue: "Support Handover Inbox" }),
           path: "/support-handover-inbox",
-          icon: <FactCheck />,
-          color: "#00838f",
+          icon: <Inbox />,
+          color: "#00695c",
           visible: hasPermission("handover.review"),
         },
         {
           label: t("navigation.supportReadiness", { defaultValue: "Support Readiness" }),
           path: "/support-readiness",
-          icon: <FactCheck />,
-          color: "#00838f",
+          icon: <Verified />,
+          color: "#2e7d32",
           visible: hasPermission("analytics.support_readiness.view"),
         },
         {
           label: t("navigation.projectHandovers"),
           path: "/project-handovers",
-          icon: <Description />,
-          color: "#00838f",
+          icon: <SwapHoriz />,
+          color: "#7b1fa2",
           visible: hasPermission("project_handover.view"),
         },
       ],
@@ -866,7 +924,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.kpiReviews"),
           path: "/kpis",
-          icon: <Assessment />,
+          icon: <TrackChanges />,
           color: "#5e35b1",
           visible:
             hasPermission("kpi.view.team") ||
@@ -885,7 +943,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.users"),
           path: "/users",
-          icon: <Group />,
+          icon: <ManageAccounts />,
           color: "#1565c0",
           visible: hasPermission("user.manage"),
         },
@@ -893,28 +951,28 @@ function SupportHubLayout() {
           label: t("navigation.hierarchyConfiguration"),
           path: "/organization/configure",
           icon: <AccountTree />,
-          color: "#3949ab",
+          color: "#00695c",
           visible: hasPermission("user.manage"),
         },
         {
           label: t("navigation.profilesPrivileges"),
           path: "/profiles",
-          icon: <Security />,
+          icon: <AdminPanelSettings />,
           color: "#8e24aa",
           visible: hasPermission("profile.manage"),
         },
         {
           label: t("navigation.dashboardAdministration"),
           path: "/dashboard-admin",
-          icon: <Dashboard />,
-          color: "#3949ab",
+          icon: <SettingsApplications />,
+          color: "#1565c0",
           visible: hasPermission("dashboard.manage_widgets"),
         },
         {
           label: t("navigation.accessRequests"),
           path: "/access-requests",
-          icon: <Security />,
-          color: "#6a1b9a",
+          icon: <VpnKey />,
+          color: "#a45500",
           visible: hasPermission("permission.grant.in_context"),
         },
         {
@@ -934,21 +992,21 @@ function SupportHubLayout() {
         {
           label: t("navigation.escalationRules"),
           path: "/escalations",
-          icon: <Warning />,
+          icon: <NotificationImportant />,
           color: "#f57c00",
           visible: hasPermission("configuration.manage"),
         },
         {
           label: t("navigation.auditTrail"),
           path: "/audit",
-          icon: <ManageSearch />,
-          color: "#c62828",
+          icon: <Policy />,
+          color: "#6545a0",
           visible: hasPermission("audit.view"),
         },
         {
           label: t("navigation.siteSettings"),
           path: "/system?tab=general",
-          icon: <Storage />,
+          icon: <Tune />,
           color: "#546e7a",
           visible: hasPermission("configuration.manage"),
         },
@@ -962,29 +1020,29 @@ function SupportHubLayout() {
         {
           label: t("navigation.agentKpiReport"),
           path: "/dashboard?report=agents",
-          icon: <Assessment />,
-          color: "#6a1b9a",
+          icon: <BadgeOutlined />,
+          color: "#2856a0",
           visible: mobile && hasPermission("dashboard.manager"),
         },
         {
           label: t("navigation.productModuleReport"),
           path: "/dashboard?report=products",
-          icon: <Assessment />,
+          icon: <Category />,
           color: "#7b1fa2",
           visible: mobile && hasPermission("dashboard.manager"),
         },
         {
           label: t("navigation.slaWorkloadReport"),
           path: "/dashboard?report=sla",
-          icon: <Assessment />,
-          color: "#8e24aa",
+          icon: <Timer />,
+          color: "#9c4e00",
           visible: mobile && hasPermission("dashboard.manager"),
         },
         {
           label: t("navigation.operationsReports"),
           path: "/internal-operations?section=reports",
-          icon: <Assessment />,
-          color: "#512da8",
+          icon: <Analytics />,
+          color: "#00695c",
           visible: mobile && hasPermission("dashboard.manager"),
         },
       ],
@@ -998,7 +1056,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.portalHome"),
           path: "/portal",
-          icon: <Dashboard />,
+          icon: <OtherHouses />,
           color: "#00897b",
           visible: true,
         },
@@ -1026,21 +1084,21 @@ function SupportHubLayout() {
         {
           label: t("navigation.myRequests"),
           path: "/portal/tickets",
-          icon: <ConfirmationNumber />,
+          icon: <ReceiptLong />,
           color: "#e65100",
           visible: true,
         },
         {
           label: t("portalChangeRequests.title"),
           path: "/portal/change-requests",
-          icon: <AccountTree />,
+          icon: <EditNote />,
           color: "#1565c0",
           visible: true,
         },
         {
           label: "My UAT tests",
           path: "/portal/uat",
-          icon: <Assessment />,
+          icon: <Rule />,
           color: "#5e35b1",
           visible: hasPermission("uat.portal.view"),
         },
@@ -1054,7 +1112,7 @@ function SupportHubLayout() {
         {
           label: t("navigation.portalDocumentation"),
           path: "/portal/documentation",
-          icon: <MenuBook />,
+          icon: <LibraryBooks />,
           color: "#00665e",
           visible: true,
         },
@@ -1066,7 +1124,7 @@ function SupportHubLayout() {
     ? [{
       label: "Administration",
       items: [
-        { label: "Administration Overview", path: adminWorkspacePath, icon: <SettingsSuggest />, color: "#3949ab", visible: true },
+        { label: "Administration Overview", path: adminWorkspacePath, icon: <HomeRepairService />, color: "#3949ab", visible: true },
         ...employeeSections.flatMap((section) => section.items)
           .filter((item) => item.path !== "/notifications" && isAdminWorkspaceRoute(item.path.split("?")[0], hasPermission)),
       ],
@@ -1187,6 +1245,14 @@ function SupportHubLayout() {
     showAllSavedViews || savedViewNavigationSearch.trim()
       ? filteredSavedViews
       : filteredSavedViews.slice(0, 8);
+  const reportIcon = (path: string) => {
+    const item = employeeSections.flatMap((section) => section.items).find((entry) => entry.path === path);
+    return item && (
+      <ListItemIcon sx={{ minWidth: 38 }}>
+        <NavigationGlyph item={item} />
+      </ListItemIcon>
+    );
+  };
   const openHeaderNavigationSection = sections.find(
     (section) => section.label === navigationMenuSection,
   );
@@ -1327,8 +1393,8 @@ function SupportHubLayout() {
                       }}
                       sx={{ minHeight: 40 }}
                     >
-                      <ListItemIcon sx={{ color: item.color }}>
-                        {item.icon}
+                      <ListItemIcon sx={{ minWidth: 38 }}>
+                        <NavigationGlyph item={item} />
                       </ListItemIcon>
                       <ListItemText primary={item.label} />
                     </MenuItem>
@@ -1364,6 +1430,7 @@ function SupportHubLayout() {
                     navigate("/reports");
                   }}
                 >
+                  {reportIcon("/reports")}
                   Reports Center
                 </MenuItem>
                 {canViewExecutiveDashboard && (
@@ -1373,6 +1440,7 @@ function SupportHubLayout() {
                       navigate("/dashboard");
                     }}
                   >
+                    {reportIcon("/dashboard")}
                     {t("navigation.executiveDashboard")}
                   </MenuItem>
                 )}
@@ -1383,6 +1451,7 @@ function SupportHubLayout() {
                       navigate("/dashboard?report=agents");
                     }}
                   >
+                    {reportIcon("/dashboard?report=agents")}
                     {t("navigation.agentKpiReport")}
                   </MenuItem>
                 )}
@@ -1393,6 +1462,7 @@ function SupportHubLayout() {
                       navigate("/dashboard?report=products");
                     }}
                   >
+                    {reportIcon("/dashboard?report=products")}
                     {t("navigation.productModuleReport")}
                   </MenuItem>
                 )}
@@ -1403,6 +1473,7 @@ function SupportHubLayout() {
                       navigate("/dashboard?report=sla");
                     }}
                   >
+                    {reportIcon("/dashboard?report=sla")}
                     {t("navigation.slaWorkloadReport")}
                   </MenuItem>
                 )}
@@ -1413,6 +1484,7 @@ function SupportHubLayout() {
                       navigate("/internal-operations?section=reports");
                     }}
                   >
+                    {reportIcon("/internal-operations?section=reports")}
                     {t("navigation.operationsReports")}
                   </MenuItem>
                 )}
@@ -1422,7 +1494,7 @@ function SupportHubLayout() {
           <PersonalNotesButton />
           <IconButton
             color="inherit"
-            aria-label={`Notifications${unreadNotifications.data?.length ? `, ${unreadNotifications.data.length} unread` : ""}`}
+            aria-label={`Notifications${unreadNotifications.data?.unread_count ? `, ${unreadNotifications.data.unread_count} unread` : ""}`}
             onClick={() =>
               navigate("/notifications", {
                 state: { returnTo: `${location.pathname}${location.search}` },
@@ -1431,7 +1503,7 @@ function SupportHubLayout() {
           >
             <Badge
               aria-hidden="true"
-              badgeContent={unreadNotifications.data?.length || undefined}
+              badgeContent={unreadNotifications.data?.unread_count || undefined}
               color="error"
               max={99}
             >
@@ -1686,10 +1758,9 @@ function SupportHubLayout() {
                               sx={{
                                 minWidth: compactNavigation ? 0 : 40,
                                 justifyContent: "center",
-                                color: item.color,
                               }}
                             >
-                              {item.icon}
+                              <NavigationGlyph item={item} />
                             </ListItemIcon>
                             {!compactNavigation && (
                               <ListItemText primary={item.label} />

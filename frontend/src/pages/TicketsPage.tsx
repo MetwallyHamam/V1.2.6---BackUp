@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   Settings,
+  ShareOutlined,
   TableRows,
   ViewKanban,
   ViewColumn,
@@ -62,12 +63,13 @@ import {
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { SemanticLink } from "../components/SemanticLink";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
+import { TicketShareDialog } from "../components/TicketShareDialog";
 import { useAuth } from "../auth/AuthContext";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { PreTicketsPage } from "./PreTicketsPage";
@@ -119,7 +121,9 @@ type Ticket = {
   }>;
   contract_id?: number;
   entitlement_status?: string;
+  entitlement_approval_rejected?: boolean;
   assigned_user_id?: number;
+  assigned_user_name?: string | null;
   is_shared_assignment?: boolean;
   assigned_team?: string;
   escalation_assignee_user_id?: number;
@@ -371,6 +375,11 @@ export const ticketCardAllowsKnowledgeResolution = (
 export const ticketNeedsApprovalAttention = (
   ticket: Pick<Ticket, "entitlement_status">,
 ) => ticket.entitlement_status === "PENDING_APPROVAL";
+
+const ticketApprovalRejected = (ticket?: Pick<Ticket, "entitlement_status" | "entitlement_approval_rejected"> | null) =>
+  ticket?.entitlement_approval_rejected === true || ticket?.entitlement_status === "APPROVAL_REJECTED";
+
+const ticketWorkBlocked = (ticket?: Ticket | null) => ticketApprovalRejected(ticket) || ticket?.entitlement_status === "PENDING_APPROVAL";
 
 export const PENDING_BOARD_LANE_KEY = "__PENDING__";
 const isPendingStatusCode = (code?: string) =>
@@ -847,6 +856,28 @@ export const dateSelectionFromFilters = (filters: Filters) => {
   };
 };
 
+export const displayedTicketDateSelection = (
+  filters: Filters,
+  selectedType: DateType,
+  selectedPreset: DatePreset,
+  referenceToday = today(),
+): { dateType: DateType; datePreset: DatePreset } => {
+  const filteredTypes = dateTypes.filter((type) => filters[`${type}_from`] || filters[`${type}_to`]);
+  const dateType = filteredTypes.includes(selectedType) ? selectedType : (filteredTypes[0] ?? selectedType);
+  if (selectedPreset === "custom" || filteredTypes.length > 1)
+    return { dateType, datePreset: "custom" };
+  if (!filteredTypes.length) return { dateType, datePreset: "all" };
+  const matches = (preset: DatePreset) => {
+    if (preset === "custom" || preset === "all") return false;
+    const range = dateRangeForPreset(preset, referenceToday);
+    return range.from === filters[`${dateType}_from`] && range.to === filters[`${dateType}_to`];
+  };
+  return {
+    dateType,
+    datePreset: matches(selectedPreset) ? selectedPreset : (datePresets.find(matches) ?? "custom"),
+  };
+};
+
 const escalationQueues = ["received", "sent", "returned"] as const;
 type EscalationQueue = (typeof escalationQueues)[number];
 
@@ -901,7 +932,13 @@ export function TicketsPage() {
     hasPermission("ticket.assign.team") ||
     hasPermission("ticket.view.team") ||
     hasPermission("configuration.manage");
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [urlParams, setSearchParams] = useSearchParams();
+  const notesView = urlParams.get("notes");
+  const searchParams = useMemo(() => {
+    const params = new URLSearchParams(urlParams);
+    params.delete("notes");
+    return params;
+  }, [urlParams]);
   const ticketListSearch = searchParams.toString();
   const ticketListReturnTo = `/tickets${ticketListSearch ? `?${ticketListSearch}` : ""}`;
   const ticketLinkState = { returnTo: ticketListReturnTo };
@@ -955,6 +992,7 @@ export function TicketsPage() {
   const [ticketQueryReady, setTicketQueryReady] = useState(false);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
+  const [ticketCursors, setTicketCursors] = useState<{ scope: string; pages: string[] }>({ scope: "", pages: [] });
   const [sortBy, setSortBy] = useState("updated_at");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
   const [groupBy, setGroupBy] = useState("");
@@ -962,8 +1000,9 @@ export function TicketsPage() {
   const [selectedGroupValues, setSelectedGroupValues] = useState<string[]>([]);
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [density, setDensity] = useState<"COMPACT" | "STANDARD">("COMPACT");
-  const [dateType, setDateType] = useState<DateType>("created");
-  const [datePreset, setDatePreset] = useState<DatePreset>("today");
+  const [selectedDateType, setDateType] = useState<DateType>("created");
+  const [selectedDatePreset, setDatePreset] = useState<DatePreset>("today");
+  const { dateType, datePreset } = displayedTicketDateSelection(filters, selectedDateType, selectedDatePreset);
   const [draggedColumn, setDraggedColumn] = useState<string | null>(null);
   const [draggedTicketId, setDraggedTicketId] = useState<number | null>(null);
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
@@ -1010,6 +1049,7 @@ export function TicketsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [pendingTicket, setPendingTicket] = useState<Ticket | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
+  const [shareTicket, setShareTicket] = useState<Ticket | null>(null);
   const [rowMenu, setRowMenu] = useState<{
     ticket: Ticket;
     mouseX: number;
@@ -1240,9 +1280,12 @@ export function TicketsPage() {
     const nextParams = new URLSearchParams(active).toString();
     if (nextParams === searchParams.toString()) return;
     lastHandledSearchRef.current = nextParams;
-    setSearchParams(active, { replace: true });
+    const next = new URLSearchParams(active);
+    if (notesView !== null) next.set("notes", notesView);
+    setSearchParams(next, { replace: true });
   }, [
     approvalTab,
+    notesView,
     handoverTab,
     preTicketsTab,
     reportsTab,
@@ -1263,6 +1306,11 @@ export function TicketsPage() {
 
   const updateFilter = (key: string, value: string) => {
     setPage(0);
+    const editedDateType = dateTypes.find((type) => key === `${type}_from` || key === `${type}_to`);
+    if (editedDateType) {
+      setDateType(editedDateType);
+      setDatePreset("custom");
+    }
     if (value && key !== "my_teams_only")
       setVisibleFilterKeys((current) =>
         current.includes(key) ? current : [...current, key],
@@ -1343,17 +1391,23 @@ export function TicketsPage() {
           Object.entries(withEscalationQueue(escalationCountFilters, queue)).filter(([, value]) => value),
         );
         const { headers } = await api.get<Ticket[]>("/tickets", {
-          params: { ...params, ...ticketListParams, limit: 1, offset: 0 },
+          params: { ...params, ...ticketListParams, count_only: true },
           signal,
         });
         return [queue, headers["x-total-count"] == null ? undefined : Number(headers["x-total-count"])] as const;
       }),
     )),
   });
+  const cursorScope = JSON.stringify([activeFilters, ticketListParams, pageSize, sortBy, sortDirection]);
+  const pageCursor = page > 0 && ticketCursors.scope === cursorScope ? ticketCursors.pages[page - 1] : undefined;
+  const useCursorPage = queueTab === "all" && effectiveViewMode !== "CARDS" &&
+    sortBy === "updated_at" && sortDirection === "desc" && (page === 0 || !!pageCursor);
   const tickets = useQuery({
     queryKey: [
       "tickets",
       trashTab ? "trash" : "active",
+      useCursorPage,
+      pageCursor,
       activeFilters,
       ticketListParams,
       page,
@@ -1361,17 +1415,18 @@ export function TicketsPage() {
       sortBy,
       sortDirection,
     ],
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       const response = await api.get<Ticket[]>(
         trashTab ? "/tickets/trash" : "/tickets",
         {
+          signal,
           params: trashTab
             ? { limit: pageSize, offset: page * pageSize }
             : {
                 ...activeFilters,
                 ...ticketListParams,
                 limit: pageSize,
-                offset: page * pageSize,
+                ...(useCursorPage ? { cursor_page: true, cursor: pageCursor } : { offset: page * pageSize }),
                 sort_by: sortBy,
                 sort_direction: sortDirection,
               },
@@ -1379,6 +1434,7 @@ export function TicketsPage() {
       );
       return {
         items: response.data,
+        nextCursor: response.headers["x-next-cursor"] as string | undefined,
         total: Number(
           response.headers["x-total-count"] ?? response.data.length,
         ),
@@ -1812,7 +1868,10 @@ export function TicketsPage() {
       const savedFilters = savedDateView.filters;
       setDateType(savedDateView.dateType);
       setDatePreset(savedDateView.datePreset);
-      setFilters((current) => ({ ...current, ...savedFilters }));
+      setFilters({
+        ...Object.fromEntries(filterKeys.map((key) => [key, ""])),
+        ...savedFilters,
+      });
       setVisibleFilterKeys(
         Array.from(
           new Set([
@@ -2062,7 +2121,10 @@ export function TicketsPage() {
         ]),
       ),
       ...(preset === "custom"
-        ? {}
+        ? {
+            [`${type}_from`]: current[`${type}_from`] ?? "",
+            [`${type}_to`]: current[`${type}_to`] ?? "",
+          }
         : { [`${type}_from`]: from, [`${type}_to`]: to }),
     }));
     setPage(0);
@@ -2365,7 +2427,7 @@ export function TicketsPage() {
     tickets.data?.items.some(
       (ticket) =>
         selectedIds.includes(ticket.id) &&
-        ticket.entitlement_status === "PENDING_APPROVAL",
+        ticketWorkBlocked(ticket),
     ) ?? false;
   const selectedApproval = pendingTicket
     ? approvals.data?.find((item) => item.ticket_id === pendingTicket.id)
@@ -2799,6 +2861,8 @@ export function TicketsPage() {
     return item ? getLocalizedName(item, language) : id ? `#${id}` : "—";
   };
   const ticketRowStyle = (ticket: Ticket) => {
+    if (ticketApprovalRejected(ticket))
+      return { borderInlineStart: "3px solid", borderColor: "error.main", bgcolor: "action.hover" };
     if (ticket.entitlement_status === "PENDING_APPROVAL")
       return {
         bgcolor: "warning.light",
@@ -2847,6 +2911,7 @@ export function TicketsPage() {
             >
               {ticket.ticket_number}
             </SemanticLink>
+            {ticketApprovalRejected(ticket) && <Chip size="small" color="error" label="Approval rejected" />}
             {ticket.source_channel === "CLIENT_PORTAL" && (
               <Chip
                 size="small"
@@ -3067,6 +3132,7 @@ export function TicketsPage() {
             })
           : t("ticketsList.unspecified");
       case "entitlement_status":
+        if (ticketApprovalRejected(ticket)) return "Approval rejected";
         return ticket.entitlement_status
           ? t(`ticketDetail.entitlement.${ticket.entitlement_status}`, {
               defaultValue: ticket.entitlement_status.replaceAll("_", " "),
@@ -3280,7 +3346,12 @@ export function TicketsPage() {
       );
       await queryClient.invalidateQueries({ queryKey: ["ticket-reports"] });
       setQueueTab("reports");
-      setSearchParams({ tab: "reports", report_id: String(response.data.id) });
+      setSearchParams((current) => {
+        const next = new URLSearchParams({ tab: "reports", report_id: String(response.data.id) });
+        const note = current.get("notes");
+        if (note !== null) next.set("notes", note);
+        return next;
+      });
     } catch (cause) {
       window.alert(apiErrorMessage(cause, "The report could not be prepared."));
     }
@@ -5603,9 +5674,7 @@ export function TicketsPage() {
                       <Checkbox
                         size="small"
                         checked={selectedIds.includes(ticket.id)}
-                        disabled={
-                          ticket.entitlement_status === "PENDING_APPROVAL"
-                        }
+                        disabled={ticketWorkBlocked(ticket)}
                         onChange={(event) =>
                           setSelectedIds((current) =>
                             event.target.checked
@@ -5731,8 +5800,7 @@ export function TicketsPage() {
                                 ? tickets
                                     .data!.items.filter(
                                       (item) =>
-                                        item.entitlement_status !==
-                                        "PENDING_APPROVAL",
+                                        !ticketWorkBlocked(item),
                                     )
                                     .map((item) => item.id)
                                 : [],
@@ -5933,10 +6001,7 @@ export function TicketsPage() {
                           {
                             <TableCell padding="checkbox">
                               <Checkbox
-                                disabled={
-                                  ticket.entitlement_status ===
-                                  "PENDING_APPROVAL"
-                                }
+                                disabled={ticketWorkBlocked(ticket)}
                                 title={
                                   ticket.entitlement_status ===
                                   "PENDING_APPROVAL"
@@ -6079,8 +6144,16 @@ export function TicketsPage() {
                   })}
                 </Typography>
                 <Button
-                  disabled={(page + 1) * pageSize >= tickets.data.total}
-                  onClick={() => setPage((value) => value + 1)}
+                  disabled={useCursorPage ? !tickets.data.nextCursor : (page + 1) * pageSize >= tickets.data.total}
+                  onClick={() => {
+                    if (tickets.data.nextCursor) {
+                      setTicketCursors({
+                        scope: cursorScope,
+                        pages: [...(page ? ticketCursors.pages.slice(0, page) : []), tickets.data.nextCursor],
+                      });
+                    }
+                    setPage((value) => value + 1);
+                  }}
                 >
                   {t("ticketsList.next")}
                 </Button>
@@ -6125,6 +6198,14 @@ export function TicketsPage() {
           },
         }}
       >
+        {!trashTab && <MenuItem onClick={() => {
+          if (rowMenu) setShareTicket(rowMenu.ticket);
+          setOtherActionsAnchor(null);
+          setRowMenu(null);
+        }}>
+          <ShareOutlined fontSize="small" sx={{ marginInlineEnd: 1 }} />
+          Share ticket URL
+        </MenuItem>}
         <MenuItem
           disabled={saveAssistantPreferences.isPending}
           onClick={() => {
@@ -6188,7 +6269,7 @@ export function TicketsPage() {
           ))}
         {hasPermission("ticket.assign.team") && (
           <MenuItem
-            disabled={rowMenu?.ticket.entitlement_status === "PENDING_APPROVAL"}
+            disabled={ticketWorkBlocked(rowMenu?.ticket)}
             onClick={() => openTicketAction("assign")}
           >
             Reassign ticket
@@ -6287,7 +6368,7 @@ export function TicketsPage() {
             {hasPermission("ticket.change.status") && (
               <MenuItem
                 disabled={
-                  rowMenu?.ticket.entitlement_status === "PENDING_APPROVAL"
+                  ticketWorkBlocked(rowMenu?.ticket)
                 }
                 onClick={() => openTicketAction("status")}
               >
@@ -6297,7 +6378,7 @@ export function TicketsPage() {
             {hasPermission("ticket.assign.team") && (
               <MenuItem
                 disabled={
-                  rowMenu?.ticket.entitlement_status === "PENDING_APPROVAL"
+                  ticketWorkBlocked(rowMenu?.ticket)
                 }
                 onClick={() => openTicketAction("assign")}
               >
@@ -6308,7 +6389,7 @@ export function TicketsPage() {
               hasPermission("ticket.help.request")) && (
               <MenuItem
                 disabled={
-                  rowMenu?.ticket.entitlement_status === "PENDING_APPROVAL"
+                  ticketWorkBlocked(rowMenu?.ticket)
                 }
                 onClick={() => openTicketAction("escalate")}
               >
@@ -6411,7 +6492,7 @@ export function TicketsPage() {
         </MenuItem>
         {hasPermission("ticket.change.status") && (
           <MenuItem
-            disabled={rowMenu?.ticket.entitlement_status === "PENDING_APPROVAL"}
+            disabled={ticketWorkBlocked(rowMenu?.ticket)}
             onClick={() => openTicketAction("status")}
           >
             Change status
@@ -6467,6 +6548,7 @@ export function TicketsPage() {
           </MenuItem>
         )}
       </Menu>
+      {shareTicket && <TicketShareDialog ticket={shareTicket} onClose={() => setShareTicket(null)} />}
       <TicketSendActionsDialog
         ticketId={sendTicketId}
         open={sendTicketId !== null}

@@ -46,6 +46,7 @@ from app.modules.iam.routes import (
 )
 from app.modules.imports.routes import router as imports_router
 from app.modules.integrations.routes import router as integrations_router
+from app.modules.integrations.sync_routes import router as sync_integrations_router
 from app.modules.integrations.vendor_routes import router as vendor_integrations_router
 from app.modules.internal_operations.routes import router as internal_operations_router
 from app.modules.knowledge_base.routes import router as knowledge_router
@@ -270,7 +271,8 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-        response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         response.headers["Cache-Control"] = "no-store"
         if settings.app_env == "production":
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
@@ -413,6 +415,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(client_profile_reports_router, prefix="/api/v1")
     app.include_router(organization_profile_reports_router, prefix="/api/v1")
     app.include_router(integrations_router, prefix="/api/v1")
+    app.include_router(sync_integrations_router, prefix="/api/v1")
     app.include_router(vendor_integrations_router, prefix="/api/v1")
     app.include_router(internal_operations_router, prefix="/api/v1")
     app.include_router(project_handovers_router, prefix="/api/v1")

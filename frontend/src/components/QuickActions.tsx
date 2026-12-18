@@ -137,7 +137,7 @@ export function QuickActions({
   });
   const operationTypes = useQuery({
     queryKey: ["quick-operation-types"],
-    enabled: !intakeOnly && (
+    enabled: !intakeOnly && hasPermission("internal_operation.view") && (
       hasPermission("internal_operation.create") ||
       hasPermission("internal_operation.manage")
     ),
@@ -202,7 +202,10 @@ export function QuickActions({
           name: "Add note",
           icon: <NoteAddOutlined />,
           color: "#9a5a00",
-          run: () => navigateNotes("new"),
+          run: () => {
+            if (externalNavigation) goTo("/my-workspace?notes=new");
+            else navigateNotes("new");
+          },
         }
       : null,
     !intakeOnly && hasPermission("work_assignment.create")
@@ -388,6 +391,7 @@ export function QuickActions({
           {visibleActions.map((action) => (
             <MenuItem
               key={action.key}
+              data-open-personal-note={action.key === "personal-note" ? "" : undefined}
               onClick={() => {
                 setAnchor(null);
                 action.run();
