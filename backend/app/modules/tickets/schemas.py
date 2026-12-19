@@ -122,6 +122,7 @@ class TicketRead(BaseModel):
     requester_contact_id: int | None
     requester_name: str | None = None
     requester_phone_number: str | None = None
+    requester_whatsapp_username: str | None = None
     requester_email: str | None = None
     requester_job_title: str | None = None
     active_flags: list[dict[str, object]] = Field(default_factory=list)
@@ -506,6 +507,11 @@ class TicketTransition(BaseModel):
             if not self.reason or len(self.reason.strip()) < 3:
                 raise ValueError("A pending comment is required.")
         return self
+
+
+class TicketClaim(BaseModel):
+    version: int
+    start_progress: bool = False
 
 
 class TicketAssignment(BaseModel):

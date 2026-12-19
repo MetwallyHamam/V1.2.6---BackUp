@@ -412,7 +412,14 @@ class Contact(Base):
             mssql_where=text("code IS NOT NULL"),
             sqlite_where=text("code IS NOT NULL"),
         ),
-        UniqueConstraint("client_id", "email"),
+        Index(
+            "uq_contacts_client_email",
+            "client_id",
+            "email",
+            unique=True,
+            mssql_where=text("email IS NOT NULL"),
+            sqlite_where=text("email IS NOT NULL"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
@@ -422,6 +429,7 @@ class Contact(Base):
     full_name: Mapped[str] = mapped_column(String(200))
     email: Mapped[str | None] = mapped_column(String(320))
     phone_number: Mapped[str | None] = mapped_column(String(50))
+    whatsapp_username: Mapped[str | None] = mapped_column(String(35))
     job_title: Mapped[str | None] = mapped_column(String(150))
     contact_role: Mapped[str | None] = mapped_column(String(100))
     is_escalation_contact: Mapped[bool] = mapped_column(Boolean, default=False)

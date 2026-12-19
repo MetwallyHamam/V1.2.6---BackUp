@@ -13,7 +13,7 @@ Run from the repository root:
 
 ```powershell
 $dbPassword = Read-Host "SQL Server password" -AsSecureString
-.\scripts\Backup-SupportHubDatabase.ps1 -Password $dbPassword
+.\scripts\Backup-MIHUBDatabase.ps1 -Password $dbPassword
 ```
 
 Use `-ServerInstance`, `-Database`, `-BackupDirectory`, and `-Username` to override the defaults. The command creates a timestamped `.bak` file and immediately runs `RESTORE VERIFYONLY` with checksums. The default `backups` directory is ignored by Git.
@@ -26,7 +26,7 @@ Restores are intentionally guarded. Restore into a separate database first:
 
 ```powershell
 $dbPassword = Read-Host "SQL Server password" -AsSecureString
-.\scripts\Restore-SupportHubDatabase.ps1 `
+.\scripts\Restore-MIHUBDatabase.ps1 `
   -BackupFile .\backups\MillensysSupportHub-20260731-120000.bak `
   -TargetDatabase MillensysSupportHub_RestoreTest `
   -Password $dbPassword `
@@ -37,7 +37,7 @@ The script verifies the backup before restoring it. It refuses system database n
 
 After a restore drill, point a temporary application configuration at the restored database, run `/api/v1/health/database`, sign in, and inspect clients, tickets, products/modules, assignments, and notifications. Record the backup duration, restore duration, and result.
 
-For a complete release upgrade and rollback rehearsal with recorded JSON evidence, follow `UPGRADE_REHEARSAL.md` and use `scripts\Invoke-SupportHubUpgradeRehearsal.ps1`.
+For a complete release upgrade and rollback rehearsal with recorded JSON evidence, follow `UPGRADE_REHEARSAL.md` and use `scripts\Invoke-MIHUBUpgradeRehearsal.ps1`.
 
 ## Operational baseline
 

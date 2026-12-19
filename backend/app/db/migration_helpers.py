@@ -28,6 +28,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
         "country",
         "zone",
         "owner_department_id",
+        "checklist_engineer_user_id",
         "organization_id",
         "department_policy_mode",
         "contract_service_status",
@@ -39,7 +40,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
         "zone",
         "department_policy_mode",
     },
-    "contacts": {"contact_role", "is_escalation_contact", "code"},
+    "contacts": {"contact_role", "is_escalation_contact", "code", "whatsapp_username"},
     "tickets": {
         "estimated_effort_minutes",
         "root_cause_summary",
@@ -238,8 +239,10 @@ def create_frozen_tables(bind: Connection, table_names: Iterable[str]) -> None:
     for table_name in table_names:
         table = Base.metadata.tables[table_name].to_metadata(metadata)
         excluded = FUTURE_COLUMNS.get(table_name, set())
+        if table.name == "contacts":
+            table.append_constraint(sa.UniqueConstraint("client_id", "email"))
         for index in list(table.indexes):
-            if any(column.name in excluded for column in index.columns):
+            if index.name == "uq_contacts_client_email" or any(column.name in excluded for column in index.columns):
                 table.indexes.remove(index)
         for constraint in list(table.constraints):
             constraint_columns = getattr(constraint, "columns", ())

@@ -1,3 +1,5 @@
+import { manualTicketOrigins, portalTicketOrigin } from "../utils/ticketOrigins";
+import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
 import {
   Add,
@@ -67,6 +69,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
+import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
+import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { SemanticLink } from "../components/SemanticLink";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { TicketShareDialog } from "../components/TicketShareDialog";
@@ -109,6 +113,7 @@ type Ticket = {
   requester_contact_id?: number;
   requester_name?: string;
   requester_phone_number?: string;
+  requester_whatsapp_username?: string;
   requester_email?: string;
   requester_job_title?: string;
   active_flags?: Array<{
@@ -1031,15 +1036,13 @@ export function TicketsPage() {
   >("CUSTOMER");
   const [cardTransitionTicket, setCardTransitionTicket] =
     useState<Ticket | null>(null);
-  const [cardResolutionServiceIds, setCardResolutionServiceIds] = useState<
-    number[]
-  >([]);
+  const [cardResolutionServiceDraft, setCardResolutionServiceIds] = useState<number[] | null>(null);
   const [cardResolutionAttachments, setCardResolutionAttachments] = useState<
     File[]
   >([]);
   const [cardKnowledgeSearch, setCardKnowledgeSearch] = useState("");
   const [cardKnowledgeError, setCardKnowledgeError] = useState("");
-  const [cardRootCauseIds, setCardRootCauseIds] = useState<number[]>([]);
+  const [cardRootCauseDraft, setCardRootCauseIds] = useState<number[] | null>(null);
   const [cardResolutionOutcomeId, setCardResolutionOutcomeId] = useState("");
   const [cardPermanentFixStatus, setCardPermanentFixStatus] =
     useState("PLANNED");
@@ -1050,6 +1053,7 @@ export function TicketsPage() {
   const [pendingTicket, setPendingTicket] = useState<Ticket | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
   const [shareTicket, setShareTicket] = useState<Ticket | null>(null);
+  const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{
     ticket: Ticket;
     mouseX: number;
@@ -1620,27 +1624,16 @@ export function TicketsPage() {
         ),
       ),
   });
-  useEffect(() => {
-    if (!cardTransitionTicket || !["RESOLVED", "CLOSED"].includes(bulkStatus))
-      return;
-    const existing =
-      bulkStatus === "CLOSED"
-        ? (cardTransitionDetails.data?.resolution_service_ids ?? [])
-        : [];
-    if (existing.length) {
-      setCardResolutionServiceIds(existing);
-      return;
-    }
-    const defaultService = cardResolutionServices.data?.find(
-      (service) => service.is_default_resolution_service,
-    );
-    if (defaultService) setCardResolutionServiceIds([defaultService.id]);
-  }, [
-    bulkStatus,
-    cardResolutionServices.data,
-    cardTransitionDetails.data,
-    cardTransitionTicket,
-  ]);
+  const cardResolutionServiceIds = resolutionSelection(
+    cardResolutionServiceDraft,
+    cardTransitionDetails.data?.resolution_service_ids,
+    defaultResolutionService(cardResolutionServices.data),
+  );
+  const cardRootCauseIds = resolutionSelection(
+    cardRootCauseDraft,
+    cardTransitionDetails.data?.root_cause_ids,
+    defaultResolutionRootCause(rootCauses.data),
+  );
   const selectedCardRootCauses = (rootCauses.data ?? []).filter((cause) =>
     cardRootCauseIds.includes(cause.id),
   );
@@ -1672,7 +1665,6 @@ export function TicketsPage() {
       return;
     const details = cardTransitionDetails.data;
     setBulkReason(details.resolution_summary ?? "");
-    setCardRootCauseIds(details.root_cause_ids ?? []);
     setCardResolutionOutcomeId(
       details.resolution_outcome_id
         ? String(details.resolution_outcome_id)
@@ -2248,11 +2240,11 @@ export function TicketsPage() {
       setBulkPendingFollowUp("");
       setBulkPendingParty("CUSTOMER");
       setCardTransitionTicket(null);
-      setCardResolutionServiceIds([]);
+      setCardResolutionServiceIds(null);
       setCardResolutionAttachments([]);
       setCardKnowledgeSearch("");
       setCardKnowledgeError("");
-      setCardRootCauseIds([]);
+      setCardRootCauseIds(null);
       setCardResolutionOutcomeId("");
       setCardPermanentFixSummary("");
       setCardCreateKnowledge(false);
@@ -2357,10 +2349,11 @@ export function TicketsPage() {
       await queryClient.invalidateQueries({ queryKey: ["tickets"] });
     },
   });
-  const selfAssignTicketFromBoard = useMutation({
-    mutationFn: async (ticket: Ticket) =>
+  const claimTicket = useMutation({
+    mutationFn: async ({ ticket, startProgress }: { ticket: Ticket; startProgress?: boolean }) =>
       api.post<Ticket>(`/tickets/${ticket.id}/claim`, {
         version: ticket.version,
+        ...(startProgress ? { start_progress: true } : {}),
       }),
     onSuccess: async (response) => {
       setBoardMessage("");
@@ -2752,13 +2745,10 @@ export function TicketsPage() {
           key,
           filterLabel(key),
           [
-            ["CLIENT_PORTAL", t("ticketsList.clientPortal")],
+            ...[...manualTicketOrigins, portalTicketOrigin].map((origin) => [origin, t(`ticketOrigins.${origin}`)]),
             ["NON_PORTAL", t("ticketsList.nonPortal")],
             ["WEB", t("ticketsList.originWeb")],
-            ["PHONE", t("ticketsList.phoneCall")],
-            ["EMAIL", t("ticketsList.email")],
             ["WALK_IN", t("ticketsList.walkIn")],
-            ["MONITORING", t("ticketsList.monitoringAlert")],
             ["OTHER", t("ticketsList.other")],
           ].map(([value, label]) => ({ value, label })),
         );
@@ -3127,8 +3117,10 @@ export function TicketsPage() {
         );
       case "source_channel":
         return ticket.source_channel
-          ? t(`ticketsList.source.${ticket.source_channel}`, {
-              defaultValue: ticket.source_channel.replaceAll("_", " "),
+          ? t(`ticketOrigins.${ticket.source_channel}`, {
+              defaultValue: t(`ticketsList.source.${ticket.source_channel}`, {
+                defaultValue: ticket.source_channel.replaceAll("_", " "),
+              }),
             })
           : t("ticketsList.unspecified");
       case "entitlement_status":
@@ -3356,50 +3348,38 @@ export function TicketsPage() {
       window.alert(apiErrorMessage(cause, "The report could not be prepared."));
     }
   };
-  const openTicketWhatsApp = async () => {
-    if (!rowMenu) return;
-    const popup = window.open("about:blank", "_blank");
-    const ticketId = rowMenu.ticket.id;
-    setRowMenu(null);
+  const openWhatsApp = async (ticketId: number) => {
     try {
-      const result = (
-        await api.get<{ url: string }>(`/tickets/${ticketId}/whatsapp-contact`)
-      ).data;
-      if (popup) {
-        popup.opener = null;
-        popup.location.href = result.url;
-      } else window.open(result.url, "_blank", "noopener,noreferrer");
+      setWhatsappUsername(await openCallerWhatsApp(ticketId));
     } catch {
-      popup?.close();
-      window.alert("The caller does not have a valid WhatsApp number.");
+      window.alert(t("callerWhatsapp.unavailable"));
     }
   };
-  const openContactWhatsApp = async (ticket: Ticket) => {
+  const openTicketWhatsApp = () => {
+    if (!rowMenu) return;
+    setRowMenu(null);
+    return openWhatsApp(rowMenu.ticket.id);
+  };
+  const openContactWhatsApp = (ticket: Ticket) => {
     setContactMenu(null);
-    const popup = window.open("about:blank", "_blank");
-    try {
-      const result = (
-        await api.get<{ url: string }>(`/tickets/${ticket.id}/whatsapp-contact`)
-      ).data;
-      if (popup) {
-        popup.opener = null;
-        popup.location.href = result.url;
-      } else window.open(result.url, "_blank", "noopener,noreferrer");
-    } catch {
-      popup?.close();
-      window.alert("The caller does not have a valid WhatsApp number.");
-    }
+    return openWhatsApp(ticket.id);
   };
   const copyContactInfo = async (ticket: Ticket) => {
     const lines = [
       ticket.requester_name,
       ticket.requester_job_title,
       ticket.requester_phone_number,
+      ticket.requester_whatsapp_username && `@${ticket.requester_whatsapp_username}`,
       ticket.requester_email,
     ].filter(Boolean);
     await navigator.clipboard.writeText(lines.join("\n"));
     setContactMenu(null);
   };
+
+  const canClaimMenuTicket = rowMenu && !trashTab && !ticketWorkBlocked(rowMenu.ticket) &&
+    rowMenu.ticket.assigned_user_id !== user?.id &&
+    (rowMenu.ticket.assigned_user_id == null || rowMenu.ticket.is_shared_assignment) &&
+    hasPermission("ticket.assign.self");
 
   return (
     <Paper
@@ -3410,6 +3390,11 @@ export function TicketsPage() {
         bgcolor: "transparent",
       }}
     >
+      {boardMessage && (
+        <Alert severity="warning" onClose={() => setBoardMessage("")} sx={{ mb: 1 }}>
+          {boardMessage}
+        </Alert>
+      )}
       <Paper variant="outlined" sx={{ mb: 1.5, overflow: "hidden" }}>
         <Tabs
           variant="scrollable"
@@ -4858,15 +4843,6 @@ export function TicketsPage() {
                         })}
                       </Alert>
                     )}
-                  {boardMessage && (
-                    <Alert
-                      severity="warning"
-                      onClose={() => setBoardMessage("")}
-                      sx={{ mb: 1 }}
-                    >
-                      {boardMessage}
-                    </Alert>
-                  )}
                   <Box
                     role="region"
                     aria-label={t("ticketsList.horizontalScroll", { defaultValue: "Scroll ticket columns horizontally" })}
@@ -5022,7 +4998,7 @@ export function TicketsPage() {
                               resolutionDetailsRequiredOnClose,
                             );
                             if (transitionMode === "self-assignment") {
-                              selfAssignTicketFromBoard.mutate(ticket);
+                              claimTicket.mutate({ ticket });
                               setDraggedTicketId(null);
                               return;
                             }
@@ -5044,11 +5020,11 @@ export function TicketsPage() {
                                   ? "CUSTOMER"
                                   : "MILLENSYS",
                               );
-                              setCardResolutionServiceIds([]);
+                              setCardResolutionServiceIds(null);
                               setCardResolutionAttachments([]);
                               setCardKnowledgeSearch(ticket.subject);
                               setCardKnowledgeError("");
-                              setCardRootCauseIds([]);
+                              setCardRootCauseIds(null);
                               setCardResolutionOutcomeId("");
                               setCardPermanentFixStatus("PLANNED");
                               setCardPermanentFixSummary("");
@@ -6198,6 +6174,31 @@ export function TicketsPage() {
           },
         }}
       >
+        {rowMenu && canClaimMenuTicket && (
+            <MenuItem
+              disabled={claimTicket.isPending}
+              onClick={() => {
+                claimTicket.mutate({ ticket: rowMenu.ticket });
+                setRowMenu(null);
+              }}
+            >
+              {t("ticketActions.claim")}
+            </MenuItem>
+          )}
+        {rowMenu && canClaimMenuTicket && hasPermission("ticket.start.progress") &&
+          ["NEW", "TRIAGED", "ASSIGNED", "REOPENED", "PENDING_CLIENT", "PENDING_INTERNAL", "PENDING_VENDOR"].includes(
+            statuses.data?.find((status) => status.id === rowMenu.ticket.status_id)?.code ?? "",
+          ) && (
+            <MenuItem
+              disabled={claimTicket.isPending}
+              onClick={() => {
+                claimTicket.mutate({ ticket: rowMenu.ticket, startProgress: true });
+                setRowMenu(null);
+              }}
+            >
+              {t("ticketActions.claimAndStart")}
+            </MenuItem>
+          )}
         {!trashTab && <MenuItem onClick={() => {
           if (rowMenu) setShareTicket(rowMenu.ticket);
           setOtherActionsAnchor(null);
@@ -6626,6 +6627,9 @@ export function TicketsPage() {
         open={clientAccessDialog !== null}
         onClose={() => setClientAccessDialog(null)}
       />
+      {whatsappUsername && (
+        <CallerWhatsAppDialog username={whatsappUsername} onClose={() => setWhatsappUsername(null)} />
+      )}
       <ClientContactsDialog
         clientId={clientContactsDialog?.clientId ?? null}
         ticketId={clientContactsDialog?.ticketId ?? null}
@@ -6641,7 +6645,7 @@ export function TicketsPage() {
           onClick={() =>
             contactMenu && void openContactWhatsApp(contactMenu.ticket)
           }
-          disabled={!contactMenu?.ticket.requester_phone_number}
+          disabled={!contactMenu?.ticket.requester_phone_number && !contactMenu?.ticket.requester_whatsapp_username}
         >
           <WhatsApp fontSize="small" sx={{ mr: 1 }} />
           Open WhatsApp

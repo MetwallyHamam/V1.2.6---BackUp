@@ -81,7 +81,7 @@ try {
         $result.restore = "SKIPPED_EXISTING_VERIFIED"
     }
     else {
-        & (Join-Path $PSScriptRoot "Restore-SupportHubDatabase.ps1") `
+        & (Join-Path $PSScriptRoot "Restore-MIHUBDatabase.ps1") `
             -BackupFile $result.backup_file `
             -TargetDatabase $TargetDatabase `
             -ServerInstance $ServerInstance `

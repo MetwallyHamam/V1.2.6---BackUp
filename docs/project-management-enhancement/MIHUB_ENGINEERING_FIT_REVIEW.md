@@ -50,7 +50,7 @@ Password resets, notifications, and public sharing links use a backend frontend-
 
 IIS already has a **MILLENSYS** parent application and independent monitoring applications. Use a dedicated child application and check inherited rules before publishing. Verify that a deep link receives the MIHUB SPA entry and that static assets, monitoring routes, and API calls resolve to their intended targets.
 
-Sources: [frontend router and service-worker registration](../../frontend/src/main.tsx), [IIS rewrite and cache rules](../../frontend/public/web.config), [release script](../../scripts/Build-SupportHubRelease.ps1), [PWA manifest](../../frontend/public/manifest.webmanifest), [service worker](../../frontend/public/sw.js), [backend frontend-base setting](../../backend/app/core/config.py).
+Sources: [frontend router and service-worker registration](../../frontend/src/main.tsx), [IIS rewrite and cache rules](../../frontend/public/web.config), [release script](../../scripts/Build-MIHUBRelease.ps1), [PWA manifest](../../frontend/public/manifest.webmanifest), [service worker](../../frontend/public/sw.js), [backend frontend-base setting](../../backend/app/core/config.py).
 
 ## Proposed implementation order
 

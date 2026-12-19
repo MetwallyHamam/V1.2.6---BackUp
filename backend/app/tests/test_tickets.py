@@ -2232,10 +2232,55 @@ def test_ticket_queue_advanced_filters(
     ]
 
 
+def test_username_only_caller_can_be_used_for_whatsapp(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    caller = client.post(
+        "/api/v1/contacts",
+        headers=admin_headers,
+        json={"client_id": client_id, "full_name": "Username Only", "whatsapp_username": "@Caller123"},
+    )
+    assert caller.status_code == 201, caller.text
+    assert caller.json()["phone_number"] is None
+    assert caller.json()["whatsapp_username"] == "Caller123"
+
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    ticket = client.post(
+        "/api/v1/tickets",
+        headers=admin_headers,
+        json={
+            "ticket_type_id": ticket_type_id,
+            "client_id": client_id,
+            "requester_contact_id": caller.json()["id"],
+            "impact": "LOW",
+            "urgency": "LOW",
+            "subject": "Username-only WhatsApp caller",
+            "description": "This caller shares their username and keeps their phone number private.",
+        },
+    )
+    assert ticket.status_code == 201, ticket.text
+    path = f"/api/v1/tickets/{ticket.json()['id']}/whatsapp-contact"
+    target = client.get(path, headers=admin_headers)
+    assert target.status_code == 200, target.text
+    assert target.json() == {"url": None, "whatsapp_username": "Caller123"}
+
+    updated = client.patch(
+        f"/api/v1/contacts/{caller.json()['id']}",
+        headers=admin_headers,
+        json={"phone_number": "+201001234567"},
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["whatsapp_username"] == "Caller123"
+    assert client.get(path, headers=admin_headers).json()["url"] == "https://wa.me/201001234567"
+
+
+@pytest.mark.parametrize("start_progress", [False, True])
 def test_unassigned_filter_includes_shared_support_queue(
     client: TestClient,
     admin_headers: dict[str, str],
     database: Session,
+    start_progress: bool,
 ) -> None:
     client_id = create_test_client(client, admin_headers, database)
     ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
@@ -2280,17 +2325,48 @@ def test_unassigned_filter_includes_shared_support_queue(
 
     actor = database.scalar(select(User).where(User.username == "admin"))
     assert actor is not None
+    if start_progress:
+        permission = database.scalar(
+            select(Permission).where(Permission.code == "ticket.start.progress")
+        )
+        assert permission is not None
+        override = UserPermissionOverride(
+            user_id=actor.id,
+            permission_id=permission.id,
+            effect=Effect.DENY,
+            reason="Verify claim rolls back if progress is forbidden",
+            created_by_user_id=actor.id,
+        )
+        database.add(override)
+        database.commit()
+        denied = client.post(
+            f"/api/v1/tickets/{created.json()['id']}/claim",
+            headers=admin_headers,
+            json={"version": created.json()["version"], "start_progress": True},
+        )
+        assert denied.status_code == 403, denied.text
+        database.expire_all()
+        unchanged = database.get(Ticket, created.json()["id"])
+        assert unchanged is not None
+        assert unchanged.assigned_user_id == support.id
+        assert unchanged.status_id == created.json()["status_id"]
+        assert unchanged.version == created.json()["version"]
+        database.delete(override)
+        database.commit()
+
     claimed = client.post(
         f"/api/v1/tickets/{created.json()['id']}/claim",
         headers=admin_headers,
-        json={"version": created.json()["version"]},
+        json={"version": created.json()["version"], "start_progress": start_progress},
     )
     assert claimed.status_code == 200, claimed.text
     assert claimed.json()["assigned_user_id"] == actor.id
-    assigned_status_id = database.scalar(
-        select(TicketStatus.id).where(TicketStatus.code == "ASSIGNED")
+    expected_status = "IN_PROGRESS" if start_progress else "ASSIGNED"
+    expected_status_id = database.scalar(
+        select(TicketStatus.id).where(TicketStatus.code == expected_status)
     )
-    assert claimed.json()["status_id"] == assigned_status_id
+    assert claimed.json()["status_id"] == expected_status_id
+    assert bool(claimed.json()["progress_started_at"]) is start_progress
 
     refreshed = client.get(
         "/api/v1/tickets",

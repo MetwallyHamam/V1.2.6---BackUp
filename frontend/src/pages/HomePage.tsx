@@ -245,13 +245,15 @@ function TicketTrend({
   );
 }
 
+const openTicketStatuses = "NEW,TRIAGED,ASSIGNED,REOPENED";
+
 const cards = [
   {
     key: "open",
     label: "Open tickets",
     icon: <ConfirmationNumber />,
     color: "#2979ff",
-    query: "open_only=true",
+    query: `open_only=true&status_code=${openTicketStatuses}`,
   },
   {
     key: "open_change_requests",
@@ -331,7 +333,7 @@ export function HomePage() {
         return Number(headers["x-total-count"]);
       };
       const [open, openChangeRequests] = await Promise.all([
-        count({ exclude_ticket_type_code: "CHANGE_REQUEST" }),
+        count({ exclude_ticket_type_code: "CHANGE_REQUEST", status_code: openTicketStatuses }),
         changeRequestType ? count({ ticket_type_id: changeRequestType.id }) : Promise.resolve(0),
       ]);
       return { open, openChangeRequests };

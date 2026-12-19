@@ -71,12 +71,15 @@ import {
   type NavigateOptions,
 } from "react-router-dom";
 import { api } from "../api/client";
+import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
+import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { useAuth } from "../auth/AuthContext";
 import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { CallCenterAssistant } from "./CallCenterAssistant";
 import { SupportAssistantInstallButton } from "../components/SupportAssistantInstallButton";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { QuickActions } from "../components/QuickActions";
+import { PersonalNotesButton } from "../components/PersonalNotes";
 import { PersonalTodos, TodoEditor } from "../components/PersonalTodos";
 import { OperationPanels } from "../components/HomeOperations";
 import { TechnicalText } from "../components/TechnicalText";
@@ -447,6 +450,7 @@ function StandardSupportWorkspace() {
   const pendingQueueSound = useRef(false);
   const [clock, setClock] = useState(() => Date.now());
   const [actionError, setActionError] = useState("");
+  const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [menu, setMenu] = useState<{
     position: { top: number; left: number };
     ticket: TicketCard;
@@ -964,25 +968,23 @@ function StandardSupportWorkspace() {
       ticket: TicketCard;
       action: "claim" | "start" | "claim-and-start";
     }) => {
-      if (action === "claim")
-        return api.post(`/tickets/${ticket.id}/claim`, {
+      if (action !== "start")
+        return api.post<TicketCard>(`/tickets/${ticket.id}/claim`, {
           version: ticket.version,
+          ...(action === "claim-and-start" ? { start_progress: true } : {}),
         });
-      let version = ticket.version;
-      if (action === "claim-and-start") {
-        const claimed = await api.post<TicketCard>(
-          `/tickets/${ticket.id}/claim`,
-          { version },
-        );
-        version = claimed.data.version;
-      }
-      return api.post(`/tickets/${ticket.id}/transition`, {
+      return api.post<TicketCard>(`/tickets/${ticket.id}/transition`, {
         to_status_code: "IN_PROGRESS",
         reason: "Work started from Support Assistant",
-        version,
+        version: ticket.version,
       });
     },
-    onSuccess: refresh,
+    onSuccess: ({ data }, { ticket }) => {
+      setSelectedTicket((current) =>
+        current?.id === ticket.id ? { ...current, ...data } : current,
+      );
+      return refresh();
+    },
     onError: () => setActionError(t("supportWorkspace.actionFailed")),
   });
   const followUpAction = useMutation({
@@ -1001,6 +1003,39 @@ function StandardSupportWorkspace() {
     if (ticket.is_shared_assignment && status?.code === "ASSIGNED")
       return statuses.data?.find((item) => item.code === "NEW") ?? status;
     return status;
+  };
+  const claimActions = (ticket: TicketCard) => {
+    if (
+      module !== "queue" || !canClaim || ticket.assigned_user_id === user?.id ||
+      (ticket.assigned_user_id != null && !ticket.is_shared_assignment)
+    )
+      return null;
+    const canClaimAndStart =
+      canStartProgress &&
+      ["NEW", "TRIAGED", "ASSIGNED", "REOPENED"].includes(statusFor(ticket)?.code ?? "");
+    return (
+      <>
+        <Button
+          size="small"
+          startIcon={<PersonAdd />}
+          disabled={ticketAction.isPending}
+          onClick={() => ticketAction.mutate({ ticket, action: "claim" })}
+        >
+          {t("ticketActions.claim")}
+        </Button>
+        {canClaimAndStart && (
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<PlayArrow />}
+            disabled={ticketAction.isPending}
+            onClick={() => ticketAction.mutate({ ticket, action: "claim-and-start" })}
+          >
+            {t("ticketActions.claimAndStart")}
+          </Button>
+        )}
+      </>
+    );
   };
   const selectedStatuses = (value: string) => {
     const codes = new Set(
@@ -1279,19 +1314,11 @@ function StandardSupportWorkspace() {
     });
   };
   const openWhatsApp = async (ticket: TicketCard) => {
-    const popup = window.open("about:blank", "_blank");
     setMenu(null);
     try {
-      const result = (
-        await api.get<{ url: string }>(`/tickets/${ticket.id}/whatsapp-contact`)
-      ).data;
-      if (popup) {
-        popup.opener = null;
-        popup.location.href = result.url;
-      } else window.open(result.url, "_blank", "noopener,noreferrer");
+      setWhatsappUsername(await openCallerWhatsApp(ticket.id));
     } catch {
-      popup?.close();
-      window.alert("The caller does not have a valid WhatsApp number.");
+      setActionError(t("callerWhatsapp.unavailable"));
     }
   };
   const openFullTicket = (ticketId: number) =>
@@ -1431,6 +1458,7 @@ function StandardSupportWorkspace() {
           )}
         </Box>
         <Stack direction="row" sx={{ marginInlineStart: "auto" }}>
+          {isAssistantApp && <PersonalNotesButton overlay />}
           {isAssistantApp ? <SupportAssistantInstallButton /> : <Tooltip title={t("supportWorkspace.installApp")}>
             <IconButton aria-label={t("supportWorkspace.installApp")} component="a" href={`${import.meta.env.BASE_URL}support-assistant-app`} target="_blank" rel="noopener noreferrer"><InstallDesktop /></IconButton>
           </Tooltip>}
@@ -3092,39 +3120,7 @@ function StandardSupportWorkspace() {
                   )}
                 </Stack>
                 <Stack direction="row" gap={0.5} mt={1.25} flexWrap="wrap">
-                  {queueCard && canClaim && (
-                    <Button
-                      size="small"
-                      startIcon={<PersonAdd />}
-                      disabled={ticketAction.isPending}
-                      onClick={() =>
-                        ticketAction.mutate({ ticket, action: "claim" })
-                      }
-                    >
-                      {t("supportWorkspace.assignToMe")}
-                    </Button>
-                  )}
-                  {queueCard &&
-                    canClaim &&
-                    canStartProgress &&
-                    ["ASSIGNED", "NEW", "TRIAGED"].includes(
-                      statusCode ?? "",
-                    ) && (
-                      <Button
-                        size="small"
-                        variant="contained"
-                        startIcon={<PlayArrow />}
-                        disabled={ticketAction.isPending}
-                        onClick={() =>
-                          ticketAction.mutate({
-                            ticket,
-                            action: "claim-and-start",
-                          })
-                        }
-                      >
-                        {t("supportWorkspace.assignAndStart")}
-                      </Button>
-                    )}
+                  {claimActions(ticket)}
                   {!queueCard && canStart && (
                     <Button
                       size="small"
@@ -3429,18 +3425,7 @@ function StandardSupportWorkspace() {
               {isAssistantApp && user?.user_type === "EMPLOYEE" && (
                 <Button onClick={() => setTodoTicketId(selectedTicket.id)}>Add to-do</Button>
               )}
-              {module === "queue" && canClaim && (
-                <Button
-                  onClick={() =>
-                    ticketAction.mutate({
-                      ticket: selectedTicket,
-                      action: "claim",
-                    })
-                  }
-                >
-                  {t("supportWorkspace.assignToMe")}
-                </Button>
-              )}
+              {claimActions(selectedTicket)}
               {selectedTicket.assigned_user_id === user?.id &&
                 canStartProgress &&
                 ["ASSIGNED", "NEW", "TRIAGED"].includes(
@@ -3494,19 +3479,7 @@ function StandardSupportWorkspace() {
                 defaultValue: "Open in SupportHub",
               })}
             </Button>
-            {module === "queue" && canClaim && (
-              <Button
-                size="small"
-                onClick={() =>
-                  ticketAction.mutate({
-                    ticket: selectedTicket,
-                    action: "claim",
-                  })
-                }
-              >
-                {t("supportWorkspace.assignToMe")}
-              </Button>
-            )}
+            {claimActions(selectedTicket)}
             {selectedTicket.assigned_user_id === user?.id &&
               canStartProgress &&
               ["ASSIGNED", "NEW", "TRIAGED"].includes(
@@ -3538,6 +3511,9 @@ function StandardSupportWorkspace() {
               )}
           </Stack>
         </Paper>
+      )}
+      {whatsappUsername && (
+        <CallerWhatsAppDialog username={whatsappUsername} onClose={() => setWhatsappUsername(null)} />
       )}
       {isAssistantApp && <QuickActions externalNavigation intakeOnly={standaloneCallCenter} />}
       {todoTicketId !== null && (

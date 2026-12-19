@@ -3,9 +3,9 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+$')]
     [string]$Version,
     [string]$OutputRoot = (Join-Path $PSScriptRoot '..\releases'),
-    [string]$ApiUrl = '/SupportHub/backend/api/v1',
-    [string]$BasePath = '/SupportHub/',
-    [string]$BackendPath = '/SupportHub/backend'
+    [string]$ApiUrl = '/MILLENSYS/MIHUB/backend/api/v1',
+    [string]$BasePath = '/MILLENSYS/MIHUB/',
+    [string]$BackendPath = '/MILLENSYS/MIHUB/backend'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -85,19 +85,21 @@ finally {
 
 $frontendConfig = Join-Path $frontendTarget 'web.config'
 $frontendContent = Get-Content -LiteralPath $frontendConfig -Raw
-$indexPath = (($BasePath.TrimEnd('/')) + '/index.html')
-if ($indexPath -eq '/index.html') { $indexPath = '/index.html' }
-$frontendContent = $frontendContent.Replace('/SupportHub/backend/', ($BackendPath.TrimEnd('/') + '/')).Replace('/SupportHub/index.html', $indexPath)
+$frontendPrefix = $BasePath.TrimEnd('/') + '/'
+$frontendContent = $frontendContent.Replace('/MILLENSYS/MIHUB/', $frontendPrefix)
+$templateBackendPattern = '^' + $frontendPrefix + 'backend/'
+$backendPattern = '^' + [regex]::Escape($BackendPath.TrimEnd('/')) + '/'
+$frontendContent = $frontendContent.Replace($templateBackendPattern, $backendPattern)
 Set-Content -LiteralPath $frontendConfig -Value $frontendContent -Encoding utf8
 
-$backendItems = @('app', 'alembic', 'scripts', 'alembic.ini', 'pyproject.toml')
+$backendItems = @('app', 'alembic', 'scripts', 'alembic.ini', 'pyproject.toml', 'mihub_runtime.py')
 foreach ($item in $backendItems) {
     Copy-Item -Path (Join-Path $backendRoot $item) -Destination $backendTarget -Recurse -Force
 }
 $backendConfigName = "web_$Version.config"
 $backendConfig = Join-Path $backendTarget $backendConfigName
 Copy-Item -LiteralPath (Join-Path $backendRoot 'web.config') -Destination $backendConfig
-$localAiRoot = Join-Path $projectRoot 'supporthub_local_ai_python'
+$localAiRoot = Join-Path $projectRoot 'mihub_local_ai_python'
 $localAiItems = @(
     'app',
     'requirements.txt',
@@ -129,7 +131,7 @@ foreach ($generatedItem in $generatedBytecodeFiles) {
     }
     Remove-Item -LiteralPath $generatedPath -Force
 }
-$databaseScripts = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'scripts') -Filter 'SupportHub-*-Database-Upgrade.sql' -File
+$databaseScripts = Get-ChildItem -LiteralPath (Join-Path $projectRoot 'scripts') -Filter 'MIHUB-*-Database-Upgrade.sql' -File
 foreach ($databaseScript in $databaseScripts) {
     Copy-Item -LiteralPath $databaseScript.FullName -Destination $databaseTarget
 }
@@ -137,13 +139,13 @@ $optionalDataScripts = @(
     'Insert-DefaultSla.sql',
     'Migrate-MissingTicketRootCauses.sql',
     'Migrate-ResolutionRootCauses.sql',
-    'SupportHub-Reports-Catalog-Expansion.sql',
+    'MIHUB-Reports-Catalog-Expansion.sql',
     'Reset-UAT-Master-Data.sql'
 )
 foreach ($dataScript in $optionalDataScripts) {
     Copy-Item -LiteralPath (Join-Path $projectRoot "scripts\$dataScript") -Destination $databaseTarget
 }
-$operationScripts = @('Backup-SupportHubDatabase.ps1', 'Restore-SupportHubDatabase.ps1', 'Invoke-SupportHubUpgradeRehearsal.ps1', 'Reset-SupportHubTransactions.sql', 'Test-InboundPreTicketIntegration.ps1')
+$operationScripts = @('Backup-MIHUBDatabase.ps1', 'Restore-MIHUBDatabase.ps1', 'Invoke-MIHUBUpgradeRehearsal.ps1', 'Reset-MIHUBTransactions.sql', 'Test-InboundPreTicketIntegration.ps1')
 foreach ($operationScript in $operationScripts) {
     Copy-Item -LiteralPath (Join-Path $projectRoot "scripts\$operationScript") -Destination $operationsTarget
 }
@@ -167,13 +169,15 @@ if (-not (Test-Path -LiteralPath $backlogNotes)) {
 }
 Copy-Item -LiteralPath $backlogNotes -Destination (Join-Path $releaseRoot 'BACKLOG-NOTES.md')
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs\Backlog\Remaining.md') -Destination (Join-Path $releaseRoot 'REMAINING-BACKLOG.md')
-$permissionCatalog = Join-Path $projectRoot 'docs\SupportHub-Permissions.xlsx'
+$permissionCatalog = Join-Path $projectRoot 'docs\MIHUB-Permissions.xlsx'
 if (Test-Path -LiteralPath $permissionCatalog) {
     Copy-Item -LiteralPath $permissionCatalog -Destination (Join-Path $releaseRoot 'PERMISSIONS.xlsx')
 }
 [xml]$backendXml = Get-Content -LiteralPath $backendConfig
 $pathVariable = $backendXml.configuration.'system.webServer'.httpPlatform.environmentVariables.environmentVariable | Where-Object { $_.name -eq 'APPLICATION_PATH_BASE' }
 $pathVariable.value = $BackendPath
+$appNameVariable = $backendXml.configuration.'system.webServer'.httpPlatform.environmentVariables.environmentVariable | Where-Object { $_.name -eq 'APP_NAME' }
+$appNameVariable.value = 'MIHUB'
 $versionVariable = $backendXml.configuration.'system.webServer'.httpPlatform.environmentVariables.environmentVariable | Where-Object { $_.name -eq 'APP_VERSION' }
 if (-not $versionVariable) { throw "APP_VERSION is missing from backend $backendConfigName." }
 $versionVariable.value = $Version
@@ -187,7 +191,7 @@ finally {
     Pop-Location
 }
 $manifest = [ordered]@{
-    application = 'Millensys Support Hub'
+    application = 'MIHUB'
     version = $Version
     built_at_utc = [DateTime]::UtcNow.ToString('o')
     api_url = $ApiUrl
@@ -199,5 +203,5 @@ $manifest = [ordered]@{
     local_ai_model = 'qwen2.5:3b'
 }
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $releaseRoot 'release-manifest.json') -Encoding utf8
-Compress-Archive -Path (Join-Path $releaseRoot '*') -DestinationPath (Join-Path ([System.IO.Path]::GetDirectoryName($releaseRoot)) "SupportHub-$Version.zip") -Force
+Compress-Archive -Path (Join-Path $releaseRoot '*') -DestinationPath (Join-Path ([System.IO.Path]::GetDirectoryName($releaseRoot)) "MIHUB-$Version.zip") -Force
 Write-Host "Release created: $releaseRoot"

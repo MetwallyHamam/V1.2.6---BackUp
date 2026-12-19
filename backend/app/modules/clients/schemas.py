@@ -1,7 +1,7 @@
 from datetime import date, datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints
 
 WorkCategory = Literal["SUPPORT", "MEETINGS", "CUSTOMIZATION", "IMPLEMENTATION", "DEVELOPMENT", "INVESTIGATION"]
 
@@ -291,6 +291,18 @@ class BranchUpdate(BaseModel):
     is_active: bool | None = None
 
 
+def normalize_whatsapp_username(value: object) -> object:
+    if isinstance(value, str):
+        return value.strip().removeprefix("@") or None
+    return value
+
+
+WhatsAppUsername = Annotated[
+    Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._]{3,35}$")] | None,
+    BeforeValidator(normalize_whatsapp_username),
+]
+
+
 class ContactCreate(BaseModel):
     code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$", min_length=2, max_length=50)
     client_id: int
@@ -298,6 +310,7 @@ class ContactCreate(BaseModel):
     full_name: str = Field(min_length=2, max_length=200)
     email: EmailStr | None = None
     phone_number: str | None = Field(default=None, max_length=50)
+    whatsapp_username: WhatsAppUsername = None
     job_title: str | None = Field(default=None, max_length=150)
     contact_role: str | None = Field(default=None, max_length=100)
     is_escalation_contact: bool = False
@@ -313,6 +326,7 @@ class ContactRead(OrmModel):
     full_name: str
     email: str | None
     phone_number: str | None
+    whatsapp_username: str | None
     job_title: str | None
     contact_role: str | None
     is_escalation_contact: bool
@@ -326,6 +340,7 @@ class ContactUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=200)
     email: EmailStr | None = None
     phone_number: str | None = Field(default=None, max_length=50)
+    whatsapp_username: WhatsAppUsername = None
     job_title: str | None = Field(default=None, max_length=150)
     contact_role: str | None = Field(default=None, max_length=100)
     is_escalation_contact: bool | None = None

@@ -1513,7 +1513,9 @@ def search_existing_contacts(
 ) -> list[Contact]:
     if not db.get(Client, client_id):
         raise NotFoundError("Client does not exist.")
-    term = f"%{query.strip()}%"
+    search_value = query.strip()
+    term = f"%{search_value}%"
+    username_term = f"%{search_value.removeprefix('@') or search_value}%"
     already_linked = select(ContactClientLink.contact_id).where(
         ContactClientLink.client_id == client_id
     )
@@ -1526,6 +1528,7 @@ def search_existing_contacts(
             or_(
                 Contact.full_name.ilike(term),
                 Contact.phone_number.ilike(term),
+                Contact.whatsapp_username.ilike(username_term),
                 Contact.email.ilike(term),
                 Contact.code.ilike(term),
             ),

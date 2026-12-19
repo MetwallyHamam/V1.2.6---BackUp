@@ -12,8 +12,8 @@ When adding a new migration, update `EXPECTED_DATABASE_REVISION` in `app/db/comp
 4. From the new release root, run:
 
    ```powershell
-   .\backend\runtime\SupportHubBackend.exe migrate
-   .\backend\runtime\SupportHubBackend.exe seed
+   .\backend\runtime\MIHUBBackend.exe migrate
+   .\backend\runtime\MIHUBBackend.exe seed
    ```
 
 5. Confirm `alembic_version.version_num` matches the revision declared in the release manifest (`0253_change_deployment_closure` for the current release candidate).
@@ -23,7 +23,7 @@ For a source installation, use `python -m alembic upgrade head` followed by `pyt
 
 ## Manual SQL repair scripts
 
-Files named `SupportHub-*-Database-Upgrade.sql` are recovery aids for installations that were previously upgraded manually. They are idempotent but are not a replacement for Alembic and do not independently establish complete migration history.
+Files named `MIHUB-*-Database-Upgrade.sql` are recovery aids for installations that were previously upgraded manually. They are idempotent but are not a replacement for Alembic and do not independently establish complete migration history.
 
 Do not run both a manual repair script and Alembic blindly. If a manual script was used, compare the real schema with the Alembic revisions and reconcile `alembic_version` under DBA supervision before a later Alembic upgrade. Never change `alembic_version` merely to silence an error.
 

@@ -44,6 +44,7 @@ type CalendarItem = {
   id: number;
   title?: string;
   name?: string;
+  shift_name?: string;
   operation_type?: string;
   status: string;
   starts_at: string;
@@ -425,7 +426,7 @@ export function HomePlanner({ today }: { today?: string }) {
                         noWrap
                         flexGrow={1}
                       >
-                        {item.title ?? item.name ?? `${item.kind} #${item.id}`}
+                        {item.shift_name ?? item.title ?? item.name ?? `${item.kind} #${item.id}`}
                       </Typography>
                       {shiftTiming && (
                         <Chip

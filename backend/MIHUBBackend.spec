@@ -2,7 +2,7 @@
 
 
 a = Analysis(
-    ['supporthub_runtime.py'],
+    ['mihub_runtime.py'],
     pathex=[],
     binaries=[],
     datas=[],
@@ -21,7 +21,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='SupportHubBackend',
+    name='MIHUBBackend',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -40,5 +40,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='SupportHubBackend',
+    name='MIHUBBackend',
 )

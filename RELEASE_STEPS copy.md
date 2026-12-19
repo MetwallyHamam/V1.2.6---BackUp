@@ -1285,7 +1285,7 @@ Status: implemented and verified; included in release 1.42.0 (not in immutable r
 
 Status: script created and packaged in release 1.42.0; not executed against any database and not included in immutable release 1.41.0.
 
-- Adds `scripts/Reset-SupportHubTransactions.sql` for guarded SQL Server operational-data cleanup.
+- Adds `scripts/Reset-MIHUBTransactions.sql` for guarded SQL Server operational-data cleanup.
 - Defaults to preview-only and requires exact database-name plus confirmation-phrase checks before execution.
 - Resets tickets, Shifts/scheduling, Internal Operations, scheduled Visits, communications, import history, and audit/auth logs while preserving master/configuration data.
 - Provides disabled-by-default switches for finance, onboarding assignments, renewals, and project handovers.
@@ -2299,7 +2299,7 @@ Status: ready; database compatibility hotfix generated and validated.
 Status: ready; login recovery patch generated and validated.
 
 - Root cause: generated releases correctly excluded production credentials, but a clean database had no safe packaged command to create an initial administrator; locked or forgotten administrator credentials also lacked a standalone recovery path.
-- Added interactive `SupportHubBackend.exe recover-admin --login <name> [--email <address>]` without accepting passwords on the command line.
+- Added interactive `MIHUBBackend.exe recover-admin --login <name> [--email <address>]` without accepting passwords on the command line.
 - The command creates a missing administrator or resets, activates, and unlocks an existing administrator, forcing a password change on next login.
 - Added `docs/LOGIN_RECOVERY.md` and included it in release packages.
 - Version metadata advanced to immutable patch release `1.19.1`; database head remains `0092_client_profile`.
@@ -2318,7 +2318,7 @@ Recovered and completed work:
 - KPI and Top Management dashboard filtering, KPI review locking, geographic analytics, countries, cities, client locations, department masters, and client profile reporting.
 - Confirmed the interrupted feature work exists through database revisions `0089_kpi_review_lock`, `0090_country_city_masters`, `0091_department_master`, and `0092_client_profile`.
 - Corrected strict backend typing in notifications, IAM reporting hierarchy, satisfaction endpoints, configuration updates, dashboard analytics, and client profile reports.
-- Added mandatory release gates and version/log validation to `scripts/Build-SupportHubRelease.ps1`.
+- Added mandatory release gates and version/log validation to `scripts/Build-MIHUBRelease.ps1`.
 - Synchronized backend, frontend, environment example, and IIS application versions to `1.19.0`.
 
 Verification record:
@@ -2330,7 +2330,7 @@ Verification record:
 - Frontend Vitest: 3 passed.
 - Frontend TypeScript and production Vite build: passed. Vite reports a non-blocking large vendor chunk advisory.
 - Clean database migration: passed from an empty SQLite database through the single head `0092_client_profile`.
-- Standalone runtime smoke check: `SupportHubBackend.exe --help` passed and exposed `serve`, `migrate`, and `seed`.
+- Standalone runtime smoke check: `MIHUBBackend.exe --help` passed and exposed `serve`, `migrate`, and `seed`.
 - Package manifest: version `1.19.0`, database revision `0092_client_profile`, self-contained Windows x64.
 - Packaged IIS configuration: `APP_VERSION=1.19.0` and runtime executable path confirmed.
 - Artifact: `releases/SupportHub-1.19.0.zip` (42,532,496 bytes).
@@ -2473,7 +2473,7 @@ Status: ready; self-contained Windows x64 release generated and verified.
 - Frontend ESLint, 11 Vitest tests, TypeScript, and production build passed.
 - Clean SQLite migration through `0129_operation_generation` passed.
 - Packaged manifest reports version `1.38.0`, database head `0129_operation_generation`, and no Python installation requirement.
-- Packaged IIS configuration uses `SupportHubBackend.exe`, `APP_VERSION=1.38.0`, and `/SupportHub/backend`.
+- Packaged IIS configuration uses `MIHUBBackend.exe`, `APP_VERSION=1.38.0`, and `/SupportHub/backend`.
 - Standalone runtime smoke test passed and exposed `serve`, `migrate`, `seed`, and `recover-admin`.
 - Artifact: `releases/SupportHub-1.38.0.zip` (42,228,210 bytes).
 - SHA-256: `57A88608CAF4C43395D6D1FACDE444D6B138D007F730318C227BC63599EBDF05`.

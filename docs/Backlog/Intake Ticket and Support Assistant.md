@@ -526,7 +526,7 @@ Release artifact:
 - All 47 frontend tests passed.
 - TypeScript compilation passed.
 - Production Vite build passed.
-- The packaged `SupportHubBackend.exe --help`, release manifest, database revision, and ZIP were verified.
+- The packaged `MIHUBBackend.exe --help`, release manifest, database revision, and ZIP were verified.
 
 Existing non-blocking warnings remain: the FastAPI/Starlette `httpx` deprecation warning, frontend React test `act(...)` warnings, Node local-storage warnings, and Vite large-chunk notices.
 
@@ -537,8 +537,8 @@ Existing non-blocking warnings remain: the FastAPI/Starlette `httpx` deprecation
 3. From the deployed release directory run:
 
    ```powershell
-   ./backend/runtime/SupportHubBackend.exe migrate
-   ./backend/runtime/SupportHubBackend.exe seed
+   ./backend/runtime/MIHUBBackend.exe migrate
+   ./backend/runtime/MIHUBBackend.exe seed
    ```
 
 4. Confirm the migration output reaches `0182_pre_ticket_form_context` and restart the application/IIS site.

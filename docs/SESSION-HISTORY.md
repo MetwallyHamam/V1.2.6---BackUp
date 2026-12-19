@@ -100,8 +100,8 @@ Manifest database head: `0125_shift_pattern_dates (head)`
 4. From the deployed `D:\Support\Metwally\SupportHub\backend` directory, run:
 
 ```powershell
-.\runtime\SupportHubBackend.exe migrate
-.\runtime\SupportHubBackend.exe seed
+.\runtime\MIHUBBackend.exe migrate
+.\runtime\MIHUBBackend.exe seed
 ```
 
 5. Restart IIS:
@@ -160,7 +160,7 @@ Expected database response:
 
 ### Release packaging
 
-- Updated `scripts/Build-SupportHubRelease.ps1` to remove generated Python cache directories and bytecode from release packages.
+- Updated `scripts/Build-MIHUBRelease.ps1` to remove generated Python cache directories and bytecode from release packages.
 - Corrected the stale database-compatibility test assertion when the migration head advanced.
 
 ## Earlier migration fixes retained

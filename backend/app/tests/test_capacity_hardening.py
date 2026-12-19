@@ -10,7 +10,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.modules.escalations import scheduler
 from app.modules.escalations.scheduler import _acquire_database_lock, _release_database_lock
-from supporthub_runtime import load_web_config_environment
+from mihub_runtime import load_web_config_environment
 
 
 def test_database_pool_settings_have_bounded_production_defaults() -> None:
@@ -90,7 +90,7 @@ def test_iis_configuration_runs_two_persistent_backend_processes() -> None:
     assert "WORKER_MAX_REQUESTS" not in environment
     assert "WORKER_MAX_REQUESTS_JITTER" not in environment
 
-    runtime = (Path(__file__).resolve().parents[2] / "supporthub_runtime.py").read_text(
+    runtime = (Path(__file__).resolve().parents[2] / "mihub_runtime.py").read_text(
         encoding="utf-8"
     )
     assert "limit_max_requests=" not in runtime

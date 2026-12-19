@@ -133,6 +133,7 @@ from app.modules.tickets.schemas import (
     TicketArchiveRestore,
     TicketAssigneeRead,
     TicketAssignment,
+    TicketClaim,
     TicketAttachmentRead,
     TicketBulkAssignment,
     TicketBulkDelete,
@@ -1000,6 +1001,7 @@ def attach_ticket_queue_evidence(db: Session, tickets: list[Ticket]) -> list[Tic
         ticket.__dict__["client_name"] = client.name if client else None
         ticket.__dict__["requester_name"] = requester.full_name if requester else None
         ticket.__dict__["requester_phone_number"] = requester.phone_number if requester else None
+        ticket.__dict__["requester_whatsapp_username"] = requester.whatsapp_username if requester else None
         ticket.__dict__["requester_email"] = requester.email if requester else None
         ticket.__dict__["requester_job_title"] = requester.job_title if requester else None
         ticket.__dict__["active_flags"] = flags_by_ticket.get(ticket.id, [])
@@ -1490,7 +1492,7 @@ def list_tickets(
         # Keep the exact database value in the cursor so tied rows stay reachable.
         cursor_timestamp = cast(Ticket.updated_at, String(45)) if sql_server else Ticket.updated_at
         page = db.execute(
-            statement.add_columns(cursor_timestamp).order_by(Ticket.updated_at.desc(), Ticket.id).limit(limit + 1)
+            statement.add_columns(cursor_timestamp.label("cursor_updated_at")).order_by(Ticket.updated_at.desc(), Ticket.id).limit(limit + 1)
         ).all()
         tickets = [ticket for ticket, _ in page[:limit]]
         if len(page) > limit:
@@ -2717,21 +2719,23 @@ def ticket_whatsapp_contact(
     ticket_id: int,
     db: Session = Depends(get_db),
     actor: User = Depends(current_user),
-) -> dict[str, str]:
+) -> dict[str, str | None]:
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
     contact = db.get(Contact, ticket.requester_contact_id) if ticket.requester_contact_id else None
     phone_number = contact.phone_number if contact and contact.phone_number else ""
-    digits = re.sub(r"\D", "", phone_number)
+    digits = re.sub(r"\D", "", phone_number) if re.fullmatch(r"[+()\s.\d-]+", phone_number) else ""
     if digits.startswith("00"):
         digits = digits[2:]
     if digits.startswith("0"):
         digits = f"20{digits[1:]}"
     if not digits:
+        if contact and contact.whatsapp_username:
+            return {"url": None, "whatsapp_username": contact.whatsapp_username}
         raise ConflictError(
-            "CALLER_PHONE_UNAVAILABLE", "This ticket caller does not have a mobile number."
+            "CALLER_PHONE_UNAVAILABLE", "This ticket caller has no WhatsApp contact details."
         )
     return {"url": f"https://wa.me/{digits}", "phone_number": phone_number}
 
@@ -4300,20 +4304,26 @@ def assign_ticket(
 @router.post("/{ticket_id}/claim", response_model=TicketRead, dependencies=[Depends(current_employee)])
 def claim_ticket(
     ticket_id: int,
-    data: TicketAssignment,
+    data: TicketClaim,
     request: Request,
     db: Session = Depends(get_db),
     actor: User = Depends(current_user),
 ) -> Ticket:
-    """Assign a visible ticket directly to the logged-in employee."""
+    """Claim a visible ticket for the logged-in employee and optionally start progress."""
     if actor.user_type != "EMPLOYEE" or not actor.is_active:
         raise NotFoundError("An active employee account is required to claim a ticket.")
-    if "ticket.assign.self" not in set(effective_permissions(db, actor).permissions):
+    permissions = set(effective_permissions(db, actor).permissions)
+    if "ticket.assign.self" not in permissions:
         raise AuthorizationError("You do not have permission to assign tickets to yourself.")
     ticket = db.get(Ticket, ticket_id)
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
+    lock_ticket_work(db, ticket.id)
+    db.refresh(ticket)
+    ensure_ticket_access(db, actor, ticket)
+    if ticket.version != data.version:
+        raise ConflictError("CONCURRENT_UPDATE", "The ticket was updated by another user.")
     if ticket.assigned_user_id != actor.id and not _is_shared_support_assignee(
         db, ticket.assigned_user_id
     ):
@@ -4321,23 +4331,40 @@ def claim_ticket(
             "TICKET_ASSIGNED_TO_ANOTHER_USER",
             "This ticket is already assigned to another engineer.",
         )
-    result = assign_ticket(
+    if ticket.routed_department_id is not None and ticket.routing_status == "NEW":
+        ticket.routing_status = "IN_PROGRESS"
+    if data.start_progress:
+        ensure_assignment_eligibility(db, actor)
+        return transition(
+            ticket_id,
+            TicketTransition(
+                to_status_code="IN_PROGRESS",
+                reason="Claimed and started work",
+                version=data.version,
+            ),
+            db,
+            actor,
+        )
+    assigned_team = None
+    if actor.department and "ticket.assign.team" in permissions:
+        assigned_team = db.scalar(
+            select(SupportTeam.name).where(
+                SupportTeam.name == actor.department, SupportTeam.is_active.in_([True])
+            )
+        )
+    return assign_ticket(
         ticket_id,
         TicketAssignment(
             assigned_user_id=actor.id,
-            assigned_team=actor.department,
-            reason="Self-assigned using Assign to me",
+            assigned_team=assigned_team,
+            reason="Claimed ticket",
             version=data.version,
         ),
         request,
         db,
         actor,
     )
-    if result.routed_department_id is not None and result.routing_status == "NEW":
-        result.routing_status = "IN_PROGRESS"
-        db.commit()
-        db.refresh(result)
-    return result
+
 
 
 @router.get("/{ticket_id}/help-routing-options")

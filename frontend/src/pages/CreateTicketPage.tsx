@@ -1,3 +1,5 @@
+import { defaultTicketOrigin, manualTicketOrigins, originForCopiedTicket, portalTicketOrigin } from "../utils/ticketOrigins";
+import { filterCallerOptions } from "../utils/callerSearch";
 import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack } from "@mui/icons-material";
 import {
@@ -51,6 +53,7 @@ type Contact = {
   full_name: string;
   email?: string;
   phone_number?: string;
+  whatsapp_username?: string;
   job_title?: string;
   is_active: boolean;
 };
@@ -311,6 +314,7 @@ export function CreateTicketPage({
   const [selectedContractId, setSelectedContractId] = useState<number | null>(
     null,
   );
+  const [ticketOrigin, setTicketOrigin] = useState(defaultTicketOrigin as typeof manualTicketOrigins[number]);
   const [selectedCaller, setSelectedCaller] = useState<Contact | null>(null);
   const [selectedFollowers, setSelectedFollowers] = useState<Assignee[]>([]);
   const [selectedAssignee, setSelectedAssignee] = useState<Assignee | null>(
@@ -424,18 +428,6 @@ export function CreateTicketPage({
       ).data,
     enabled: Boolean(selectedClientId),
   });
-  useEffect(() => {
-    if (!selectedClientId || !contacts.data) return;
-    setSelectedCaller((current) =>
-      current && contacts.data.some((contact) => contact.id === current.id)
-        ? current
-        : (contacts.data.find(
-            (contact) => contact.is_active && contact.phone_number,
-          ) ??
-          contacts.data.find((contact) => contact.is_active) ??
-          null),
-    );
-  }, [contacts.data, selectedClientId]);
   useEffect(() => {
     if (!copiedRequesterContactId || !contacts.data) return;
     const caller = contacts.data.find(
@@ -660,7 +652,7 @@ export function CreateTicketPage({
     setValue("affected_users", ticket.affected_users);
     setValue("patient_safety_flag", ticket.patient_safety_flag);
     setValue("security_incident_flag", ticket.security_incident_flag);
-    setValue("source_channel", ticket.source_channel);
+    setTicketOrigin(originForCopiedTicket(ticket.source_channel));
     setValue("product_id", ticket.product_id);
     setSelectedProductId(ticket.product_id ?? null);
     setSelectedServiceId(ticket.service_id ?? null);
@@ -836,6 +828,7 @@ export function CreateTicketPage({
       await queryClient.invalidateQueries({ queryKey: ["tickets"] });
       if (completionMode.current === "new") {
         formRef.current?.reset();
+        setTicketOrigin(defaultTicketOrigin);
         setError("");
         setAdditionalOpen(false);
         setSelectedClientId(null);
@@ -982,6 +975,7 @@ export function CreateTicketPage({
         client_id: selectedClientId,
         full_name: String(values.full_name).trim(),
         phone_number: String(values.phone_number).trim() || null,
+        whatsapp_username: String(values.whatsapp_username).trim() || null,
         email: String(values.email).trim() || null,
         job_title: String(values.job_title).trim() || null,
         is_active: true,
@@ -1241,22 +1235,15 @@ export function CreateTicketPage({
                 name="source_channel"
                 label={t("createTicket.origin")}
                 fullWidth
-                defaultValue="WEB"
+                value={ticketOrigin}
+                onChange={(event) => setTicketOrigin(originForCopiedTicket(event.target.value))}
               >
-                <MenuItem value="WEB">{t("createTicket.originWeb")}</MenuItem>
-                <MenuItem value="PHONE">
-                  {t("createTicket.originPhone")}
+                {manualTicketOrigins.map((origin) => (
+                  <MenuItem key={origin} value={origin}>{t(`ticketOrigins.${origin}`)}</MenuItem>
+                ))}
+                <MenuItem value={portalTicketOrigin} disabled>
+                  {t("ticketOrigins.portalAutomatic")}
                 </MenuItem>
-                <MenuItem value="EMAIL">
-                  {t("createTicket.originEmail")}
-                </MenuItem>
-                <MenuItem value="WALK_IN">
-                  {t("createTicket.originWalkIn")}
-                </MenuItem>
-                <MenuItem value="MONITORING">
-                  {t("createTicket.originMonitoring")}
-                </MenuItem>
-                <MenuItem value="OTHER">{t("createTicket.other")}</MenuItem>
               </TextField>
             </Stack>
             <TextField
@@ -1725,16 +1712,11 @@ export function CreateTicketPage({
                       required={isRequired("requester_contact_id")}
                       label={t("createTicket.caller")}
                       placeholder={t("createTicket.callerPlaceholder")}
+                      slotProps={{ inputLabel: { ...params.InputLabelProps, shrink: true } }}
                     />
                   )}
-                  filterOptions={(options, state) => {
-                    const term = state.inputValue.toLowerCase();
-                    return options.filter((caller) =>
-                      `${caller.full_name} ${caller.phone_number ?? ""} ${caller.email ?? ""} ${caller.job_title ?? ""}`
-                        .toLowerCase()
-                        .includes(term),
-                    );
-                  }}
+                  filterOptions={filterCallerOptions}
+                  noOptionsText={t("createTicket.callerSearchNoOptions")}
                 />
                 {(hasPermission("contact.manage") ||
                   hasPermission("contact.link_existing")) && (
@@ -1759,7 +1741,8 @@ export function CreateTicketPage({
                       {selectedCaller.full_name}
                     </Typography>
                     <Typography variant="caption">
-                      {selectedCaller.phone_number ??
+                      {selectedCaller.phone_number ||
+                        (selectedCaller.whatsapp_username && `@${selectedCaller.whatsapp_username}`) ||
                         t("createTicket.noMobile")}{" "}
                       · {selectedCaller.email ?? t("createTicket.noEmail")}
                     </Typography>
@@ -2249,6 +2232,13 @@ export function CreateTicketPage({
                   fullWidth
                   margin="normal"
                   inputProps={{ dir: "ltr" }}
+                />
+                <TextField
+                  name="whatsapp_username"
+                  label={t("callerWhatsapp.username")}
+                  fullWidth
+                  margin="normal"
+                  inputProps={{ dir: "ltr", maxLength: 36 }}
                 />
                 <TextField
                   name="email"

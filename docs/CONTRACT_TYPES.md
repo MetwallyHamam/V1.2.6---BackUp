@@ -16,4 +16,4 @@ Administrators can call `GET /api/v1/contract-types/{type_id}/defaults-preview?c
 
 ## Deployment
 
-Back up the database, deploy both application folders, run `SupportHubBackend.exe migrate`, then run `SupportHubBackend.exe seed`. Confirm the database revision is `0073_contract_types` before restarting IIS.
+Back up the database, deploy both application folders, run `MIHUBBackend.exe migrate`, then run `MIHUBBackend.exe seed`. Confirm the database revision is `0073_contract_types` before restarting IIS.

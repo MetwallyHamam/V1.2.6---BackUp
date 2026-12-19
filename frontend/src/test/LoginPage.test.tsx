@@ -3,7 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { AuthProvider } from "../auth/AuthContext";
 import { LoginPage, implementationLoginDestination, loginDestination, supportAssistantLoginDestination } from "../pages/LoginPage";
 import "../i18n/config";
-import { appReturnPath, assistantLoginContext, isSupportAssistantAppPath, isSupportAssistantWindow, navigationManifest, updateNavigationAppMetadata } from "../auth/supportAssistantApp";
+import { appReturnPath, assistantLoginContext, initializeAppWindow, isSupportAssistantAppPath, isSupportAssistantWindow, navigationManifest, updateNavigationAppMetadata } from "../auth/supportAssistantApp";
 
 test("renders login page", () => {
   render(
@@ -89,9 +89,9 @@ test("keeps the Assistant entry independent of global default pages and normaliz
   expect(isSupportAssistantAppPath("/Support-Assistant-App/Login")).toBe(true);
   expect(isSupportAssistantWindow("support-assistant")).toBe(true);
   expect(isSupportAssistantWindow("support-hub")).toBe(false);
-  expect(navigationManifest("/support-workspace")).toBe("supporthub.webmanifest");
+  expect(navigationManifest("/support-workspace")).toBe("mihub.webmanifest");
   expect(navigationManifest("/support-assistant-app/login")).toBe("manifest.webmanifest");
-  expect(navigationManifest("/home")).toBe("supporthub.webmanifest");
+  expect(navigationManifest("/home")).toBe("mihub.webmanifest");
 });
 
 test("switches the installed Assistant identity and restores MIHUB metadata", () => {
@@ -107,7 +107,7 @@ test("switches the installed Assistant identity and restores MIHUB metadata", ()
     expect(document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(`${base}support-assistant-icon-180.png`);
     updateNavigationAppMetadata("/home", base);
     expect(document.title).toBe("MIHUB");
-    expect(document.querySelector('link[rel="manifest"]')?.getAttribute("href")).toBe(`${base}supporthub.webmanifest`);
+    expect(document.querySelector('link[rel="manifest"]')?.getAttribute("href")).toBe(`${base}mihub.webmanifest`);
     expect(document.querySelector('link[rel="icon"]')?.getAttribute("href")).toBe(`${base}mihub-brand-icon-32.png`);
     expect(document.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(`${base}mihub-brand-icon-180.png`);
   } finally {
@@ -130,4 +130,24 @@ test("keeps the Assistant login compact and independent of a global sign-in redi
   expect(screen.getByRole("img", { name: "MIHUB Support Assistant" })).toBeVisible();
   expect(screen.getByRole("button", { name: /sign in/i })).toBeVisible();
   expect(screen.queryByRole("link", { name: "Implementation sign-in" })).not.toBeInTheDocument();
+});
+
+
+test("routes an older installed MIHUB root shortcut into Support Assistant", () => {
+  const previousName = window.name;
+  const originalMatchMedia = window.matchMedia;
+  try {
+    window.name = "";
+    window.matchMedia = vi.fn().mockReturnValue({ matches: true });
+    initializeAppWindow("/");
+    expect(window.name).toBe("support-assistant");
+
+    window.name = "";
+    window.matchMedia = vi.fn().mockReturnValue({ matches: false });
+    initializeAppWindow("/");
+    expect(window.name).toBe("");
+  } finally {
+    window.name = previousName;
+    window.matchMedia = originalMatchMedia;
+  }
 });

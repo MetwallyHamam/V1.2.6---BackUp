@@ -163,7 +163,7 @@ def main() -> None:
         engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(uri, uri=True))
     else:
         if args.iis_backend:
-            from supporthub_runtime import load_web_config_environment
+            from mihub_runtime import load_web_config_environment
 
             load_web_config_environment(args.iis_backend)
         from app.db.session import engine

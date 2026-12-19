@@ -32,6 +32,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 
 type Access = {
@@ -51,6 +52,7 @@ type Contact = {
   id: number;
   full_name: string;
   phone_number?: string | null;
+  whatsapp_username?: string | null;
   email?: string | null;
   job_title?: string | null;
   contact_role?: string | null;
@@ -379,6 +381,7 @@ export function ClientContactsDialog({
 }) {
   const [selected, setSelected] = useState<Contact | null>(null),
     [sendOpen, setSendOpen] = useState(false);
+  const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const contacts = useQuery({
     queryKey: ["client-contacts", clientId],
     enabled: open && !!clientId,
@@ -393,6 +396,7 @@ export function ClientContactsDialog({
     if (!open) {
       setSelected(null);
       setSendOpen(false);
+      setWhatsappUsername(null);
     }
   }, [open]);
   return (
@@ -420,6 +424,7 @@ export function ClientContactsDialog({
                         contact.job_title,
                         contact.contact_role,
                         contact.phone_number,
+                        contact.whatsapp_username && `@${contact.whatsapp_username}`,
                         contact.email,
                       ]
                         .filter(Boolean)
@@ -430,10 +435,16 @@ export function ClientContactsDialog({
                     size="small"
                     label={contact.is_active ? "Active" : "Inactive"}
                   />
-                  {contact.phone_number && (
+                  {(contact.phone_number || contact.whatsapp_username) && (
                     <Button
                       startIcon={<WhatsApp />}
-                      onClick={() => whatsapp(contact.phone_number!)}
+                      onClick={() => {
+                        if (contact.phone_number && /^[+()\s.\d-]+$/.test(contact.phone_number)) {
+                          whatsapp(contact.phone_number);
+                        } else if (contact.whatsapp_username) {
+                          setWhatsappUsername(contact.whatsapp_username);
+                        }
+                      }}
                     >
                       WhatsApp
                     </Button>
@@ -460,6 +471,9 @@ export function ClientContactsDialog({
           <Button onClick={onClose}>Close</Button>
         </DialogActions>
       </Dialog>
+      {whatsappUsername && (
+        <CallerWhatsAppDialog username={whatsappUsername} onClose={() => setWhatsappUsername(null)} />
+      )}
       <TicketSendActionsDialog
         ticketId={ticketId}
         contactId={selected?.id}

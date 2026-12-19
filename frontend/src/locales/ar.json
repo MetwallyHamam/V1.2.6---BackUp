@@ -1,4 +1,13 @@
 {
+  "ticketOrigins": {
+    "CALL_CENTER": "مركز الاتصال",
+    "PHONE": "الهاتف",
+    "CHAT": "المحادثة",
+    "EMAIL": "البريد الإلكتروني",
+    "MONITORING": "تنبيه المراقبة",
+    "CLIENT_PORTAL": "بوابة العميل",
+    "portalAutomatic": "بوابة العميل (تُحدَّد تلقائيًا)"
+  },
   "assignmentRotations": {
     "title": "دورات الإسناد",
     "subtitle": "مجموعات موظفين مرتبة للإسناد المتكرر العادل. يتم تخطي الأعضاء غير الصالحين مؤقتاً دون حذفهم.",
@@ -2456,6 +2465,17 @@
     "cityExists": "هذه المدينة موجودة بالفعل.",
     "cityCodeAutomatic": "يتم إنشاء رمز المدينة تلقائيًا."
   },
+  "callerWhatsapp": {
+    "username": "اسم المستخدم على واتساب",
+    "copy": "نسخ اسم المستخدم",
+    "copied": "تم نسخ اسم المستخدم",
+    "searchInstructions": "في واتساب، ابدأ محادثة جديدة وابحث عن اسم المستخدم هذا كما هو.",
+    "unavailable": "بيانات التواصل عبر واتساب غير متاحة."
+  },
+  "ticketActions": {
+    "claim": "إسناد التذكرة إليّ",
+    "claimAndStart": "إسناد وبدء التنفيذ"
+  },
   "supportWorkspace": {
     "openTaskQueueInMihub": "فتح قائمة المهام في MIHUB",
     "callCenterTitle": "مساعد مركز الاتصال",
@@ -2963,6 +2983,7 @@
     "additionalInformation": "معلومات إضافية",
     "additionalSubtitle": "مقدم الطلب والموقع والمسؤولية والمتابعون.",
     "caller": "مقدم الطلب",
+    "callerSearchNoOptions": "?? ???? ?????. ???? ????? ??? ????? ????? ?? ???? ????? ??????.",
     "callerPlaceholder": "الاسم أو الهاتف أو البريد الإلكتروني",
     "addCaller": "إضافة مقدم طلب جديد",
     "noMobile": "لا يوجد هاتف",

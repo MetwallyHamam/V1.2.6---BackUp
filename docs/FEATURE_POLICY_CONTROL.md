@@ -39,9 +39,9 @@ Policies use an inclusive start and exclusive optional end time. Expired and not
 
 1. Back up the production database.
 2. Deploy the release while preserving the production `backend/web.config`.
-3. Run `backend\runtime\SupportHubBackend.exe migrate`.
+3. Run `backend\runtime\MIHUBBackend.exe migrate`.
 4. Confirm revision `0072_feature_policy_control`.
-5. Run `backend\runtime\SupportHubBackend.exe seed` to add the stable catalog and permissions.
+5. Run `backend\runtime\MIHUBBackend.exe seed` to add the stable catalog and permissions.
 6. Restart IIS and sign in as an administrator.
 7. Open Application Configurations → Feature & Policy Control.
 

@@ -134,7 +134,7 @@ def main():
     parser.add_argument("--iis-backend", type=Path, required=True)
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()
-    from supporthub_runtime import load_web_config_environment
+    from mihub_runtime import load_web_config_environment
 
     load_web_config_environment(args.iis_backend)
     from app.db.session import engine, refresh_server_clock

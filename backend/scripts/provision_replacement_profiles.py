@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.db.compatibility import EXPECTED_DATABASE_REVISION
 from app.modules.iam.models import AuditLog, Permission, Profile, ProfilePermission, UserProfile
 from app.modules.iam.permission_lifecycle import ensure_grantable
-from supporthub_runtime import load_web_config_environment
+from mihub_runtime import load_web_config_environment
 
 
 @dataclass(frozen=True)

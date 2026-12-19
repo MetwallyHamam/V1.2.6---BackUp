@@ -1,5 +1,5 @@
 /* Millensys Support Hub 1.1.0 - SQL Server schema upgrade
-   Preferred deployment: SupportHubBackend.exe migrate, then SupportHubBackend.exe seed.
+   Preferred deployment: MIHUBBackend.exe migrate, then MIHUBBackend.exe seed.
    This script is an idempotent DBA-controlled alternative for schema changes only.
 */
 SET XACT_ABORT ON;
@@ -69,5 +69,5 @@ END CATCH;
 
 /* After this script, run the release seed command to create/update the HR and
    Project Handover profiles and other idempotent master data:
-   backend\runtime\SupportHubBackend.exe seed
+   backend\runtime\MIHUBBackend.exe seed
 */

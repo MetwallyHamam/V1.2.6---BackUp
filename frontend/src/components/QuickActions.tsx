@@ -196,16 +196,13 @@ export function QuickActions({
           run: () => setTodoOpen(true),
         }
       : null,
-    user?.user_type === "EMPLOYEE" && !intakeOnly
+    user?.user_type === "EMPLOYEE"
       ? {
           key: "personal-note",
           name: "Add note",
           icon: <NoteAddOutlined />,
           color: "#9a5a00",
-          run: () => {
-            if (externalNavigation) goTo("/my-workspace?notes=new");
-            else navigateNotes("new");
-          },
+          run: () => navigateNotes("new"),
         }
       : null,
     !intakeOnly && hasPermission("work_assignment.create")

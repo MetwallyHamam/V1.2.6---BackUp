@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path.cwd()))
-from supporthub_runtime import load_web_config_environment
+from mihub_runtime import load_web_config_environment
 
 load_web_config_environment(Path(r"D:\SupportHub\Release\backend"))
 

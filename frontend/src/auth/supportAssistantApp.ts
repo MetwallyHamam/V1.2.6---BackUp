@@ -21,7 +21,7 @@ export function isStandaloneAppWindow() {
 
 export function initializeAppWindow(pathname: string) {
   if (isSupportAssistantAppPath(pathname) ||
-    (isStandaloneAppWindow() && !window.name && isLegacyAssistantPath(pathname))) {
+    (isStandaloneAppWindow() && (pathname === "/" || isLegacyAssistantPath(pathname)))) {
     window.name = "support-assistant";
   } else if (isStandaloneAppWindow() && !window.name) {
     window.name = "support-hub";
@@ -47,7 +47,7 @@ export function appReturnPath(path: string | null | undefined, base = import.met
 export function navigationManifest(pathname: string) {
   return isSupportAssistantAppPath(pathname)
     ? "manifest.webmanifest"
-    : "supporthub.webmanifest";
+    : "mihub.webmanifest";
 }
 
 export function supportAssistantReturnPath(path: string | undefined) {

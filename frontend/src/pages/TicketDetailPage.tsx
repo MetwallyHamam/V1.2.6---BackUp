@@ -1,3 +1,4 @@
+import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
 import { ArrowBack, InfoOutlined } from "@mui/icons-material";
 import {
@@ -33,6 +34,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
+import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { GuidedChangeWorkflow } from "../components/GuidedChangeWorkflow";
 import { useAuth } from "../auth/AuthContext";
 import { isSupportAssistantAppPath, supportAssistantAppPath, supportAssistantReturnPath } from "../auth/supportAssistantApp";
@@ -281,6 +283,7 @@ type Contact = {
   id: number;
   full_name: string;
   phone_number?: string;
+  whatsapp_username?: string;
   email?: string;
   job_title?: string;
   is_active: boolean;
@@ -359,7 +362,7 @@ function localWorklogDateTime(value?: string) {
 }
 
 function whatsappUrl(phoneNumber?: string) {
-  if (!phoneNumber) return null;
+  if (!phoneNumber || !/^[+()\s.\d-]+$/.test(phoneNumber)) return null;
   let digits = phoneNumber.replace(/\D/g, "");
   if (!digits) return null;
   if (digits.startsWith("00")) digits = digits.slice(2);
@@ -389,15 +392,14 @@ export function TicketDetailPage() {
   const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
   const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const [actionParams, setActionParams] = useSearchParams();
+  const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [statusHistoryOnly, setStatusHistoryOnly] = useState(false);
   const queryClient = useQueryClient();
   const { hasPermission, user } = useAuth();
   const [internal, setInternal] = useState(false);
   const [statusDialog, setStatusDialog] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
-  const [resolutionServiceIds, setResolutionServiceIds] = useState<number[]>(
-    [],
-  );
+  const [resolutionServiceDraft, setResolutionServiceIds] = useState<number[] | null>(null);
   const [resolutionAttachments, setResolutionAttachments] = useState<File[]>(
     [],
   );
@@ -408,9 +410,7 @@ export function TicketDetailPage() {
   const [createKnowledgeArticle, setCreateKnowledgeArticle] = useState(false);
   const [saveCloseDefault, setSaveCloseDefault] = useState(false);
   const [transitionError, setTransitionError] = useState("");
-  const [resolutionRootCauseIds, setResolutionRootCauseIds] = useState<
-    number[]
-  >([]);
+  const [resolutionRootCauseDraft, setResolutionRootCauseIds] = useState<number[] | null>(null);
   const [assignmentDialog, setAssignmentDialog] = useState(false);
   const [assignmentError, setAssignmentError] = useState("");
   const [assignmentSearch, setAssignmentSearch] = useState("");
@@ -621,29 +621,12 @@ export function TicketDetailPage() {
     enabled: Boolean(ticket.data?.client_id),
   });
   useEffect(() => {
-    if (
-      !["RESOLVED", "CLOSED"].includes(targetStatus) ||
-      resolutionServiceIds.length > 0 ||
-      !services.data
-    )
-      return;
-    const defaultResolutionService = services.data.find(
-      (item) => item.is_default_resolution_service,
-    );
-    setResolutionServiceIds(
-      defaultResolutionService ? [defaultResolutionService.id] : [],
-    );
-  }, [
-    resolutionServiceIds.length,
-    services.data,
-    targetStatus,
-    ticket.data?.service_id,
-  ]);
+    setResolutionServiceIds(null);
+    setResolutionRootCauseIds(null);
+  }, [id, statusDialog, targetStatus]);
   useEffect(() => {
     if (!resolutionDetailsTarget || !ticket.data) return;
     setResolutionSummary(ticket.data.resolution_summary ?? "");
-    setResolutionRootCauseIds(ticket.data.root_cause_ids ?? []);
-    setResolutionServiceIds(ticket.data.resolution_service_ids ?? []);
     setResolutionOutcomeId(
       ticket.data.resolution_outcome_id
         ? String(ticket.data.resolution_outcome_id)
@@ -656,6 +639,16 @@ export function TicketDetailPage() {
     queryKey: ["root-causes"],
     queryFn: async () => (await api.get<RootCause[]>("/root-causes")).data,
   });
+  const resolutionServiceIds = resolutionSelection(
+    resolutionServiceDraft,
+    ticket.data?.resolution_service_ids,
+    defaultResolutionService(services.data),
+  );
+  const resolutionRootCauseIds = resolutionSelection(
+    resolutionRootCauseDraft,
+    ticket.data?.root_cause_ids,
+    defaultResolutionRootCause(rootCauses.data),
+  );
   const selectedRootCauses = (rootCauses.data ?? []).filter((item) =>
     resolutionRootCauseIds.includes(item.id),
   );
@@ -978,7 +971,7 @@ export function TicketDetailPage() {
     onSuccess: async () => {
       setStatusDialog(false);
       setTargetStatus("");
-      setResolutionServiceIds([]);
+      setResolutionServiceIds(null);
       setResolutionAttachments([]);
       setCreateKnowledgeArticle(false);
       setTransitionError("");
@@ -1046,18 +1039,24 @@ export function TicketDetailPage() {
     },
   });
   const claim = useMutation({
-    mutationFn: async () =>
-      api.post(`/tickets/${id}/claim`, { version: ticket.data?.version }),
+    mutationFn: async (startProgress: boolean) =>
+      api.post(`/tickets/${id}/claim`, {
+        version: ticket.data?.version,
+        ...(startProgress ? { start_progress: true } : {}),
+      }),
     onSuccess: async () => {
       setAssignmentError("");
-      await queryClient.invalidateQueries({ queryKey: ["ticket", id] });
-      await queryClient.invalidateQueries({
-        queryKey: ["ticket-timeline", id],
-      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ticket", id] }),
+        queryClient.invalidateQueries({ queryKey: ["ticket-timeline", id] }),
+        queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+        queryClient.invalidateQueries({ queryKey: ["support-workspace"] }),
+        queryClient.invalidateQueries({ queryKey: ["support-workspace-counts"] }),
+      ]);
     },
-    onError: () =>
+    onError: (cause) =>
       setAssignmentError(
-        "The ticket could not be assigned to you. Refresh it and try again.",
+        apiErrorMessage(cause, "The ticket claim action failed. Refresh it and try again."),
       ),
   });
   const escalate = useMutation({
@@ -1478,7 +1477,8 @@ export function TicketDetailPage() {
       client_id: ticket.data.client_id,
       full_name: String(values.full_name).trim(),
       email: values.email || null,
-      phone_number: values.phone_number || null,
+      phone_number: String(values.phone_number).trim() || null,
+      whatsapp_username: String(values.whatsapp_username).trim() || null,
       job_title: values.job_title || null,
       is_active: true,
     });
@@ -1535,12 +1535,11 @@ export function TicketDetailPage() {
     if (!ticket.data) return;
     if (
       isSharedSupportAssignment &&
-      ticket.data.assigned_user_id !== user?.id &&
-      !window.confirm(
-        "This ticket is currently assigned to the Support team. Starting progress will assign it to you. Do you want to continue?",
-      )
-    )
+      ticket.data.assigned_user_id !== user?.id
+    ) {
+      claim.mutate(true);
       return;
+    }
     changeStatus.mutate({
       to_status_code: "IN_PROGRESS",
       reason: "Work started from ticket action",
@@ -2274,6 +2273,19 @@ export function TicketDetailPage() {
                 {t("ticketDetail.role")}:{" "}
                 {caller?.job_title ?? t("ticketDetail.notRecorded")}
               </Typography>
+              {caller?.whatsapp_username && (
+                <Typography variant="body2">
+                  {t("callerWhatsapp.username")}{" "} <bdi>@{caller.whatsapp_username}</bdi>
+                </Typography>
+              )}
+              {caller?.whatsapp_username && !callerWhatsappUrl && (
+                <Button size="small" onClick={() => setWhatsappUsername(caller.whatsapp_username ?? null)}>
+                  {t("ticketDetail.openWhatsApp")}
+                </Button>
+              )}
+              {whatsappUsername && (
+                <CallerWhatsAppDialog username={whatsappUsername} onClose={() => setWhatsappUsername(null)} />
+              )}
               {callerWhatsappUrl && (
                 <Button
                   component="a"
@@ -2363,7 +2375,7 @@ export function TicketDetailPage() {
                   ticket.data.assigned_user_id === user?.id ||
                   !canTakeTicket
                 }
-                onClick={() => claim.mutate()}
+                onClick={() => claim.mutate(false)}
                 title={
                   !canTakeTicket ? t("ticketDetail.assignedAnother") : undefined
                 }
@@ -2372,7 +2384,7 @@ export function TicketDetailPage() {
                   ? t("ticketDetail.assignedToMe")
                   : claim.isPending
                     ? t("ticketDetail.assigning")
-                    : t("ticketDetail.assignToMe")}
+                    : t("ticketActions.claim")}
               </Button>
             )}
             {hasPermission("ticket.assign.team") && (
@@ -2653,6 +2665,10 @@ export function TicketDetailPage() {
                 disabled={
                   approvalPending ||
                   changeStatus.isPending ||
+                  claim.isPending ||
+                  (isSharedSupportAssignment &&
+                    ticket.data.assigned_user_id !== user?.id &&
+                    !hasPermission("ticket.assign.self")) ||
                   (!canTakeTicket &&
                     !hasPermission("ticket.start_progress_any"))
                 }
@@ -2667,7 +2683,7 @@ export function TicketDetailPage() {
                   ? "Starting…"
                   : isSharedSupportAssignment &&
                       ticket.data.assigned_user_id !== user?.id
-                    ? "Assign to me & start progress"
+                    ? t("ticketActions.claimAndStart")
                     : "Start progress"}
               </Button>
             )}
@@ -4457,6 +4473,13 @@ export function TicketDetailPage() {
               label={t("ticketDetail.mobile")}
               fullWidth
               margin="normal"
+            />
+            <TextField
+              name="whatsapp_username"
+              label={t("callerWhatsapp.username")}
+              fullWidth
+              margin="normal"
+              inputProps={{ dir: "ltr", maxLength: 36 }}
             />
             <TextField
               name="email"

@@ -1,4 +1,13 @@
 {
+  "ticketOrigins": {
+    "CALL_CENTER": "Call Center",
+    "PHONE": "Phone",
+    "CHAT": "Chat",
+    "EMAIL": "Email",
+    "MONITORING": "Monitoring alert",
+    "CLIENT_PORTAL": "Portal",
+    "portalAutomatic": "Portal (assigned automatically)"
+  },
   "assignmentRotations": {
     "title": "Assignment rotations",
     "subtitle": "Ordered employee pools for fair recurring assignment. Temporarily invalid members are skipped, not removed.",
@@ -2440,6 +2449,17 @@
     "cityExists": "This city already exists.",
     "cityCodeAutomatic": "City code is generated automatically."
   },
+  "callerWhatsapp": {
+    "username": "WhatsApp username",
+    "copy": "Copy username",
+    "copied": "Username copied",
+    "searchInstructions": "In WhatsApp, start a new chat and search for this exact username.",
+    "unavailable": "WhatsApp contact details are unavailable."
+  },
+  "ticketActions": {
+    "claim": "Claim ticket",
+    "claimAndStart": "Claim and start"
+  },
   "supportWorkspace": {
     "openTaskQueueInMihub": "Open task queue in MIHUB",
     "callCenterTitle": "Call Center Assistant",
@@ -2947,6 +2967,7 @@
     "additionalInformation": "Additional information",
     "additionalSubtitle": "Caller, location, ownership, and collaborators.",
     "caller": "Caller",
+    "callerSearchNoOptions": "No matches. Enter at least 2 characters to search client contacts.",
     "callerPlaceholder": "Name, mobile, or email",
     "addCaller": "Add new caller",
     "noMobile": "No mobile",

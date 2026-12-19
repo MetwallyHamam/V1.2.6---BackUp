@@ -62,7 +62,7 @@ test.each([
 })
 
 
-test.each(['/home', '/support-workspace'])('recovers an older Assistant shortcut opening %s', (path) => {
+test.each(['/', '/home', '/support-workspace'])('recovers an older Assistant shortcut opening %s', (path) => {
   const previousName = window.name
   window.name = 'support-assistant'
   try {

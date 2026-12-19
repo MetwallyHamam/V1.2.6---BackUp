@@ -10,7 +10,7 @@ The SQLAlchemy URL is passed through an environment variable to avoid putting it
 $sqlPassword = Read-Host "SQL Server password" -AsSecureString
 $env:SUPPORTHUB_REHEARSAL_DATABASE_URL = 'mssql+pyodbc://rehearsal_user:password@server/MillensysSupportHub_Rehearsal_20260805?driver=ODBC+Driver+18+for+SQL+Server&Encrypt=yes&TrustServerCertificate=yes'
 
-.\scripts\Invoke-SupportHubUpgradeRehearsal.ps1 `
+.\scripts\Invoke-MIHUBUpgradeRehearsal.ps1 `
   -BackupFile '.\backups\MillensysSupportHub-20260805-010000.bak' `
   -TargetDatabase 'MillensysSupportHub_Rehearsal_20260805' `
   -ServerInstance 'staging-sql,1433' `

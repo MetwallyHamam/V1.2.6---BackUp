@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import { showsResolutionWorkspace } from "../pages/TicketDetailPage";
+import {
+  defaultResolutionRootCause,
+  defaultResolutionService,
+  resolutionSelection,
+} from "../utils/resolutionDefaults";
 
 describe("ticket resolution workspace visibility", () => {
   it("always shows the complete workspace for an explicit close", () => {
@@ -15,5 +20,27 @@ describe("ticket resolution workspace visibility", () => {
 
   it("does not show it for unrelated transitions", () => {
     expect(showsResolutionWorkspace("IN_PROGRESS", true)).toBe(false);
+  });
+});
+
+
+describe("ticket resolution defaults", () => {
+  const supportActivity = { id: 10, code: "SUPPORT_ACTIVITY", name: "Support Activity" };
+  const other = { id: 20, code: "OTHER", name: "Other" };
+
+  it("prefers Support Activity over another configured service and selects Other", () => {
+    const configured = { id: 1, name: "Consulting", is_default_resolution_service: true };
+    expect(resolutionSelection(null, [], defaultResolutionService([configured, supportActivity]))).toEqual([10]);
+    expect(resolutionSelection(null, [], defaultResolutionRootCause([other]))).toEqual([20]);
+  });
+
+  it("preserves saved selections and explicit edits, including clearing a field", () => {
+    expect(resolutionSelection(null, [3], supportActivity)).toEqual([3]);
+    expect(resolutionSelection([4], [3], other)).toEqual([4]);
+    expect(resolutionSelection([], [3], other)).toEqual([]);
+  });
+
+  it("leaves the field empty when the option is unavailable", () => {
+    expect(resolutionSelection(null, [], defaultResolutionRootCause())).toEqual([]);
   });
 });

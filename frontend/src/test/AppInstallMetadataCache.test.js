@@ -31,7 +31,7 @@ function serviceWorker() {
   return { cache, cached, fresh, fetch, request };
 }
 
-test.each(["supporthub.webmanifest", "manifest.webmanifest", "mihub-brand-icon-512.png?v=20261218-teal", "support-assistant-icon-192.png?v=20261218-headset"])(
+test.each(["mihub.webmanifest", "manifest.webmanifest", "mihub-brand-icon-512.png?v=20261218-teal", "support-assistant-icon-192.png?v=20261218-headset"])(
   "refreshes installation metadata online for %s and uses its cache offline", async path => {
     const worker = serviceWorker();
     expect(await worker.request(path)).toBe(worker.fresh);
@@ -47,4 +47,16 @@ test("keeps versioned JavaScript bundles cache-first", async () => {
   const worker = serviceWorker();
   expect(await worker.request("assets/index-abc123.js")).toBe(worker.cached);
   expect(worker.fetch).not.toHaveBeenCalled();
+});
+
+
+test("both installed apps launch Support Assistant with distinct app identities", () => {
+  const manifests = ["mihub.webmanifest", "manifest.webmanifest"].map(name =>
+    JSON.parse(readFileSync(`public/${name}`, "utf8")),
+  );
+  expect(manifests.map(manifest => new URL(manifest.start_url, scope).pathname)).toEqual([
+    "/MILLENSYS/MIHUB/support-assistant-app",
+    "/MILLENSYS/MIHUB/support-assistant-app",
+  ]);
+  expect(manifests.map(manifest => manifest.id)).toEqual(["./", "./support-workspace"]);
 });

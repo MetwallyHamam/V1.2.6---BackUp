@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0322_contract_checklist"
+EXPECTED_DATABASE_REVISION = "0323_contact_whatsapp_username"
 REQUIRED_COLUMNS = {
     "integration_sync_connectors": {"id", "key_hash", "actor_user_id", "operations_json", "mappings_json", "is_active"},
     "integration_sync_links": {"connector_id", "entity", "external_id", "record_id"},
@@ -503,7 +503,7 @@ REQUIRED_COLUMNS = {
         "owner_department_id",
         "contract_service_status",
     },
-    "contacts": {"client_id", "full_name", "code"},
+    "contacts": {"client_id", "full_name", "code", "whatsapp_username"},
     "contact_client_links": {"contact_id", "client_id", "linked_by_user_id", "created_at"},
     "branches": {"country", "zone", "department_policy_mode"},
     "ticket_satisfaction": {

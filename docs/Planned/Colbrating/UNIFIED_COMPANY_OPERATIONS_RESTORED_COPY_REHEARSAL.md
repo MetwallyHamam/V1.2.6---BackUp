@@ -23,7 +23,7 @@ backend/.rehearsals/uco-20261124-105025
 | Check | Result |
 |---|---|
 | Clean migration | Full Alembic chain upgraded successfully to `0292_unified_ops_hardening`. |
-| Idempotent seed | `supporthub_runtime.py seed` completed successfully. |
+| Idempotent seed | `mihub_runtime.py seed` completed successfully. |
 | Restore-copy integrity | Source and copied database initially had the same SHA-256: `CB5ED4F1D6425289F689C59CDB963EC667F0080C751AF4884CCD7CDD08904A9F`. |
 | Compatibility before rollback | `READY`; revision `0292_unified_ops_hardening`; no missing table or column. |
 | Rollback cycle | Restored copy downgraded to `0291_project_kpi_dictionary` and re-upgraded to `0292_unified_ops_hardening`. |
@@ -144,7 +144,7 @@ The operator clarified that `MillensysSupportHub` is the designated local testin
 - The database was already at `0292`, but its application seed was incomplete: `project.portfolio.view` and `handover.view` were absent.
 - The normal idempotent IAM seed was run through the working application configuration. Permission inventory increased from 284 to 312 and the Unified Operations permissions became available.
 - The packaged runtime initially failed because `web.config` contained the unresolved `REPLACE_WITH_SECRET_IN_SERVER_ENVIRONMENT` placeholder. The loader treated that marker as a real `DATABASE_URL`, masking the valid encoded URL supplied by `.env`/the host environment.
-- `supporthub_runtime.py` now ignores unresolved `REPLACE_*` template values while preserving explicit host environment values. It never logs or persists the resolved secret.
+- `mihub_runtime.py` now ignores unresolved `REPLACE_*` template values while preserving explicit host environment values. It never logs or persists the resolved secret.
 - Nineteen focused capacity/runtime/release tests, Ruff and MyPy passed for this correction.
 - With no `DATABASE_URL` process override, the packaged runtime successfully ran `diagnose-db`, the idempotent `seed`, and a second `diagnose-db`; both diagnoses returned `READY` at `0292` with no missing table or column.
 - The first live Project API request uncovered SQL Server-invalid `WHERE company_projects.is_active IS 1` syntax caused by ORM `.is_(True)` filters.

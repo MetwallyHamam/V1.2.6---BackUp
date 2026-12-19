@@ -404,7 +404,7 @@ def main() -> None:
     parser.add_argument("--resolved-only", action="store_true")
     parser.add_argument("--split-untouched-drafts", action="store_true")
     args = parser.parse_args()
-    from supporthub_runtime import load_web_config_environment
+    from mihub_runtime import load_web_config_environment
 
     load_web_config_environment(args.iis_backend)
     from app.db.session import engine, refresh_server_clock

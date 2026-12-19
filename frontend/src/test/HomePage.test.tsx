@@ -8,7 +8,7 @@ import { HomePage } from "../pages/HomePage";
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
     hasPermission: (permission: string) =>
-      permission === "dashboard.online_engineers.view",
+      permission === "dashboard.online_engineers.view" || permission === "shift.view",
     user: null,
   }),
 }));
@@ -17,8 +17,11 @@ vi.mock("../api/client", () => ({
   api: {
     get: vi.fn().mockImplementation((url: string) =>
       Promise.resolve({
+        headers: { "x-total-count": "8" },
         data:
-          url === "/dashboards/online-engineers"
+          url === "/ticket-types" || url === "/tickets"
+            ? []
+            : url === "/dashboards/online-engineers"
             ? [
                 {
                   user_id: 9,
@@ -28,7 +31,26 @@ vi.mock("../api/client", () => ({
                   active_ticket_count: 0,
                 },
               ]
-            : {
+            : url === "/shift-calendar"
+              ? [
+                  {
+                    id: 17,
+                    shift_name: "WFH",
+                    status: "PUBLISHED",
+                    starts_at: "2026-09-14T08:00:00+03:00",
+                    ends_at: "2026-09-14T13:00:00+03:00",
+                    employee_name: "Remote Engineer",
+                  },
+                  {
+                    id: 18,
+                    shift_name: "Call Center",
+                    status: "PUBLISHED",
+                    starts_at: "2026-09-14T13:00:00+03:00",
+                    ends_at: "2026-09-14T18:00:00+03:00",
+                    employee_name: "Call Center Engineer",
+                  },
+                ]
+              : {
                 generated_at: "2026-09-14T11:00:00+03:00",
                 today: "2026-09-14",
                 cache_seconds: 30,
@@ -82,28 +104,31 @@ test("renders the lightweight operational snapshot and current-day drill-down", 
   expect(await screen.findByText("Support Operations")).toBeInTheDocument();
   expect(screen.getByText("Mon, September 14")).toBeInTheDocument();
   expect(await screen.findByText("Mona Engineer")).toBeInTheDocument();
+  expect(await screen.findByText("WFH")).toBeInTheDocument();
+  expect(screen.getByText("Call Center")).toBeInTheDocument();
+  expect(screen.queryByText("Shift #17")).not.toBeInTheDocument();
   expect(screen.getByText("Mona Engineer").closest("a")).toHaveAttribute(
     "href",
-    "/tickets?assigned_user_id=9&open_only=true",
+    "/tickets?include_change_requests=true&assigned_user_id=9&open_only=true",
   );
   expect(screen.queryByText("Critical scanner")).not.toBeInTheDocument();
   expect(screen.getByText("Need attention").closest("a")).toHaveAttribute(
     "href",
-    "/tickets?needs_attention=true",
+    "/tickets?include_change_requests=true&needs_attention=true",
   );
   expect(screen.getByText("Waiting for approval").closest("a")).toHaveAttribute(
     "href",
-    "/tickets?entitlement_status=PENDING_APPROVAL",
+    "/tickets?include_change_requests=true&entitlement_status=PENDING_APPROVAL",
   );
   expect(screen.getByText("Pending tickets").closest("a")).toHaveAttribute(
     "href",
-    "/tickets?status_code=PENDING_CLIENT%2CPENDING_INTERNAL%2CPENDING_VENDOR",
+    "/tickets?include_change_requests=true&status_code=PENDING_CLIENT%2CPENDING_INTERNAL%2CPENDING_VENDOR",
   );
   expect(
     screen.queryByText("Tickets needing attention"),
   ).not.toBeInTheDocument();
   expect(screen.getByText("Created today").closest("a")).toHaveAttribute(
     "href",
-    "/tickets?created_from=2026-09-14&created_to=2026-09-14",
+    "/tickets?include_change_requests=true&created_from=2026-09-14&created_to=2026-09-14",
   );
 });

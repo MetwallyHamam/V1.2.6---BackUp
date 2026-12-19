@@ -3,7 +3,7 @@ const CACHE = `support-assistant-shell-v8:${BASE}`;
 const LEGACY_CACHES = ["support-assistant-shell-v3", `support-assistant-shell-v4:${BASE}`, `support-assistant-shell-v5:${BASE}`, `support-assistant-shell-v6:${BASE}`, `support-assistant-shell-v7:${BASE}`];
 const ASSISTANT = `${BASE}support-assistant-app`;
 const INSTALL_METADATA = [
-  `${BASE}manifest.webmanifest`, `${BASE}supporthub.webmanifest`, `${BASE}mihub-brand-icon-maskable-512.png`,
+  `${BASE}manifest.webmanifest`, `${BASE}mihub.webmanifest`, `${BASE}mihub-brand-icon-maskable-512.png`,
   ...[32, 180, 192, 512].flatMap(size => [`${BASE}support-assistant-icon-${size}.png`, `${BASE}mihub-brand-icon-${size}.png`]),
 ];
 const SHELL = [ASSISTANT, `${BASE}support-hub-login.webp`, ...INSTALL_METADATA];

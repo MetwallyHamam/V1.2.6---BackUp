@@ -1,3 +1,4 @@
+import { filterCallerOptions } from "../utils/callerSearch";
 import {
   ArrowBack,
 } from "@mui/icons-material";
@@ -38,7 +39,15 @@ type Client = {
   ticket_creation_allowed: boolean;
   ticket_count: number;
 };
-type Contact = { id: number; full_name: string; is_active: boolean };
+type Contact = {
+  id: number;
+  full_name: string;
+  is_active: boolean;
+  phone_number?: string | null;
+  whatsapp_username?: string | null;
+  email?: string | null;
+  job_title?: string | null;
+};
 type Product = { id: number; name: string; is_active?: boolean; covered?: boolean };
 type Module = { id: number; name: string; product_id: number; covered?: boolean };
 type Service = { id: number; name: string; module_ids?: number[]; covered?: boolean };
@@ -125,6 +134,7 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
   const [contactName, setContactName] = useState("");
   const [contactEmail, setContactEmail] = useState("");
   const [contactPhone, setContactPhone] = useState("");
+  const [contactWhatsappUsername, setContactWhatsappUsername] = useState("");
   const [queueSearch, setQueueSearch] = useState("");
   const [queueStatus, setQueueStatus] = useState("");
   const [queuePage, setQueuePage] = useState(0);
@@ -334,6 +344,7 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
           full_name: contactName.trim(),
           email: contactEmail.trim() || null,
           phone_number: contactPhone.trim() || null,
+          whatsapp_username: contactWhatsappUsername.trim() || null,
         })
       ).data,
     onSuccess: async (created) => {
@@ -342,6 +353,7 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
       setContactName("");
       setContactEmail("");
       setContactPhone("");
+      setContactWhatsappUsername("");
       await cache.invalidateQueries({
         queryKey: ["pre-ticket-contacts", clientId],
       });
@@ -442,9 +454,14 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
                 options={(contacts.data ?? []).filter((x) => x.is_active)}
                 value={contact}
                 onChange={(_, value) => setContact(value)}
-                getOptionLabel={(x) => x.full_name}
+                getOptionLabel={(caller) => caller.full_name}
+                isOptionEqualToValue={(option, value) => option.id === value.id}
+                filterOptions={filterCallerOptions}
+                noOptionsText={t("createTicket.callerSearchNoOptions")}
                 renderInput={(params) => (
-                  <TextField {...params} label={t("preTickets.caller")} required={required("requester_contact_id")} />
+                  <TextField {...params} label={t("preTickets.caller")} required={required("requester_contact_id")}
+                    placeholder={t("createTicket.callerPlaceholder")}
+                    slotProps={{ inputLabel: { ...params.InputLabelProps, shrink: true } }} />
                 )}
               />
               {hasPermission("contact.manage") && (
@@ -794,8 +811,13 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
               value={(conversionContacts.data ?? []).find(item => item.id === conversion?.contact?.id) ?? conversion?.contact ?? null}
               disabled={!conversion?.clientId || Boolean(conversion?.item.requester_contact_id)}
               onChange={(_, value) => setConversion(current => current ? { ...current, contact: value } : null)}
-              getOptionLabel={item => item.full_name}
-              renderInput={params => <TextField {...params} label={t("preTickets.caller")} />}
+              getOptionLabel={caller => caller.full_name}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              filterOptions={filterCallerOptions}
+              noOptionsText={t("createTicket.callerSearchNoOptions")}
+              renderInput={params => <TextField {...params} label={t("preTickets.caller")}
+                placeholder={t("createTicket.callerPlaceholder")}
+                slotProps={{ inputLabel: { ...params.InputLabelProps, shrink: true } }} />}
             />
             <Autocomplete
               options={conversionProducts}
@@ -888,6 +910,12 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
               label={t("preTickets.phone")}
               value={contactPhone}
               onChange={(event) => setContactPhone(event.target.value)}
+            />
+            <TextField
+              label={t("callerWhatsapp.username")}
+              value={contactWhatsappUsername}
+              onChange={(event) => setContactWhatsappUsername(event.target.value)}
+              inputProps={{ dir: "ltr", maxLength: 36 }}
             />
           </Stack>
         </DialogContent>

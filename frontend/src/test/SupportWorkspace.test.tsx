@@ -1,29 +1,32 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, expect, test, vi } from "vitest";
 import "../i18n/config";
 
 const state = vi.hoisted(() => ({
   permissions: new Set<string>(),
+  userType: undefined as "EMPLOYEE" | undefined,
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
 }));
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
-    user: { id: 41 },
+    user: { id: 41, user_type: state.userType },
     hasPermission: (permission: string) => state.permissions.has(permission),
   }),
 }));
 vi.mock("../api/client", () => ({
   api: { get: state.get, post: state.post, put: state.put },
+  apiErrorMessage: () => "Could not save",
 }));
 
 import { SupportWorkspacePage } from "../pages/SupportWorkspacePage";
 
 beforeEach(() => {
   state.permissions = new Set();
+  state.userType = undefined;
   state.get.mockReset();
   state.post.mockReset();
   state.put.mockReset();
@@ -483,13 +486,13 @@ test("self assignment calls the existing claim endpoint with optimistic version"
   );
   state.post.mockResolvedValue({ data: {} });
   renderWorkspace();
-  fireEvent.click(await screen.findByRole("button", { name: "Assign to me" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Claim ticket" }));
   await waitFor(() =>
     expect(state.post).toHaveBeenCalledWith("/tickets/9/claim", { version: 6 }),
   );
 });
 
-test("assign and start claims first and transitions with the returned version", async () => {
+test("claim and start sends one atomic claim request", async () => {
   state.permissions = new Set([
     "ticket.assign.self",
     "ticket.change.status",
@@ -522,23 +525,15 @@ test("assign and start claims first and transitions with the returned version", 
               headers: { "x-total-count": "1" },
             }),
   );
-  state.post.mockImplementation((url: string) =>
-    url.endsWith("/claim")
-      ? Promise.resolve({ data: { version: 5 } })
-      : Promise.resolve({ data: { version: 6 } }),
-  );
+  state.post.mockResolvedValue({ data: { version: 5 } });
   renderWorkspace();
   fireEvent.click(
-    await screen.findByRole("button", { name: "Assign & start progress" }),
+    await screen.findByRole("button", { name: "Claim and start" }),
   );
   await waitFor(() => {
-    expect(state.post).toHaveBeenNthCalledWith(1, "/tickets/12/claim", {
+    expect(state.post).toHaveBeenCalledExactlyOnceWith("/tickets/12/claim", {
       version: 4,
-    });
-    expect(state.post).toHaveBeenNthCalledWith(2, "/tickets/12/transition", {
-      to_status_code: "IN_PROGRESS",
-      reason: "Work started from Support Assistant",
-      version: 5,
+      start_progress: true,
     });
   });
 });
@@ -845,4 +840,85 @@ test("terminal Mine cards hide actions that cannot be performed", async () => {
   expect(
     screen.queryByRole("button", { name: "Handover" }),
   ).not.toBeInTheDocument();
+});
+
+
+test("opens and saves personal notes inside the standalone Assistant", async () => {
+  state.userType = "EMPLOYEE";
+  state.permissions = new Set(["support_assistant.call_center.access", "ticket.view.own"]);
+  state.get.mockImplementation((url: string) =>
+    Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
+  );
+  state.post.mockImplementation(async (_url: string, data: object) => ({
+    data: { ...data, id: 9, version: 1 },
+  }));
+  const openWindow = vi.spyOn(window, "open").mockImplementation(() => null);
+
+  try {
+    renderWorkspace("/support-assistant-app?cc_view=recent");
+    fireEvent.click(screen.getByRole("button", { name: "Open My Notes" }));
+    const drawer = await screen.findByRole("dialog", { name: "My Notes" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "New note" }));
+    fireEvent.change(within(drawer).getByRole("textbox", { name: "Note" }), {
+      target: { value: "Follow up from the Assistant" },
+    });
+    await waitFor(() => expect(state.post).toHaveBeenCalledWith(
+      "/personal-notes",
+      expect.objectContaining({ body: "Follow up from the Assistant" }),
+    ));
+    await waitFor(() => expect(within(drawer).getByRole("status")).toHaveTextContent("Saved"));
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close My Notes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "My Notes" })).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add note" }));
+    expect(within(await screen.findByRole("dialog", { name: "My Notes" })).getByRole("textbox", { name: "Note" })).toHaveValue("");
+    expect(openWindow).not.toHaveBeenCalled();
+  } finally {
+    openWindow.mockRestore();
+  }
+});
+
+
+test("searches the selected client's contacts without opening an unfiltered caller list", async () => {
+  state.userType = "EMPLOYEE";
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.create_pre_ticket.view",
+    "ticket.pre_ticket.create",
+  ]);
+  const client = { id: 15, name: "Client A", is_active: true, ticket_creation_allowed: true, ticket_count: 0 };
+  state.get.mockImplementation(async (url: string) => {
+    if (url === "/auth/me") return authMe();
+    if (url === "/clients/ticket-options") return { data: [client] };
+    if (url === "/ticket-contract-catalog") return { data: { products: [], modules: [], services: [] } };
+    if (url === "/contacts") return { data: [
+      { id: 7, full_name: "Mona Karim", phone_number: "(555) 0199", is_active: true },
+      { id: 8, full_name: "Samir Adel", email: "samir@example.test", is_active: true },
+      { id: 9, full_name: "Mona Inactive", is_active: false },
+    ] };
+    return { data: [] };
+  });
+
+  renderWorkspace("/support-assistant-app?cc_view=create");
+  const clientField = screen.getByRole("combobox", { name: /client/i });
+  fireEvent.mouseDown(clientField);
+  fireEvent.click(await screen.findByRole("option", { name: /Client A/ }));
+  await waitFor(() => expect(state.get).toHaveBeenCalledWith("/contacts", { params: { client_id: 15 } }));
+
+  const caller = screen.getByRole("combobox", { name: /caller/i });
+  expect(caller).toHaveAttribute("placeholder", "Name, mobile, or email");
+  fireEvent.focus(caller);
+  fireEvent.mouseDown(caller);
+  expect(screen.queryByRole("option", { name: "Mona Karim" })).not.toBeInTheDocument();
+  fireEvent.change(caller, { target: { value: "5" } });
+  expect(screen.queryByRole("option", { name: "Mona Karim" })).not.toBeInTheDocument();
+  fireEvent.change(caller, { target: { value: "5550199" } });
+  expect(await screen.findByRole("option", { name: "Mona Karim" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Samir Adel" })).not.toBeInTheDocument();
+  fireEvent.change(caller, { target: { value: "samir@" } });
+  expect(await screen.findByRole("option", { name: "Samir Adel" })).toBeInTheDocument();
+  fireEvent.change(caller, { target: { value: "Mona" } });
+  expect(await screen.findByRole("option", { name: "Mona Karim" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Mona Inactive" })).not.toBeInTheDocument();
 });

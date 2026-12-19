@@ -16,7 +16,7 @@ def load_web_config_environment(root: Path) -> None:
     """Load IIS environment values for manual administrative commands.
 
     HttpPlatformHandler injects these values when it starts the API, but a
-    console invocation such as ``SupportHubBackend.exe migrate`` does not.
+    console invocation such as ``MIHUBBackend.exe migrate`` does not.
     Existing process variables retain priority over web.config.
     """
     config_path = root / "web.config"
@@ -34,7 +34,7 @@ def load_web_config_environment(root: Path) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(prog="SupportHubBackend")
+    parser = argparse.ArgumentParser(prog="MIHUBBackend")
     subcommands = parser.add_subparsers(dest="command", required=True)
     serve = subcommands.add_parser("serve", help="Run the Support Hub API")
     serve.add_argument("--host", default="127.0.0.1")

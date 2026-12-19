@@ -86,7 +86,7 @@ if (!$entry -or $profiles.Count -ne 1 -or $catalog.Count -ne 1 -or
 if (Test-Path -LiteralPath $dbBackup) { throw 'Database backup already exists.' }
 $bootstrap = @'
 from pathlib import Path
-from supporthub_runtime import load_web_config_environment
+from mihub_runtime import load_web_config_environment
 load_web_config_environment(Path(r'D:\SupportHub\Release\backend'))
 from app.db.session import engine
 if engine.url.host not in ("localhost", "127.0.0.1", "::1") or engine.url.database != "MillensysSupportHub":

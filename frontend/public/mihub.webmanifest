@@ -2,7 +2,7 @@
   "name": "MIHUB",
   "short_name": "MIHUB",
   "id": "./",
-  "start_url": "./",
+  "start_url": "./support-assistant-app",
   "scope": "./",
   "display": "standalone",
   "background_color": "#f5f7fb",

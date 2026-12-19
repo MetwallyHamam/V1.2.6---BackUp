@@ -3,13 +3,13 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { loadEnv } from 'vite'
 
-const redirectRootToSupportHub = (): Plugin => ({
+const redirectRootToMihub = (base: string): Plugin => ({
   name: 'redirect-root-to-support-hub',
   configureServer(server) {
     server.middlewares.use((request, response, next) => {
       if ((request as { url?: string }).url === '/') {
         response.statusCode = 302
-        response.setHeader('Location', '/SupportHub/login')
+        response.setHeader('Location', `${base.replace(/\/$/, '')}/login`)
         response.end()
         return
       }
@@ -20,9 +20,10 @@ const redirectRootToSupportHub = (): Plugin => ({
 
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, '.', '')
+  const base = environment.VITE_BASE_PATH || '/MILLENSYS/MIHUB/'
   return {
-  base: environment.VITE_BASE_PATH || '/SupportHub/',
-  plugins: [redirectRootToSupportHub(), react()],
+  base,
+  plugins: [redirectRootToMihub(base), react()],
   build: {
     modulePreload: {
       resolveDependencies: (_filename, dependencies) =>

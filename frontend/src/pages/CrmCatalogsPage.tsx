@@ -210,6 +210,7 @@ type Contact = {
   full_name: string;
   email?: string;
   phone_number?: string;
+  whatsapp_username?: string;
   job_title?: string;
   contact_role?: string;
   is_escalation_contact: boolean;
@@ -942,6 +943,7 @@ export function CrmCatalogsPage() {
       full_name: String(values.full_name).trim(),
       email: String(values.email).trim() || null,
       phone_number: String(values.phone_number).trim() || null,
+      whatsapp_username: String(values.whatsapp_username).trim() || null,
       job_title: String(values.job_title).trim() || null,
       contact_role: String(values.contact_role).trim() || null,
       is_escalation_contact: values.is_escalation_contact === "on",
@@ -1709,7 +1711,7 @@ export function CrmCatalogsPage() {
             <TableBody>
               {contacts
                 .filter((contact) =>
-                  `${contact.full_name} ${contact.email ?? ""} ${contact.phone_number ?? ""}`
+                  `${contact.full_name} ${contact.email ?? ""} ${contact.phone_number ?? ""} ${contact.whatsapp_username ?? ""}`
                     .toLowerCase()
                     .includes(contactSearch.toLowerCase()),
                 )
@@ -3288,6 +3290,14 @@ export function CrmCatalogsPage() {
               fullWidth
               margin="normal"
               inputProps={{ dir: "ltr" }}
+            />
+            <TextField
+              name="whatsapp_username"
+              label={t("callerWhatsapp.username")}
+              defaultValue={editingContact?.whatsapp_username ?? ""}
+              fullWidth
+              margin="normal"
+              inputProps={{ dir: "ltr", maxLength: 36 }}
             />
             <Stack direction="row" spacing={2}>
               <FormControlLabel

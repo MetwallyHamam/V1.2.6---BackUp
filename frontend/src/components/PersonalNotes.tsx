@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
 import { randomUuid } from "../utils/randomUuid";
 import { TodoEditor, todoContextFromPath, type TodoContext } from "./PersonalTodos";
 
@@ -176,6 +177,7 @@ function NoteEditor({ initial, context, onBack, onUnsavedChange }: {
   }, [changed, hasContent, saved]);
 
   const linked = linkContext(draft);
+  const assistant = isSupportAssistantAppPath(useLocation().pathname);
   return (
     <Stack gap={2}>
       <Stack direction="row" alignItems="center" justifyContent="space-between">
@@ -202,7 +204,8 @@ function NoteEditor({ initial, context, onBack, onUnsavedChange }: {
       </Paper>
       <Stack direction="row" flexWrap="wrap" gap={0.5}>
         {linked && <Button component={Link} disabled={changed || isPending} to={linked.type === "TICKET"
-          ? "/tickets/" + linked.id : "/clients/" + linked.id + "/profile"}>
+          ? `${assistant ? supportAssistantAppPath : ""}/tickets/${linked.id}` : `/clients/${linked.id}/profile`}
+          target={assistant && linked.type === "CLIENT" ? "_blank" : undefined} rel="noopener">
           {linked.type === "TICKET" ? "Open linked ticket" : "Open linked client"}
         </Button>}
         {!archived && linked && <Button onClick={() => setDraft({ ...draft, related_type: null, related_id: null })}>Remove link</Button>}
@@ -261,10 +264,10 @@ function NoteList({ onOpen }: { onOpen: (id: number) => void }) {
   );
 }
 
-export function PersonalNotesButton() {
+export function PersonalNotesButton({ overlay = false }: { overlay?: boolean } = {}) {
   const { user } = useAuth();
   const theme = useTheme();
-  const desktop = useMediaQuery(theme.breakpoints.up("lg"));
+  const desktop = useMediaQuery(theme.breakpoints.up("lg")) && !overlay;
   const location = useLocation();
   const { view: urlView, navigate } = useNotesNavigation();
   const openView = useRef(urlView);
