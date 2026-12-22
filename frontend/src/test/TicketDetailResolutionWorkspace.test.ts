@@ -16,6 +16,7 @@ describe("ticket resolution workspace visibility", () => {
   it("shows it at resolve when requirements are collected during resolution", () => {
     expect(showsResolutionWorkspace("RESOLVED", false)).toBe(true);
     expect(showsResolutionWorkspace("RESOLVED", true)).toBe(false);
+    expect(showsResolutionWorkspace("RESOLVED", true, true)).toBe(true);
   });
 
   it("does not show it for unrelated transitions", () => {
@@ -28,10 +29,16 @@ describe("ticket resolution defaults", () => {
   const supportActivity = { id: 10, code: "SUPPORT_ACTIVITY", name: "Support Activity" };
   const other = { id: 20, code: "OTHER", name: "Other" };
 
-  it("prefers Support Activity over another configured service and selects Other", () => {
+  it("prefers Support Activity over another configured service", () => {
     const configured = { id: 1, name: "Consulting", is_default_resolution_service: true };
     expect(resolutionSelection(null, [], defaultResolutionService([configured, supportActivity]))).toEqual([10]);
-    expect(resolutionSelection(null, [], defaultResolutionRootCause([other]))).toEqual([20]);
+  });
+
+  it("uses only an active configured root cause, with no automatic Other fallback", () => {
+    const cause = { id: 21, name: "Network", is_default: true };
+    expect(defaultResolutionRootCause([other])).toBeUndefined();
+    expect(defaultResolutionRootCause([{ ...cause, is_active: false }])).toBeUndefined();
+    expect(resolutionSelection(null, [], defaultResolutionRootCause([other, cause]))).toEqual([21]);
   });
 
   it("preserves saved selections and explicit edits, including clearing a field", () => {

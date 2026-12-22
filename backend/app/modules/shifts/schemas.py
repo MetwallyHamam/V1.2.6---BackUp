@@ -59,6 +59,7 @@ class ShiftCalendarRead(ShiftRead):
     employee_name: str
     shift_name: str
     shift_color: str
+    shift_icon: str | None = None
     presence_status: Literal["ACTIVE", "IDLE", "OFFLINE"] | None = None
     last_seen_at: datetime | None = None
 
@@ -79,6 +80,7 @@ class ShiftTypeRead(BaseModel):
     description: str | None = None
     description_ar: str | None = None
     color: str
+    icon_key: str | None = None
     is_on_call: bool
     display_order: int = 0
     is_active: bool = True
@@ -89,6 +91,12 @@ class ShiftTypeRead(BaseModel):
     crosses_midnight: bool = False
 
 
+ShiftIconKey = Literal[
+    "auto", "event", "timer", "home", "headset", "beach", "sun", "cloud", "computer", "business",
+    "public", "flight", "moon", "science", "hospital", "twilight", "week", "phone", "leave", "tools", "star",
+]
+
+
 class ShiftTypeWrite(BaseModel):
     code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$", min_length=2, max_length=50)
     name: str = Field(min_length=2, max_length=100)
@@ -96,6 +104,7 @@ class ShiftTypeWrite(BaseModel):
     description: str | None = Field(default=None, max_length=1000)
     description_ar: str | None = Field(default=None, max_length=1000)
     color: str = Field(default="#145da0", pattern=r"^#[0-9A-Fa-f]{6}$")
+    icon_key: ShiftIconKey | None = None
     is_on_call: bool = False
     display_order: int = Field(default=0, ge=0, le=10000)
     is_active: bool = True
@@ -218,6 +227,7 @@ class ShiftCoverageSlotWrite(BaseModel):
 class ShiftCoverageSlotRead(ShiftCoverageSlotWrite):
     id: int
     shift_type_name: str
+    shift_icon: str | None = None
     assigned_headcount: int
     coverage_percent: float
     coverage_status: Literal["FULL", "UNDERSTAFFED", "UNASSIGNED", "OVERSTAFFED"]

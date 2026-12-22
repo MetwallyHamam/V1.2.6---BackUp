@@ -22,6 +22,7 @@ from app.modules.local_ai.schemas import (
     ResolutionAssistRequest,
     ResolutionAssistResult,
 )
+from app.modules.local_ai.settings import ai_integration_enabled
 from app.modules.tickets.models import RootCause, Ticket, TicketComment, TicketType, TicketWorklog
 from app.modules.tickets.service import ensure_ticket_access
 
@@ -97,8 +98,6 @@ async def _post(
     path: str,
     payload: dict[str, object],
 ) -> dict[str, object]:
-    if not settings.local_ai_enabled:
-        raise ConflictError("LOCAL_AI_DISABLED", "The local AI assistant is disabled.")
     configured = db.get(SiteSetting, "local_ai_base_url")
     base_url = configured.value.strip() if configured and configured.value.strip() else settings.local_ai_base_url
     url = f"{base_url.rstrip('/')}{path}"
@@ -114,12 +113,30 @@ async def _post(
         ) from exc
 
 
+def require_ai_integration(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    if not ai_integration_enabled(db, settings):
+        raise ConflictError("LOCAL_AI_DISABLED", "The ticket AI integration is disabled.")
+
+
+@router.get("/status")
+def local_ai_status(
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _: User = Depends(current_user),
+) -> dict[str, bool]:
+    return {"enabled": ai_integration_enabled(db, settings)}
+
+
 @router.post("/intake", response_model=IntakeAssistResult)
 async def assist_intake(
     data: IntakeAssistRequest,
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("ticket.create")),
     settings: Settings = Depends(get_settings),
+    _: None = Depends(require_ai_integration),
 ) -> IntakeAssistResult:
     client = db.get(Client, data.client_id) if data.client_id else None
     clients = list(
@@ -190,6 +207,7 @@ async def assist_resolution(
     db: Session = Depends(get_db),
     actor: User = Depends(current_user),
     settings: Settings = Depends(get_settings),
+    _: None = Depends(require_ai_integration),
 ) -> ResolutionAssistResult:
     ticket = db.get(Ticket, ticket_id)
     if not ticket:

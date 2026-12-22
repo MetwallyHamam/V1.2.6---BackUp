@@ -99,10 +99,47 @@ def test_inquiry_and_development_flag_migration(database) -> None:
         assert all(flag.is_active and flag.pauses_sla for flag in rows.values())
 
 
+def test_call_center_client_change_migration_grants_only_the_existing_call_center_profile(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0325_call_center_ticket_client").module
+    profile_id = database.scalar(select(Profile.id).where(Profile.code == "CALL_CENTER"))
+    permission_id = database.scalar(select(Permission.id).where(Permission.code == "ticket.change.client"))
+    assert profile_id is not None and permission_id is not None
+    database.execute(delete(ProfilePermission).where(
+        ProfilePermission.profile_id == profile_id,
+        ProfilePermission.permission_id == permission_id,
+    ))
+    profile_ids = select(ProfilePermission.profile_id).where(ProfilePermission.permission_id == permission_id)
+    before = set(database.scalars(profile_ids))
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.upgrade()
+    assert set(database.scalars(profile_ids)) == before | {profile_id}
+
+
+def test_call_center_branch_migration_creates_only_the_scoped_grant(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0326_call_center_branch_create").module
+    code = "client.branch.create"
+    permission_ids = select(Permission.id).where(Permission.code == code)
+    database.execute(delete(ProfilePermission).where(ProfilePermission.permission_id.in_(permission_ids)))
+    database.execute(delete(Permission).where(Permission.code == code))
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.upgrade()
+    grants = database.scalars(
+        select(Profile.code)
+        .join(ProfilePermission, ProfilePermission.profile_id == Profile.id)
+        .where(ProfilePermission.permission_id.in_(permission_ids))
+    )
+    assert list(grants) == ["CALL_CENTER"]
+
+
 def test_release_compatibility_matches_current_migration_head() -> None:
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
     assert scripts.get_current_head() == EXPECTED_DATABASE_REVISION
-    assert EXPECTED_DATABASE_REVISION == "0323_contact_whatsapp_username"
+    assert EXPECTED_DATABASE_REVISION == "0328_root_cause_default"
+    assert "icon_key" in REQUIRED_COLUMNS["shift_types"]
     assert "whatsapp_username" in REQUIRED_COLUMNS["contacts"]
     assert "status" in REQUIRED_COLUMNS["delivery_coverage_requests"]
     assert "contract_id" in REQUIRED_COLUMNS["project_delivery_scopes"]

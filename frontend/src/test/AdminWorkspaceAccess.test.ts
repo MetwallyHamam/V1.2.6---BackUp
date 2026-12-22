@@ -7,6 +7,9 @@ test("administration route selection requires the matching grant and excludes op
   for (const path of ["/admin", "/users/42/edit", "/crm", "/imports", "/dashboard-admin"]) {
     expect(isAdminWorkspaceRoute(path, has)).toBe(true);
   }
+  expect(isAdminWorkspaceRoute("/ticket-form-settings", has)).toBe(false);
+  grants.add("configuration.manage");
+  expect(isAdminWorkspaceRoute("/ticket-form-settings", has)).toBe(true);
   for (const path of ["/tickets/42", "/home", "/projects", "/implementation-workspace", "/dashboard", "/profiles", "/clients"]) {
     expect(isAdminWorkspaceRoute(path, has)).toBe(false);
   }

@@ -658,3 +658,56 @@ def test_service_can_be_linked_to_multiple_product_modules(
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["module_ids"] == [module_ids[1]]
+
+
+def test_client_contact_and_branch_cursor_pages(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    for code in ("PAGED-CLIENT", "OTHER-CLIENT"):
+        created = client.post("/api/v1/clients", headers=admin_headers, json={
+            "code": code, "name": code, "status_id": status_id,
+        })
+        assert created.status_code == 201, created.text
+        if code == "PAGED-CLIENT":
+            client_id = created.json()["id"]
+        else:
+            other_id = created.json()["id"]
+
+    branches = []
+    contacts = []
+    for number in range(7):
+        branch = client.post(f"/api/v1/clients/{client_id}/branches", headers=admin_headers, json={
+            "name": f"Branch {number}",
+        })
+        assert branch.status_code == 201, branch.text
+        branches.append(branch.json()["id"])
+        contact = client.post("/api/v1/contacts", headers=admin_headers, json={
+            "client_id": client_id, "branch_id": branch.json()["id"], "full_name": f"Contact {number}",
+        })
+        assert contact.status_code == 201, contact.text
+        contacts.append(contact.json()["id"])
+
+    shared = client.post("/api/v1/contacts", headers=admin_headers, json={
+        "client_id": other_id, "full_name": "Shared contact",
+    })
+    assert shared.status_code == 201, shared.text
+    link = client.post(f"/api/v1/clients/{client_id}/contacts/link", headers=admin_headers, json={
+        "contact_id": shared.json()["id"],
+    })
+    assert link.status_code == 200, link.text
+    contacts.append(shared.json()["id"])
+
+    for resource, expected in (("branches", branches), ("contacts", contacts)):
+        url = f"/api/v1/clients/{client_id}/{resource}/page"
+        first = client.get(url, headers=admin_headers)
+        assert first.status_code == 200, first.text
+        assert [row["id"] for row in first.json()["items"]] == expected[:5]
+        assert first.json()["next_cursor"] == expected[4]
+        second = client.get(url, headers=admin_headers, params={"cursor": first.json()["next_cursor"]})
+        assert second.status_code == 200, second.text
+        assert [row["id"] for row in second.json()["items"]] == expected[5:]
+        assert second.json()["next_cursor"] is None
+        if resource == "contacts":
+            assert first.json()["items"][0]["branch_name"] == "Branch 0"
+            assert second.json()["items"][-1]["branch_name"] is None

@@ -18,29 +18,22 @@ import { useForm } from "react-hook-form";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   implementationEntryPath, implementationLoginPath, implementationPasswordPath, implementationWorkspacePermission,
-  isImplementationEntryRoute, preferredWorkspace,
+  preferredWorkspace,
 } from "../auth/projectWorkspaceAccess";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { z } from "zod";
 import { useAuth } from "../auth/AuthContext";
-import { appReturnPath, assistantLoginContext, configuredCallCenterLanding, isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supportAssistantApp";
-import { consumeReturnPath, consumeSessionEndReason } from "../api/client";
+import { assistantLoginContext, configuredCallCenterLanding, supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { storedSessionEndReason } from "../api/client";
 
 type Form = { login: string; password: string };
-
-type LoginNavigationState = {
-  manualLogout?: boolean;
-  from?: { pathname?: string; search?: string; hash?: string; state?: unknown };
-};
 
 const loginBackground = import.meta.env.BASE_URL + "mihub-login-background.webp";
 const artworkLayout = "@media (min-width: 1000px) and (min-height: 720px)";
 
 export function loginDestination(
   user: { require_password_change: boolean; default_page: string; user_type?: "EMPLOYEE" | "CLIENT_PORTAL"; permissions?: readonly string[] },
-  state: LoginNavigationState | null,
-  savedReturnPath: string | null,
   preferredPath?: string,
 ) {
   if (user.require_password_change) return "/change-password";
@@ -58,45 +51,21 @@ export function loginDestination(
     "internal-operations": "/internal-operations",
     portal: "/portal",
   };
-  const callCenterLanding = configuredCallCenterLanding(user);
-  if (state?.manualLogout) return callCenterLanding ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
-  const requested = state?.from;
-  const returnTo =
-    requested?.pathname?.startsWith("/") && !requested.pathname.startsWith("//")
-      ? `${requested.pathname}${requested.search ?? ""}${requested.hash ?? ""}`
-      : null;
-  const safeSaved = appReturnPath(savedReturnPath);
-  if (callCenterLanding && (!requested?.pathname || ["/", "/home", "/my-workspace"].includes(requested.pathname))) {
-    return callCenterLanding;
-  }
-  return returnTo ?? safeSaved ?? preferredPath ?? landingPages[user.default_page] ?? "/home";
+  return configuredCallCenterLanding(user) ?? landingPages[user.default_page] ?? preferredPath ?? "/home";
 }
 
 export function supportAssistantLoginDestination(
-  user: { require_password_change: boolean; default_page: string; user_type?: string; permissions?: readonly string[] },
-  state: LoginNavigationState | null,
+  user: { require_password_change: boolean },
 ) {
-  if (user.require_password_change) return `${supportAssistantAppPath}/change-password`;
-  const from = state?.from;
-  if (from?.pathname && isSupportAssistantAppPath(from.pathname) &&
-    ![`${supportAssistantAppPath}/login`, `${supportAssistantAppPath}/change-password`, `${supportAssistantAppPath}/unauthorized`].includes(from.pathname.toLowerCase())) {
-    return `${from.pathname}${from.search ?? ""}${from.hash ?? ""}`;
-  }
-  return supportAssistantAppPath;
+  return user.require_password_change ? `${supportAssistantAppPath}/change-password` : supportAssistantAppPath;
 }
 
 export function implementationLoginDestination(
   user: { require_password_change: boolean; user_type?: string; permissions: string[] },
-  state: LoginNavigationState | null,
 ) {
   if (user.user_type === "CLIENT_PORTAL") return user.require_password_change ? "/change-password" : "/portal";
   if (user.require_password_change) return implementationPasswordPath;
   if (user.user_type !== "EMPLOYEE" || !user.permissions.includes(implementationWorkspacePermission)) return "/unauthorized";
-  const requested = state?.from;
-  if (requested?.pathname && isImplementationEntryRoute(requested.pathname)
-    && requested.pathname !== implementationLoginPath && requested.pathname !== implementationPasswordPath) {
-    return `${requested.pathname}${requested.search ?? ""}${requested.hash ?? ""}`;
-  }
   return implementationEntryPath;
 }
 
@@ -112,7 +81,8 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
   const location = useLocation();
   const [error, setError] = useState("");
   const [sessionNotice] = useState(() => {
-    const reason = consumeSessionEndReason();
+    const reason = storedSessionEndReason();
+    if (reason === "manual_logout") return "";
     const messages: Record<string, string> = {
       expired: "Your session expired. Sign in again to continue.",
       account_inactive: "Your account was disabled. Contact an administrator.",
@@ -124,11 +94,7 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
     };
     return reason ? (messages[reason] ?? "Please sign in again.") : "";
   });
-  const [savedReturnPath] = useState(() => consumeReturnPath());
-  const loginState = location.state as LoginNavigationState | null;
-  const savedPath = appReturnPath(savedReturnPath);
-  const assistant = !implementation && assistantLoginContext(location.pathname, window.name,
-    loginState?.from?.pathname, loginState?.manualLogout ? null : savedPath);
+  const assistant = !implementation && assistantLoginContext(location.pathname, window.name);
 
   const {
     register,
@@ -141,26 +107,16 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
       const user = await login(values.login, values.password);
       resetField("password");
       if (implementation) {
-        navigate(implementationLoginDestination(user, location.state as LoginNavigationState | null), { replace: true });
+        navigate(implementationLoginDestination(user), { replace: true });
         return;
       }
       if (assistant) {
-        const from = loginState?.from;
-        const savedAssistantPath = savedPath && isSupportAssistantAppPath(savedPath.split(/[?#]/)[0]) ? savedPath : null;
-        const restoredState = !from?.pathname && savedAssistantPath && !loginState?.manualLogout
-          ? { from: { pathname: savedAssistantPath.split(/[?#]/)[0], search: new URL(savedAssistantPath, window.location.origin).search, hash: new URL(savedAssistantPath, window.location.origin).hash } }
-          : loginState;
-        navigate(supportAssistantLoginDestination(user, restoredState), {
-          replace: true,
-          state: user.require_password_change ? { from } : from?.state,
-        });
+        navigate(supportAssistantLoginDestination(user), { replace: true });
         return;
       }
       navigate(
         loginDestination(
           user,
-          location.state as LoginNavigationState | null,
-          savedReturnPath,
           user.user_type === "EMPLOYEE"
             ? preferredWorkspace(user.id, (permission) => user.permissions.includes(permission))?.path
             : undefined,

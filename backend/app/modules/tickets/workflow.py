@@ -37,18 +37,26 @@ TARGET_PERMISSIONS = {
 
 
 def authorize_transition_actor(
-    *, target_code: str, assigned_user_id: int | None, actor_user_id: int, permissions: set[str]
+    *,
+    target_code: str,
+    assigned_user_id: int | None,
+    actor_user_id: int,
+    permissions: set[str],
+    shared_support_assignment: bool = False,
 ) -> None:
-    """Apply actor-specific workflow rules consistently across all transition entry points."""
-    if (
-        target_code == "RESOLVED"
-        and assigned_user_id != actor_user_id
-        and "ticket.resolve.any" not in permissions
-    ):
-        raise ConflictError(
-            "TICKET_NOT_ASSIGNED_TO_ACTOR",
-            "Only the assigned engineer can resolve this ticket. Assign it to yourself first.",
-        )
+    """Require ownership, except when starting work claims a shared Support ticket."""
+    if assigned_user_id == actor_user_id:
+        return
+    if target_code == "IN_PROGRESS" and assigned_user_id is not None and shared_support_assignment:
+        if "ticket.start.progress" not in permissions:
+            raise AuthorizationError()
+        if "ticket.assign.self" not in permissions:
+            raise AuthorizationError("You do not have permission to assign this ticket to yourself.")
+        return
+    raise ConflictError(
+        "TICKET_NOT_ASSIGNED_TO_ACTOR",
+        "Only the assigned engineer can change this ticket's status.",
+    )
 
 
 def allowed_transition_codes(current_code: str, permissions: set[str]) -> frozenset[str]:

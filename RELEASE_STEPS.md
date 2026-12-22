@@ -1,5 +1,57 @@
 # Release Steps and Development Recovery Log
 
+## 1.66.191 - 2026-12-21
+
+Live IIS deployment completed. Manual and scheduled backups now use a persistent queue with configurable retries and interrupted-run recovery. Database revision `0327_maintenance_backup_retry` verified. See [release details](docs/RELEASE-1.66.191.md).
+
+## 1.66.190 - 2026-12-21
+
+Live IIS deployment completed. Maintenance has a Configuration tab, backup folder browsing, shared backup storage, and retention settings. See [release details](docs/RELEASE-1.66.190.md).
+
+## 1.66.189 - 2026-12-21
+
+Live IIS deployment completed. Ticket intake includes description cleanup and Undo. Ticket workflow follows the assigned engineer, with Claim and start for the shared Support account. See [release details](docs/RELEASE-1.66.189.md).
+
+## 1.66.188 - 2026-12-21
+
+Live IIS deployment completed. Direct resolution records the In Progress timestamp, new accounts default to Resolve and Close, and ticket creation supports labeled paste without AI. See [release details](docs/RELEASE-1.66.188.md).
+
+## 1.66.187 - 2026-12-21
+
+Live IIS deployment completed. AI service controls ticket AI assistance, and Call Center can add branches within its client scope. SQL Server revision 0326_call_center_branch_create and both frontend entry points verified. See [release details](docs/RELEASE-1.66.187.md).
+
+## 1.66.186 - 2026-12-21
+
+Live IIS deployment completed. Ticket intake has inline additional fields, caller prefix ranking, an in-field add caller dialog, and optional automatic draft recovery in MIHUB and the PWA. See [release details](docs/RELEASE-1.66.186.md).
+
+## 1.66.185 - 2026-12-20
+
+Live IIS deployment completed. Call Center can correct the client on tickets it can edit using the dedicated client-change permission. See [release details](docs/RELEASE-1.66.185.md).
+
+## 1.66.184 - 2026-12-20
+
+Live IIS deployment completed. Call Center users and profiles with escalation permission can add child tickets on open parent tickets they can access. See [release details](docs/RELEASE-1.66.184.md).
+
+## 1.66.183 - 2026-12-20
+
+Live IIS deployment completed. The ticket context menu can create an internal escalation child ticket and assign it to another engineer. See [release details](docs/RELEASE-1.66.183.md).
+
+## 1.66.182 - 2026-12-20
+
+Live IIS deployment completed. Ticket Form Settings can require an assigned engineer. See [release details](docs/RELEASE-1.66.182.md).
+
+## 1.66.181 - 2026-12-20
+
+Live IIS deployment completed. Centralized scheduling setup and added shift-type icons. SQL Server revision `0324_shift_type_icons` verified. See [release details](docs/RELEASE-1.66.181.md).
+
+## 1.66.180 - 2026-12-20
+
+Live IIS deployment completed. Fixed ticket branch and contract labels, added the Client Profile ticket activity report, and made sign-in use the configured landing page. See [release details](docs/RELEASE-1.66.180.md).
+
+## 1.66.179 - 2026-12-19
+
+Live IIS deployment completed. Ticket creation lists only active Support employees under Assigned engineer. See [release details](docs/RELEASE-1.66.179.md).
+
 ## 1.66.178 - 2026-12-19
 
 Live IIS deployment completed. Added Claim ticket, Claim and start, and optional caller WhatsApp usernames in MIHUB and Support Assistant. SQL Server revision `0323_contact_whatsapp_username` verified. See [release details](docs/RELEASE-1.66.178.md).

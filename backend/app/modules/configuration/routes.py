@@ -37,6 +37,8 @@ from app.modules.configuration.ticket_form import (
     TICKET_FIELD_DEFINITIONS,
 )
 from app.modules.iam.models import AuditLog, Profile, User
+from app.modules.local_ai.settings import AI_INTEGRATION_SETTING, ai_integration_enabled
+from app.modules.maintenance.backup_settings import database_backup_settings
 from app.modules.notifications.email_service import smtp_sender
 from app.modules.notifications.models import EmailDelivery, EventOutbox, TicketNotificationRule
 from app.modules.tickets.models import TicketType
@@ -818,6 +820,36 @@ def get_storage_configuration(
     return read_storage_configuration()
 
 
+class LocalAiIntegrationUpdate(BaseModel):
+    enabled: bool
+
+
+@router.put("/configuration/local-ai/integration")
+def update_local_ai_integration(
+    data: LocalAiIntegrationUpdate,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("configuration.manage")),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, bool]:
+    previous = ai_integration_enabled(db, settings)
+    row = db.get(SiteSetting, AI_INTEGRATION_SETTING)
+    value = "true" if data.enabled else "false"
+    if row is None:
+        db.add(SiteSetting(key=AI_INTEGRATION_SETTING, value=value))
+    else:
+        row.value = value
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="SiteSetting",
+        entity_id=AI_INTEGRATION_SETTING,
+        action="local_ai.integration.updated",
+        old_values_json=json.dumps({"enabled": previous}),
+        new_values_json=json.dumps({"enabled": data.enabled}),
+    ))
+    db.commit()
+    return {"enabled": data.enabled}
+
+
 @router.get("/configuration/local-ai")
 def get_local_ai_configuration(
     db: Session = Depends(get_db),
@@ -1007,6 +1039,47 @@ class TicketFormFieldUpdate(BaseModel):
     default_value: str | None = Field(default=None, max_length=150)
 
 
+class TicketDraftSettings(BaseModel):
+    enabled: bool
+
+
+TICKET_DRAFT_SETTING = "ticket_draft_autosave"
+
+
+@router.get("/ticket-draft-settings", response_model=TicketDraftSettings)
+def get_ticket_draft_settings(
+    db: Session = Depends(get_db),
+    _: User = Depends(authenticated_user),
+) -> TicketDraftSettings:
+    row = db.get(SiteSetting, TICKET_DRAFT_SETTING)
+    return TicketDraftSettings(enabled=row is not None and row.value == "true")
+
+
+@router.put("/ticket-draft-settings", response_model=TicketDraftSettings)
+def update_ticket_draft_settings(
+    data: TicketDraftSettings,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("configuration.manage")),
+) -> TicketDraftSettings:
+    row = db.get(SiteSetting, TICKET_DRAFT_SETTING)
+    previous = row is not None and row.value == "true"
+    value = "true" if data.enabled else "false"
+    if row:
+        row.value = value
+    else:
+        db.add(SiteSetting(key=TICKET_DRAFT_SETTING, value=value))
+    db.add(AuditLog(
+        actor_user_id=actor.id,
+        entity_type="SiteSetting",
+        entity_id=TICKET_DRAFT_SETTING,
+        action="ticket_form.draft_autosave.updated",
+        old_values_json=json.dumps({"enabled": previous}),
+        new_values_json=json.dumps({"enabled": data.enabled}),
+    ))
+    db.commit()
+    return data
+
+
 class TicketDefaultProduct(BaseModel):
     product_id: int | None = Field(ge=1, le=2**63 - 1)
 
@@ -1193,10 +1266,11 @@ def get_system_status(
 
 @router.get("/backups")
 def get_backups(
+    db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     _: User = Depends(require_permission("configuration.manage")),
 ) -> list[dict[str, object]]:
-    return list_backups(settings)
+    return list_backups(database_backup_settings(db, settings))
 
 
 @router.post("/backups", status_code=status.HTTP_201_CREATED)
@@ -1205,7 +1279,7 @@ def create_backup(
     settings: Settings = Depends(get_settings),
     actor: User = Depends(require_permission("configuration.manage")),
 ) -> dict[str, object]:
-    result = create_verified_backup(cast(Engine, db.get_bind()), settings)
+    result = create_verified_backup(cast(Engine, db.get_bind()), database_backup_settings(db, settings))
     db.add(
         AuditLog(
             actor_user_id=actor.id,

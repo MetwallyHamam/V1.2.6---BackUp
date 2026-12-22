@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.modules.clients.models import ClientStatus
-from app.modules.iam.models import AuditLog
+from app.modules.iam.models import AuditLog, User
 from app.modules.tickets.models import TicketType
 
 
@@ -45,6 +45,22 @@ def test_system_status_backup_history_and_sql_server_guard(
         client.app.dependency_overrides[get_settings] = original_override
 
 
+def test_ticket_draft_autosave_setting_defaults_off_and_persists(
+    client: TestClient, admin_headers: dict[str, str]
+) -> None:
+    endpoint = "/api/v1/system/ticket-draft-settings"
+    assert client.get(endpoint).status_code == 401
+    assert client.get(endpoint, headers=admin_headers).json() == {"enabled": False}
+
+    enabled = client.put(endpoint, headers=admin_headers, json={"enabled": True})
+    assert enabled.status_code == 200, enabled.text
+    assert client.get(endpoint, headers=admin_headers).json() == {"enabled": True}
+
+    disabled = client.put(endpoint, headers=admin_headers, json={"enabled": False})
+    assert disabled.status_code == 200, disabled.text
+    assert client.get(endpoint, headers=admin_headers).json() == {"enabled": False}
+
+
 def test_ticket_form_settings_control_visibility_and_server_required_fields(
     client: TestClient, admin_headers: dict[str, str], database: Session
 ) -> None:
@@ -77,7 +93,7 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
             {
                 "field_key": item["field_key"],
                 "is_visible": item["is_visible"],
-                "is_required": item["field_key"] == "branch_id",
+                "is_required": item["field_key"] in {"branch_id", "assigned_user_id"},
                 "default_value": product_id if item["field_key"] == "product_id" else item["default_value"],
             }
         )
@@ -90,6 +106,9 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
     )
     assert branch_setting["is_visible"] is True
     assert branch_setting["is_required"] is True
+    engineer_setting = next(item for item in saved.json() if item["field_key"] == "assigned_user_id")
+    assert engineer_setting["can_require"] is True
+    assert engineer_setting["is_required"] is True
     assert next(item for item in saved.json() if item["field_key"] == "product_id")["default_value"] == product_id
     invalid = [
         {**item, "default_value": "0"} if item["field_key"] == "product_id" else item
@@ -141,9 +160,17 @@ def test_ticket_form_settings_control_visibility_and_server_required_fields(
     missing = client.post("/api/v1/tickets", headers=admin_headers, json=payload)
     assert missing.status_code == 422
     assert missing.json()["error"]["code"] == "TICKET_REQUIRED_FIELDS_MISSING"
+    with_branch = {**payload, "branch_id": branch["id"]}
+    missing_engineer = client.post("/api/v1/tickets", headers=admin_headers, json=with_branch)
+    assert missing_engineer.status_code == 422, missing_engineer.text
+    assert "Assigned engineer" in missing_engineer.json()["error"]["message"]
+
+    engineer_id = database.scalar(select(User.id).where(User.username == "admin"))
+    assert engineer_id is not None
     created = client.post(
         "/api/v1/tickets",
         headers=admin_headers,
-        json={**payload, "branch_id": branch["id"]},
+        json={**with_branch, "assigned_user_id": engineer_id},
     )
     assert created.status_code == 201, created.text
+    assert created.json()["assigned_user_id"] == engineer_id

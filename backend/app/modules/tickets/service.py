@@ -349,11 +349,13 @@ def preview_ticket_sla(
     ticket_type_id = proposed_id("ticket_type_id", ticket.ticket_type_id)
     if client_id is None or ticket_type_id is None:
         raise ConflictError("INVALID_TICKET_CONTEXT", "Client and ticket type are required.")
+    client_changed = client_id != ticket.client_id
+    preferred_contract_id = proposed_id("contract_id", None if client_changed else ticket.contract_id)
     proposed_ticket_type = db.get(TicketType, ticket_type_id)
     if not ticket_type_uses_sla(proposed_ticket_type):
         result.update(
             {
-                "new_contract_id": proposed_id("contract_id", ticket.contract_id),
+                "new_contract_id": preferred_contract_id,
                 "new_policy_id": None,
                 "new_target_id": None,
                 "new_first_response_minutes": None,
@@ -366,13 +368,12 @@ def preview_ticket_sla(
     product_module_id = proposed_id("product_module_id", ticket.product_module_id)
     environment_id = proposed_id("environment_id", ticket.environment_id)
     service_id = proposed_id("service_id", ticket.service_id)
-    preferred_contract_id = proposed_id("contract_id", ticket.contract_id)
     priority_value = changes.get("priority", ticket.priority)
     priority = priority_value if isinstance(priority_value, str) else ticket.priority
     entitlement_status, contract, entitlement_reason = evaluate_entitlement(
         db,
         client_id=client_id,
-        branch_id=ticket.branch_id,
+        branch_id=proposed_id("branch_id", None if client_changed else ticket.branch_id),
         product_id=product_id,
         product_module_id=product_module_id,
         environment_id=environment_id,
@@ -1267,7 +1268,7 @@ def create_ticket(
     commit: bool = True, enforce_configured_required_fields: bool = True,
 ) -> Ticket:
     if actor.user_type == "EMPLOYEE" and enforce_configured_required_fields:
-        validate_required_ticket_fields(db, data)
+        validate_required_ticket_fields(db, data, actor)
     ticket_type = db.get(TicketType, data.ticket_type_id)
     client = db.get(Client, data.client_id)
     if not ticket_type or not ticket_type.is_active:
@@ -2112,6 +2113,10 @@ def transition_ticket(
                 )
             )
     now = server_now()
+    if ticket.progress_started_at is None and (
+        target.code == "IN_PROGRESS" or (current.code == "ASSIGNED" and target.code == "RESOLVED")
+    ):
+        ticket.progress_started_at = now
     if target.code in {"RESOLVED", "CLOSED"}:
         submit_ticket_work(
             db, ticket.id, actor.id, now,
@@ -2734,19 +2739,20 @@ def synchronize_escalation_children(
     parent: Ticket,
     closing_actor: User,
 ) -> list[Ticket]:
-    """Close active escalation children when the parent's dedicated engineer closes it."""
+    """Close internal children with the parent, and routed children with its dedicated engineer."""
     if parent.escalation_parent_ticket_id is not None:
         return []
-    if parent.assigned_user_id != closing_actor.id or not is_dedicated_assignee(
-        db, parent.assigned_user_id
-    ):
-        return []
+    child_filter = Ticket.escalation_parent_ticket_id == parent.id
+    if parent.assigned_user_id != closing_actor.id or not is_dedicated_assignee(db, parent.assigned_user_id):
+        child_filter = child_filter & (
+            Ticket.routed_department_id.is_(None) & (Ticket.source_channel != CHANGE_DEVELOPMENT_SOURCE)
+        )
     children = list(
         db.scalars(
             select(Ticket)
             .join(TicketStatus, Ticket.status_id == TicketStatus.id)
             .where(
-                Ticket.escalation_parent_ticket_id == parent.id,
+                child_filter,
                 TicketStatus.is_closed_state.in_([False]),
             )
             .order_by(Ticket.id)

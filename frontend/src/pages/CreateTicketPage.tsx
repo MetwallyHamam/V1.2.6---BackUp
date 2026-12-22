@@ -1,7 +1,9 @@
+import { cleanPastedDescription, parsePastedTicket, matchPastedClient, nearestPastedMatch, type PastedTicket } from "../utils/ticketPaste";
+import { ticketAiStatus } from "../api/ticketAi";
 import { defaultTicketOrigin, manualTicketOrigins, originForCopiedTicket, portalTicketOrigin } from "../utils/ticketOrigins";
 import { filterCallerOptions } from "../utils/callerSearch";
 import { getAllOptionPages } from "../api/optionPages";
-import { ArrowBack } from "@mui/icons-material";
+import { Add, ArrowBack, CleaningServicesOutlined } from "@mui/icons-material";
 import {
   Alert,
   Autocomplete,
@@ -17,7 +19,9 @@ import {
   Stack,
   TextField,
   Typography,
-  useMediaQuery,
+  IconButton,
+  InputAdornment,
+  Tooltip,
 } from "@mui/material";
 import axios from "axios";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -39,6 +43,21 @@ import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput } from "../utils/serverTime";
 
 type Catalog = { id: number; code: string; name: string; name_ar?: string };
+type SupportTeam = Catalog & { is_active: boolean };
+
+const assignmentListSlotProps = {
+  popper: { placement: "bottom-start" as const, modifiers: [{ name: "flip", enabled: false }] },
+  listbox: { sx: { maxHeight: "min(40vh, 220px)" } },
+};
+
+function makeRoomBelowAssignmentField(event: { target: EventTarget | null }) {
+  const field = event.target instanceof Element
+    ? event.target.closest(".MuiAutocomplete-root")
+    : null;
+  if (field && window.innerHeight - field.getBoundingClientRect().bottom < Math.min(window.innerHeight * 0.4, 220)) {
+    field.scrollIntoView?.({ block: "center", inline: "nearest" });
+  }
+}
 type Client = {
   id: number;
   code: string;
@@ -65,7 +84,69 @@ type Assignee = {
   job_title?: string;
 };
 type Branch = { id: number; name: string; code: string; is_active: boolean };
+const catalogNames = (item: Catalog) => [item.name, item.name_ar];
+const catalogValues = (item: Catalog) => [...catalogNames(item), item.code];
+
+function matchIntakeCatalog(options: readonly Catalog[], text: string) {
+  return nearestPastedMatch(options, text, catalogValues, catalogNames, { partial: true });
+}
+
+function matchIntakeBranch(options: readonly Branch[], text: string) {
+  return nearestPastedMatch(
+    options.filter((item) => item.is_active),
+    text,
+    (item) => [item.name, item.code],
+    (item) => [item.name],
+    { partial: true },
+  );
+}
+
+function matchIntakeCaller(options: readonly Contact[], text: string) {
+  return nearestPastedMatch(
+    options.filter((item) => item.is_active),
+    text,
+    (item) => [item.full_name, item.email, item.phone_number],
+    (item) => [item.full_name],
+    { partial: true },
+  );
+}
+
 type TicketPayload = Record<string, unknown>;
+type TicketDraft = {
+  fields: Record<string, string>;
+  clientId: number | null;
+  productId?: number | null;
+  moduleId: number | null;
+  serviceId: number | null;
+  contractId: number | null;
+  origin: string;
+  caller: Contact | null;
+  followers: Assignee[];
+  assignee?: Assignee | null;
+  team?: SupportTeam | null;
+  categoryId: number | null;
+  branchId: number | null;
+  subject: string;
+  reusedFromTicket: SimilarTicket | null;
+  creationKey: string;
+};
+
+function readDraftStorage(key: string) {
+  try {
+    return sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeDraftStorage(key: string, value: string | null) {
+  try {
+    if (value === null) sessionStorage.removeItem(key);
+    else sessionStorage.setItem(key, value);
+  } catch {
+    // The ticket form remains usable when browser storage is unavailable.
+  }
+}
 type WorkAssignmentSource = {
   id: number;
   title: string;
@@ -207,6 +288,7 @@ function SearchableSelect({
   getOptionDisabled,
   onChange,
   margin,
+  startAdornment,
 }: {
   name: string;
   label: string;
@@ -221,6 +303,7 @@ function SearchableSelect({
   getOptionDisabled?: (option: SearchOption) => boolean;
   onChange?: (option: SearchOption | null) => void;
   margin?: "normal";
+  startAdornment?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const controlled = valueId !== undefined;
@@ -249,8 +332,9 @@ function SearchableSelect({
         getOptionDisabled={getOptionDisabled}
         isOptionEqualToValue={(option, value) => option.id === value.id}
         noOptionsText={t("createTicket.noMatchingResults")}
-        renderOption={(props, option) => (
+        renderOption={({ key, ...props }, option) => (
           <li
+            key={key}
             {...props}
             style={{ ...props.style, color: getOptionColor?.(option) }}
           >
@@ -260,6 +344,10 @@ function SearchableSelect({
         renderInput={(params) => (
           <TextField
             {...params}
+            InputProps={{
+              ...params.InputProps,
+              startAdornment: startAdornment ?? params.InputProps.startAdornment,
+            }}
             size="small"
             required={required}
             label={label}
@@ -281,11 +369,37 @@ function SearchableSelect({
 
 type CreateTicketCompletionMode = "close" | "new";
 
-export function CreateTicketPage({
-  onCreated,
-}: {
+type CreateTicketProps = {
   onCreated?: (mode: CreateTicketCompletionMode) => void;
-} = {}) {
+};
+
+export function CreateTicketPage(props: CreateTicketProps = {}) {
+  const { user } = useAuth();
+  const [searchParams] = useSearchParams();
+  const policy = useQuery({
+    queryKey: ["ticket-draft-settings"],
+    queryFn: async () => (await api.get<{ enabled: boolean }>("/system/ticket-draft-settings")).data,
+  });
+  if (policy.isLoading) return <CircularProgress size={24} />;
+  const draftScope = "mihub:ticket-draft:" + user?.id + ":";
+  const draftKey = draftScope + [searchParams.get("copy_from"), searchParams.get("work_assignment_id")].join(":");
+  return <CreateTicketForm
+    key={draftKey}
+    {...props}
+    draftKey={draftKey}
+    draftScope={draftScope}
+    rememberDraft={Boolean(user && policy.data?.enabled)}
+    draftDisabled={policy.data?.enabled === false}
+  />;
+}
+
+function CreateTicketForm({
+  onCreated,
+  draftKey,
+  draftScope,
+  rememberDraft,
+  draftDisabled,
+}: CreateTicketProps & { draftKey: string; draftScope: string; rememberDraft: boolean; draftDisabled: boolean }) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
   const navigate = useNavigate();
@@ -301,28 +415,34 @@ export function CreateTicketPage({
   const goBack = () => (returnTo ? navigate(returnTo) : navigate(-1));
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
-  const mobile = useMediaQuery((theme) => theme.breakpoints.down("md"));
-  const [additionalOpen, setAdditionalOpen] = useState(false);
+  const [initialDraft] = useState<TicketDraft | null>(() => {
+    if (!rememberDraft) return null;
+    try {
+      return JSON.parse(readDraftStorage(draftKey) ?? "null") as TicketDraft | null;
+    } catch {
+      return null;
+    }
+  });
+  const [fields, setFields] = useState<Record<string, string>>(initialDraft?.fields ?? {});
+  const completedCreationKey = useRef<string | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [selectedClientId, setSelectedClientId] = useState<number | null>(null);
-  const [productChoice, setSelectedProductId] = useState<number | null>();
-  const [selectedModuleId, setSelectedModuleId] = useState<number | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState<number | null>(initialDraft?.clientId ?? null);
+  const [productChoice, setSelectedProductId] = useState<number | null | undefined>(initialDraft?.productId);
+  const [selectedModuleId, setSelectedModuleId] = useState<number | null>(initialDraft?.moduleId ?? null);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(
-    null,
+    initialDraft?.serviceId ?? null,
   );
   const [selectedContractId, setSelectedContractId] = useState<number | null>(
-    null,
+    initialDraft?.contractId ?? null,
   );
-  const [ticketOrigin, setTicketOrigin] = useState(defaultTicketOrigin as typeof manualTicketOrigins[number]);
-  const [selectedCaller, setSelectedCaller] = useState<Contact | null>(null);
-  const [selectedFollowers, setSelectedFollowers] = useState<Assignee[]>([]);
-  const [selectedAssignee, setSelectedAssignee] = useState<Assignee | null>(
-    null,
-  );
-  const [selectedTeam, setSelectedTeam] = useState<Catalog | null>(null);
+  const [ticketOrigin, setTicketOrigin] = useState(originForCopiedTicket(initialDraft?.origin));
+  const [selectedCaller, setSelectedCaller] = useState<Contact | null>(initialDraft?.caller ?? null);
+  const [selectedFollowers, setSelectedFollowers] = useState<Assignee[]>(initialDraft?.followers ?? []);
+  const [assigneeOverride, setAssigneeOverride] = useState<Assignee | null | undefined>(initialDraft?.assignee);
+  const [teamOverride, setTeamOverride] = useState<SupportTeam | null | undefined>(initialDraft?.team);
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | null>(
-    null,
+    initialDraft?.categoryId ?? null,
   );
   const [newCallerOpen, setNewCallerOpen] = useState(false);
   const [callerSaving, setCallerSaving] = useState(false);
@@ -332,7 +452,7 @@ export function CreateTicketPage({
     useState<Contact | null>(null);
   const [branchOpen, setBranchOpen] = useState(false);
   const [branchError, setBranchError] = useState("");
-  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(null);
+  const [selectedBranchId, setSelectedBranchId] = useState<number | null>(initialDraft?.branchId ?? null);
   const [pendingInactiveTicket, setPendingInactiveTicket] =
     useState<TicketPayload | null>(null);
   const [pendingEntitlementTicket, setPendingEntitlementTicket] = useState<{
@@ -341,13 +461,20 @@ export function CreateTicketPage({
     message: string;
   } | null>(null);
   const approvalSubmissionKey = useRef(crypto.randomUUID());
-  const creationIdempotencyKey = useRef(crypto.randomUUID());
+  const creationIdempotencyKey = useRef(initialDraft?.creationKey ?? crypto.randomUUID());
   const completionMode = useRef<CreateTicketCompletionMode>("close");
   const [entitlementReason, setEntitlementReason] = useState("");
-  const [subject, setSubject] = useState("");
+  const [pendingPaste, setPendingPaste] = useState<PastedTicket | null>(null);
+  const [pasteResult, setPasteResult] = useState<PastedTicket | null>(null);
+  const [descriptionCleanup, setDescriptionCleanup] = useState<{ before: string; after: string } | null>(null);
+  const description = fields.description ?? "";
+  const canCleanDescription = useMemo(() => Boolean(parsePastedTicket(description)), [description]);
+  const [subject, setSubject] = useState(initialDraft?.subject ?? "");
   const [aiSuggestion, setAiSuggestion] = useState<IntakeAiSuggestion | null>(
     null,
   );
+  const ticketAi = useQuery(ticketAiStatus);
+  const aiEnabled = ticketAi.data?.enabled === true;
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [initialAttachments, setInitialAttachments] = useState<File[]>([]);
@@ -363,13 +490,50 @@ export function CreateTicketPage({
   const templateTriggered = !similarTicketMode && similaritySubject.length >= 3;
   const [pendingModuleId, setPendingModuleId] = useState<number | null>(null);
   const [reusedFromTicket, setReusedFromTicket] =
-    useState<SimilarTicket | null>(null);
-  const copiedTicketApplied = useRef(false);
-  const workAssignmentApplied = useRef(false);
+    useState<SimilarTicket | null>(initialDraft?.reusedFromTicket ?? null);
+  const copiedTicketApplied = useRef(Boolean(initialDraft));
+  const workAssignmentApplied = useRef(Boolean(initialDraft));
   const [copiedRequesterContactId, setCopiedRequesterContactId] = useState<
     number | null
   >(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const draft: TicketDraft = {
+    fields,
+    clientId: selectedClientId,
+    productId: productChoice,
+    moduleId: selectedModuleId,
+    serviceId: selectedServiceId,
+    contractId: selectedContractId,
+    origin: ticketOrigin,
+    caller: selectedCaller,
+    followers: selectedFollowers,
+    assignee: assigneeOverride,
+    team: teamOverride,
+    categoryId: selectedCategoryId,
+    branchId: selectedBranchId,
+    subject,
+    reusedFromTicket,
+    creationKey: creationIdempotencyKey.current,
+  };
+  useEffect(() => {
+    if (!rememberDraft || completedCreationKey.current === draft.creationKey) return;
+    const hasDraft = subject || selectedClientId || Object.keys(fields).length ||
+      ticketOrigin !== defaultTicketOrigin || assigneeOverride !== undefined ||
+      teamOverride !== undefined || selectedFollowers.length || selectedCategoryId;
+    if (hasDraft) writeDraftStorage(draftKey, JSON.stringify(draft));
+  });
+
+  useEffect(() => {
+    if (!draftDisabled) return;
+    try {
+      for (const key of Object.keys(sessionStorage)) {
+        if (key.startsWith(draftScope)) writeDraftStorage(key, null);
+      }
+    } catch {
+      // Storage may be blocked by the browser.
+    }
+  }, [draftDisabled, draftScope]);
+
   const formSettings = useQuery({
     queryKey: ["ticket-form-fields"],
     queryFn: async () =>
@@ -455,15 +619,34 @@ export function CreateTicketPage({
       deferredCallerSearch.length >= 2,
   });
   const assignees = useQuery({
+    queryKey: ["ticket-assignees", "ticket-create", "support"],
+    queryFn: ({ signal }) =>
+      getAllOptionPages<Assignee>("/ticket-assignees", signal, { support_only: true }),
+    enabled: hasPermission("ticket.assign.team") && isVisible("assigned_user_id"),
+  });
+  const assignmentSettings = useQuery({
+    queryKey: ["site-settings", "ticket-create-assignment"],
+    queryFn: async () =>
+      (await api.get<{ default_assignee_user_id: number | null }>("/system/site-settings")).data,
+    enabled: assignees.isSuccess && hasPermission("ticket.assign.team") && isVisible("assigned_user_id"),
+  });
+  const followers = useQuery({
     queryKey: ["ticket-assignees"],
     queryFn: ({ signal }) => getAllOptionPages<Assignee>("/ticket-assignees", signal),
-    enabled: hasPermission("ticket.assign.team"),
+    enabled: hasPermission("ticket.assign.team") && isVisible("follower_user_ids"),
   });
   const teams = useQuery({
     queryKey: ["support-teams"],
-    queryFn: async () => (await api.get<Catalog[]>("/support-teams")).data,
-    enabled: hasPermission("ticket.assign.team"),
+    queryFn: async () => (await api.get<SupportTeam[]>("/support-teams")).data,
+    enabled: hasPermission("ticket.assign.team") && isVisible("assigned_team"),
   });
+  const activeTeams = teams.data?.filter((team) => team.is_active) ?? [];
+  const supportTeam = activeTeams.find((team) => team.code.toUpperCase() === "SUPPORT") ?? null;
+  const selectedTeam = teamOverride === undefined ? supportTeam : teamOverride;
+  const defaultAssignee = selectedTeam && selectedTeam.id !== supportTeam?.id
+    ? null
+    : assignees.data?.find((item) => item.id === assignmentSettings.data?.default_assignee_user_id) ?? null;
+  const selectedAssignee = assigneeOverride === undefined ? defaultAssignee : assigneeOverride;
   const branches = useQuery({
     queryKey: ["branches", "ticket-create", selectedClientId],
     queryFn: async () =>
@@ -560,11 +743,12 @@ export function CreateTicketPage({
   });
   useEffect(
     () =>
-      setSelectedContractId(
-        contractCandidates.data?.length === 1
-          ? contractCandidates.data[0].contract_id
-          : null,
-      ),
+      setSelectedContractId((previous) => {
+        const candidates = contractCandidates.data;
+        if (!candidates) return previous;
+        if (candidates.length === 1) return candidates[0].contract_id;
+        return candidates.some((candidate) => candidate.contract_id === previous) ? previous : null;
+      }),
     [contractCandidates.data],
   );
   const similarTickets = useQuery({
@@ -621,10 +805,7 @@ export function CreateTicketPage({
   });
   useEffect(() => {
     if (!pendingModuleId || !modules.length || !formRef.current) return;
-    const field = formRef.current.elements.namedItem(
-      "product_module_id",
-    ) as HTMLSelectElement | null;
-    if (field) field.value = String(pendingModuleId);
+    setSelectedModuleId(modules.some((module) => module.id === pendingModuleId) ? pendingModuleId : null);
     setPendingModuleId(null);
   }, [modules, pendingModuleId]);
 
@@ -634,32 +815,26 @@ export function CreateTicketPage({
     const setValue = (
       name: string,
       value: string | number | boolean | null | undefined,
-    ) => {
-      const field = form.elements.namedItem(name) as
-        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
-      if (field)
-        field.value =
-          value === null || value === undefined ? "" : String(value);
-    };
+    ) => setFormValue(name, value ?? "");
     setValue("ticket_type_id", ticket.ticket_type_id);
-    setValue("client_id", ticket.client_id);
     setSelectedClientId(ticket.client_id);
     setValue("description", ticket.description);
     setValue("priority", ticket.priority);
     setValue("impact", ticket.impact);
     setValue("urgency", ticket.urgency);
-    setValue("category", ticket.category);
     setValue("affected_users", ticket.affected_users);
     setValue("patient_safety_flag", ticket.patient_safety_flag);
     setValue("security_incident_flag", ticket.security_incident_flag);
     setTicketOrigin(originForCopiedTicket(ticket.source_channel));
-    setValue("product_id", ticket.product_id);
     setSelectedProductId(ticket.product_id ?? null);
     setSelectedServiceId(ticket.service_id ?? null);
     setSelectedCategoryId(ticket.category_id ?? null);
     setSelectedBranchId(ticket.branch_id ?? null);
     setCopiedRequesterContactId(ticket.requester_contact_id ?? null);
+    setSelectedModuleId(null);
     setPendingModuleId(ticket.product_module_id ?? null);
+    setFormValue("subcategory_id", ticket.subcategory_id ?? "");
+    setFormValue("environment_id", ticket.environment_id ?? "");
     setReusedFromTicket(ticket);
   }
   function applyTicketTemplate(template: TicketTemplate) {
@@ -673,18 +848,153 @@ export function CreateTicketPage({
     setSelectedClientId(template.client_id ?? selectedClientId);
     setSubject(template.subject);
     if (template.assigned_team)
-      setSelectedTeam(
-        teams.data?.find((item) => item.name === template.assigned_team) ??
+      setTeamOverride(
+        activeTeams.find((item) => item.name === template.assigned_team) ??
           null,
       );
   }
 
-  function setFormValue(name: string, value: string | number | undefined) {
-    const field = formRef.current?.elements.namedItem(name) as
-      HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | null;
-    if (field && value !== undefined && value !== "")
-      field.value = String(value);
+  function setFormValue(name: string, value: string | number | boolean | undefined) {
+    if (value === undefined) return;
+    if (name === "description") setDescriptionCleanup(null);
+    setFields((current) => ({ ...current, [name]: String(value) }));
   }
+
+  function resetServiceEstimate() {
+    setFields((current) => {
+      const next = { ...current };
+      delete next.estimated_effort_minutes;
+      return next;
+    });
+  }
+
+  function selectTicketClient(clientId: number | null) {
+    setSelectedClientId(clientId);
+    setSelectedServiceId(null);
+    resetServiceEstimate();
+    setSelectedProductId(undefined);
+    setSelectedModuleId(null);
+    setSelectedContractId(null);
+    setSelectedCaller(null);
+    setSelectedBranchId(null);
+  }
+
+  function pasteTicketDetails(event: React.ClipboardEvent<HTMLDivElement>) {
+    const pasted = parsePastedTicket(event.clipboardData.getData("text/plain"));
+    if (!pasted) return;
+    setCopiedRequesterContactId(null);
+    setPendingModuleId(null);
+    if (pasted.subject) setSubject(pasted.subject);
+
+    const options = clients.data ?? [];
+    if (pasted.client) {
+      const match = matchPastedClient(options, pasted.client);
+      if (!match) {
+        selectTicketClient(null);
+        setPendingPaste(null);
+        setPasteResult({
+          client: pasted.client, branch: pasted.branch, caller: pasted.caller,
+          product: pasted.product, module: pasted.module,
+        });
+        return;
+      }
+      if (!pasted.branch) pasted.branch = match.branch;
+      if (match.client.id !== selectedClientId) selectTicketClient(match.client.id);
+    }
+    setPasteResult(null);
+    setPendingPaste(pasted);
+  }
+
+  const canPasteProduct = isVisible("product_id");
+  const canPasteModule = isVisible("product_module_id");
+  const canPasteBranch = isVisible("branch_id");
+  const canPasteCaller = isVisible("requester_contact_id");
+
+  useEffect(() => {
+    if (!pendingPaste) return;
+    const { product, module, branch, caller } = pendingPaste;
+    if (selectedClientId && (
+      ((product || module) && contractCatalog.isPending) ||
+      (branch && branches.isPending) ||
+      (caller && contacts.isPending)
+    )) return;
+
+    const unresolved: PastedTicket = {};
+    const catalog = contractCatalog.data;
+    let productId = selectedProductId;
+    if (product) {
+      const match = canPasteProduct
+        ? matchIntakeCatalog(catalog?.products ?? [], product)
+        : undefined;
+      productId = match?.id ?? null;
+      if (canPasteProduct) {
+        setSelectedProductId(productId);
+        setSelectedModuleId(null);
+        setSelectedContractId(null);
+      }
+      if (!match) unresolved.product = product;
+    }
+    if (module) {
+      const options = canPasteModule ? (catalog?.modules ?? []).filter((item) => item.product_id === productId) : [];
+      const match = matchIntakeCatalog(options, module);
+      if (canPasteModule) setSelectedModuleId(match?.id ?? null);
+      if (!match) unresolved.module = module;
+    }
+    if (branch) {
+      const match = canPasteBranch ? matchIntakeBranch(branches.data ?? [], branch) : undefined;
+      if (canPasteBranch) setSelectedBranchId(match?.id ?? null);
+      if (!match) unresolved.branch = branch;
+    }
+    if (caller) {
+      const match = canPasteCaller ? matchIntakeCaller(contacts.data ?? [], caller) : undefined;
+      if (canPasteCaller) setSelectedCaller(match ?? null);
+      if (!match) unresolved.caller = caller;
+    }
+    setPendingPaste(null);
+    setPasteResult(unresolved);
+  }, [
+    pendingPaste, selectedClientId, selectedProductId, canPasteProduct, canPasteModule, canPasteBranch,
+    canPasteCaller, contractCatalog.data, contractCatalog.isPending, branches.data, branches.isPending,
+    contacts.data, contacts.isPending,
+  ]);
+
+  function cleanDescription() {
+    const selectedBranchMatches = (value: string) =>
+      canPasteBranch && selectedBranchId != null &&
+      matchIntakeBranch(branches.data ?? [], value)?.id === selectedBranchId;
+
+    const cleaned = cleanPastedDescription(description, (field, value) => {
+      switch (field) {
+        case "client": {
+          const match = matchPastedClient(clients.data ?? [], value);
+          return match != null && match.client.id === selectedClientId &&
+            (!match.branch || selectedBranchMatches(match.branch));
+        }
+        case "subject":
+          return value === subject.trim();
+        case "product":
+          return canPasteProduct && selectedProductId != null &&
+            matchIntakeCatalog(contractCatalog.data?.products ?? [], value)?.id === selectedProductId;
+        case "module":
+          return canPasteModule && selectedModuleId != null &&
+            matchIntakeCatalog(modules, value)?.id === selectedModuleId;
+        case "branch":
+          return selectedBranchMatches(value);
+        case "caller":
+          return canPasteCaller && selectedCaller != null &&
+            matchIntakeCaller(contacts.data ?? [], value)?.id === selectedCaller.id;
+      }
+    });
+    if (cleaned === description) return;
+    setFormValue("description", cleaned);
+    setDescriptionCleanup({ before: description, after: cleaned });
+  }
+
+  const textField = (name: string, fallback: string | number = "") => ({
+    value: fields[name] ?? fallback,
+    onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      setFormValue(name, event.target.value),
+  });
 
   useEffect(() => {
     const assignment = workAssignment.data;
@@ -728,7 +1038,6 @@ export function CreateTicketPage({
     setFormValue("urgency", suggestion.urgency.toUpperCase());
     if (suggestion.product_id) {
       setSelectedProductId(suggestion.product_id);
-      setFormValue("product_id", suggestion.product_id);
       setPendingModuleId(suggestion.product_module_id ?? null);
     }
   }
@@ -803,6 +1112,8 @@ export function CreateTicketPage({
             },
           )
         : await api.post("/tickets", ticketPayload);
+      completedCreationKey.current = creationIdempotencyKey.current;
+      writeDraftStorage(draftKey, null);
       if (reusedFromTicket && hasPermission("ticket.relate")) {
         try {
           await api.post(`/tickets/${response.data.id}/relations`, {
@@ -830,7 +1141,10 @@ export function CreateTicketPage({
         formRef.current?.reset();
         setTicketOrigin(defaultTicketOrigin);
         setError("");
-        setAdditionalOpen(false);
+        setFields({});
+        setDescriptionCleanup(null);
+        setPendingPaste(null);
+        setPasteResult(null);
         setSelectedClientId(null);
         setSelectedProductId(undefined);
         setSelectedModuleId(null);
@@ -838,8 +1152,8 @@ export function CreateTicketPage({
         setSelectedContractId(null);
         setSelectedCaller(null);
         setSelectedFollowers([]);
-        setSelectedAssignee(null);
-        setSelectedTeam(null);
+        setAssigneeOverride(undefined);
+        setTeamOverride(undefined);
         setSelectedCategoryId(null);
         setSelectedBranchId(null);
         setSubject("");
@@ -876,7 +1190,7 @@ export function CreateTicketPage({
         });
         return;
       }
-      navigate(returnTo ?? "/tickets", {
+      navigate(returnTo ?? ticketsPath, {
         replace: true,
         state: {
           ticketCreated: true,
@@ -911,12 +1225,17 @@ export function CreateTicketPage({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pendingPaste) return;
     if (
       isVisible("requester_contact_id") &&
       isRequired("requester_contact_id") &&
       !selectedCaller
     ) {
       setError(t("createTicket.selectCallerError"));
+      return;
+    }
+    if (isVisible("assigned_user_id") && isRequired("assigned_user_id") && !selectedAssignee) {
+      setError(t("createTicket.selectEngineerError"));
       return;
     }
     if ((contractCandidates.data?.length ?? 0) > 1 && !selectedContractId) {
@@ -1043,13 +1362,6 @@ export function CreateTicketPage({
         ref={formRef}
         component="form"
         onSubmit={submit}
-        onInvalid={(event) => {
-          if (
-            mobile &&
-            (event.target as HTMLElement).closest("[data-additional-fields]")
-          )
-            setAdditionalOpen(true);
-        }}
         elevation={0}
         sx={{
           p: { xs: 1.5, md: 2 },
@@ -1105,6 +1417,7 @@ export function CreateTicketPage({
               color="inherit"
               disabled={
                 saving ||
+                Boolean(pendingPaste) ||
                 !clients.data?.length ||
                 formSettings.isLoading ||
                 Boolean(workAssignmentId && !workAssignment.data)
@@ -1181,7 +1494,7 @@ export function CreateTicketPage({
         <Box
           sx={{
             display: "grid",
-            gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1fr) 340px" },
+            gridTemplateColumns: "minmax(0, 1fr)",
             gap: 2,
             alignItems: "start",
           }}
@@ -1201,9 +1514,10 @@ export function CreateTicketPage({
                 key={defaultTicketTypeId ?? "ticket-type-default"}
                 required
                 name="ticket_type_id"
+                valueId={fields.ticket_type_id === undefined ? defaultTicketTypeId ?? null : Number(fields.ticket_type_id) || null}
+                onChange={(item) => setFormValue("ticket_type_id", item?.id ?? "")}
                 label={t("createTicket.ticketType")}
                 options={(types.data ?? []).filter((type) => type.code !== "CHANGE_REQUEST")}
-                defaultValueId={defaultTicketTypeId}
               />
               <SearchableSelect
                 required
@@ -1219,13 +1533,8 @@ export function CreateTicketPage({
                   (raw as Client).is_active ? undefined : "#d32f2f"
                 }
                 onChange={(raw) => {
-                  setSelectedClientId(raw?.id ?? null);
-                  setSelectedServiceId(null);
-                  setSelectedProductId(undefined);
-                  setSelectedModuleId(null);
-                  setSelectedContractId(null);
-                  setSelectedCaller(null);
-                  setSelectedBranchId(null);
+                  setPendingPaste(null);
+                  selectTicketClient(raw?.id ?? null);
                 }}
               />
               <TextField
@@ -1351,56 +1660,110 @@ export function CreateTicketPage({
             <TextField
               required
               name="description"
+              {...textField("description")}
+              onPaste={pasteTicketDetails}
               label={t("createTicket.description")}
               fullWidth
               multiline
               rows={4}
               margin="dense"
               inputProps={{ minLength: 10 }}
+              slotProps={{
+                input: {
+                  endAdornment: canCleanDescription && !pendingPaste ? (
+                    <InputAdornment position="end" sx={{ alignSelf: "flex-start", height: "auto" }}>
+                      <Tooltip title={t("createTicket.cleanDescription")}>
+                        <IconButton
+                          type="button"
+                          size="small"
+                          aria-label={t("createTicket.cleanDescription")}
+                          onClick={cleanDescription}
+                        >
+                          <CleaningServicesOutlined fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </InputAdornment>
+                  ) : undefined,
+                },
+              }}
             />
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              gap={1}
-              alignItems={{ sm: "center" }}
-              sx={{ mb: 1 }}
-            >
-              <Button
-                variant="outlined"
-                onClick={analyzeWithLocalAi}
-                disabled={aiLoading}
+            {descriptionCleanup && descriptionCleanup.after === description && (
+              <Alert
+                severity="info"
+                sx={{ mb: 1 }}
+                action={
+                  <Button
+                    type="button"
+                    size="small"
+                    onClick={() => setFormValue("description", descriptionCleanup.before)}
+                  >
+                    {t("createTicket.undoDescriptionCleanup")}
+                  </Button>
+                }
               >
-                {aiLoading
-                  ? "Analyzing with local AI…"
-                  : "Improve and classify with local AI"}
-              </Button>
-              <Typography variant="caption" color="text.secondary">
-                Suggestions are applied to the form for your review; nothing is
-                saved automatically.
-              </Typography>
-            </Stack>
-            {aiError && (
-              <Alert severity="error" sx={{ mb: 1 }}>
-                {aiError}
+                {t("createTicket.descriptionCleaned")}
               </Alert>
             )}
-            {aiSuggestion &&
-              (aiSuggestion.missing_information.length > 0 ||
-                aiSuggestion.suggested_actions.length > 0) && (
-                <Alert severity="info" sx={{ mb: 1 }}>
-                  {aiSuggestion.missing_information.length > 0 && (
-                    <Typography variant="body2">
-                      <strong>Missing information:</strong>{" "}
-                      {aiSuggestion.missing_information.join(" · ")}
-                    </Typography>
+            {pasteResult && (
+              <Alert
+                severity={Object.keys(pasteResult).length ? "warning" : "info"}
+                sx={{ mb: 1 }}
+                onClose={() => setPasteResult(null)}
+              >
+                {Object.keys(pasteResult).length
+                  ? t("createTicket.pastedDetailsUnmatched", {
+                      values: Object.values(pasteResult).filter(Boolean).join(" · "),
+                    })
+                  : t("createTicket.pastedDetailsFilled")}
+              </Alert>
+            )}
+            {aiEnabled && (
+              <>
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  gap={1}
+                  alignItems={{ sm: "center" }}
+                  sx={{ mb: 1 }}
+                >
+                  <Button
+                    variant="outlined"
+                    onClick={analyzeWithLocalAi}
+                    disabled={aiLoading}
+                  >
+                    {aiLoading
+                      ? "Analyzing with local AI…"
+                      : "Improve and classify with local AI"}
+                  </Button>
+                  <Typography variant="caption" color="text.secondary">
+                    Suggestions are applied to the form for your review; nothing is
+                    saved automatically.
+                  </Typography>
+                </Stack>
+                {aiError && (
+                  <Alert severity="error" sx={{ mb: 1 }}>
+                    {aiError}
+                  </Alert>
+                )}
+                {aiSuggestion &&
+                  (aiSuggestion.missing_information.length > 0 ||
+                    aiSuggestion.suggested_actions.length > 0) && (
+                    <Alert severity="info" sx={{ mb: 1 }}>
+                      {aiSuggestion.missing_information.length > 0 && (
+                        <Typography variant="body2">
+                          <strong>Missing information:</strong>{" "}
+                          {aiSuggestion.missing_information.join(" · ")}
+                        </Typography>
+                      )}
+                      {aiSuggestion.suggested_actions.length > 0 && (
+                        <Typography variant="body2">
+                          <strong>Suggested checks:</strong>{" "}
+                          {aiSuggestion.suggested_actions.join(" · ")}
+                        </Typography>
+                      )}
+                    </Alert>
                   )}
-                  {aiSuggestion.suggested_actions.length > 0 && (
-                    <Typography variant="body2">
-                      <strong>Suggested checks:</strong>{" "}
-                      {aiSuggestion.suggested_actions.join(" · ")}
-                    </Typography>
-                  )}
-                </Alert>
-              )}
+              </>
+            )}
 
             {(isVisible("product_id") || isVisible("product_module_id")) && (
               <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={1}>
@@ -1416,6 +1779,7 @@ export function CreateTicketPage({
                     }
                     disabled={!selectedClientId || contractCatalog.isLoading}
                     onChange={(item) => {
+                      setPendingPaste(null);
                       setSelectedProductId(item?.id ?? null);
                       setSelectedModuleId(null);
                       setSelectedContractId(null);
@@ -1427,13 +1791,17 @@ export function CreateTicketPage({
                     key={`${selectedClientId ?? "no-client"}-${selectedProductId ?? "no-product"}`}
                     required={isRequired("product_module_id")}
                     name="product_module_id"
+                    valueId={selectedModuleId}
                     label={t("createTicket.contractModule")}
                     options={modules}
                     getLabel={(item) =>
                       `${getLocalizedName(item, language)} — ${t(item.covered ? "createTicket.included" : "createTicket.notIncluded")}`
                     }
                     disabled={!selectedProductId}
-                    onChange={(item) => setSelectedModuleId(item?.id ?? null)}
+                    onChange={(item) => {
+                      setPendingPaste(null);
+                      setSelectedModuleId(item?.id ?? null);
+                    }}
                   />
                 )}
               </Stack>
@@ -1442,30 +1810,6 @@ export function CreateTicketPage({
               configuredProductId > 0 && !defaultProductId && (
                 <Alert severity="info" sx={{ mt: 1 }}>{t("createTicket.defaultProductUnavailable")}</Alert>
               )}
-            {(isVisible("category_id") || isVisible("subcategory_id")) && (
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
-                {isVisible("category_id") && (
-                  <SearchableSelect
-                    required={isRequired("category_id")}
-                    name="category_id"
-                    label={t("createTicket.category")}
-                    options={categories.data ?? []}
-                    valueId={selectedCategoryId}
-                    onChange={(item) => setSelectedCategoryId(item?.id ?? null)}
-                  />
-                )}
-                {isVisible("subcategory_id") && (
-                  <SearchableSelect
-                    key={selectedCategoryId ?? "no-category"}
-                    required={isRequired("subcategory_id")}
-                    name="subcategory_id"
-                    label={t("createTicket.subcategory")}
-                    options={subcategories.data ?? []}
-                    disabled={!selectedCategoryId}
-                  />
-                )}
-              </Stack>
-            )}
             {(isVisible("service_id") || isVisible("environment_id")) && (
               <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
                 {isVisible("service_id") && (
@@ -1480,13 +1824,18 @@ export function CreateTicketPage({
                       `${getLocalizedName(item, language)} — ${t(item.covered ? "createTicket.included" : "createTicket.notIncluded")}`
                     }
                     disabled={!selectedClientId || contractCatalog.isLoading}
-                    onChange={(item) => setSelectedServiceId(item?.id ?? null)}
+                    onChange={(item) => {
+                      setSelectedServiceId(item?.id ?? null);
+                      resetServiceEstimate();
+                    }}
                   />
                 )}
                 {isVisible("environment_id") && (
                   <SearchableSelect
                     required={isRequired("environment_id")}
                     name="environment_id"
+                    valueId={Number(fields.environment_id) || null}
+                    onChange={(item) => setFormValue("environment_id", item?.id ?? "")}
                     label={t("createTicket.environment")}
                     options={environments.data ?? []}
                   />
@@ -1497,9 +1846,9 @@ export function CreateTicketPage({
               <TextField
                 key={String(selectedServiceId) + ":" + (serviceEstimate ?? "")}
                 name="estimated_effort_minutes"
+                {...textField("estimated_effort_minutes", serviceEstimate ?? "")}
                 label="Estimated effort (minutes)"
                 type="number"
-                defaultValue={serviceEstimate ?? ""}
                 inputProps={{ min: 1, max: 525600, step: 1 }}
                 margin="normal"
                 fullWidth
@@ -1544,149 +1893,12 @@ export function CreateTicketPage({
                   {t("createTicket.noContract")}
                 </Alert>
               )}
-            <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
-              <TextField
-                select
-                required
-                name="impact"
-                label={t("createTicket.impact")}
-                fullWidth
-                defaultValue="MEDIUM"
-              >
-                {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
-                  <MenuItem key={item} value={item}>
-                    {t(`createTicket.${item.toLowerCase()}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
-              <TextField
-                select
-                required
-                name="urgency"
-                label={t("createTicket.urgency")}
-                fullWidth
-                defaultValue="MEDIUM"
-              >
-                {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
-                  <MenuItem key={item} value={item}>
-                    {t(`createTicket.${item.toLowerCase()}`)}
-                  </MenuItem>
-                ))}
-              </TextField>
-              {isVisible("priority") && (
-                <TextField
-                  select
-                  name="priority"
-                  label={t("createTicket.priority")}
-                  fullWidth
-                  defaultValue="P3"
-                >
-                  <MenuItem value="P1">
-                    P1 — {t("createTicket.critical")}
-                  </MenuItem>
-                  <MenuItem value="P2">P2 — {t("createTicket.high")}</MenuItem>
-                  <MenuItem value="P3">
-                    P3 — {t("createTicket.medium")}
-                  </MenuItem>
-                  <MenuItem value="P4">P4 — {t("createTicket.low")}</MenuItem>
-                </TextField>
-              )}
-            </Stack>
-            {isVisible("affected_users") && (
-              <TextField
-                required={isRequired("affected_users")}
-                name="affected_users"
-                label={t("createTicket.affectedUsers")}
-                fullWidth
-                margin="normal"
-              />
-            )}
-            {isVisible("first_occurred_at") && (
-              <TextField
-                required={isRequired("first_occurred_at")}
-                type="datetime-local"
-                name="first_occurred_at"
-                label={t("createTicket.firstOccurred")}
-                fullWidth
-                margin="normal"
-                slotProps={{ inputLabel: { shrink: true } }}
-              />
-            )}
-            {(isVisible("patient_safety_flag") ||
-              isVisible("security_incident_flag")) && (
-              <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={1}>
-                {isVisible("patient_safety_flag") && (
-                  <TextField
-                    select
-                    name="patient_safety_flag"
-                    label={t("createTicket.patientSafety")}
-                    fullWidth
-                    defaultValue="false"
-                  >
-                    <MenuItem value="false">{t("createTicket.no")}</MenuItem>
-                    <MenuItem value="true">{t("createTicket.yes")}</MenuItem>
-                  </TextField>
-                )}
-                {isVisible("security_incident_flag") && (
-                  <TextField
-                    select
-                    name="security_incident_flag"
-                    label={t("createTicket.securityIncident")}
-                    fullWidth
-                    defaultValue="false"
-                  >
-                    <MenuItem value="false">{t("createTicket.no")}</MenuItem>
-                    <MenuItem value="true">{t("createTicket.yes")}</MenuItem>
-                  </TextField>
-                )}
-              </Stack>
-            )}
           </Paper>
 
-          {mobile && additionalOpen && (
-            <Box
-              aria-hidden
-              onClick={() => setAdditionalOpen(false)}
-              sx={{
-                position: "fixed",
-                inset: 0,
-                bgcolor: "rgba(15,23,42,.48)",
-                zIndex: 1299,
-              }}
-            />
-          )}
-          <Paper
-            data-additional-fields
-            variant="outlined"
-            sx={{
-              p: { xs: 2, md: 1.75 },
-              position: { xs: "fixed", md: "sticky" },
-              insetInline: { xs: 8, md: "auto" },
-              bottom: { xs: 72, md: "auto" },
-              top: { xs: 72, md: 80 },
-              zIndex: { xs: 1300, md: "auto" },
-              overflowY: { xs: "auto", md: "visible" },
-              transform: {
-                xs: additionalOpen
-                  ? "translateY(0)"
-                  : "translateY(calc(100% + 96px))",
-                md: "none",
-              },
-              transition: "transform .22s ease",
-              boxShadow: { xs: 12, md: 0 },
-              borderRadius: { xs: 3, md: 1 },
-            }}
-          >
-            <Stack direction="row" alignItems="center">
-              <Typography variant="h6" sx={{ flexGrow: 1 }}>
-                {t("createTicket.additionalInformation")}
-              </Typography>
-              {mobile && (
-                <Button onClick={() => setAdditionalOpen(false)}>
-                  {t("common.close", { defaultValue: "Close" })}
-                </Button>
-              )}
-            </Stack>
+          <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 } }}>
+            <Typography variant="h6">
+              {t("createTicket.additionalInformation")}
+            </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
               {t("createTicket.additionalSubtitle")}
             </Typography>
@@ -1698,7 +1910,10 @@ export function CreateTicketPage({
                     contacts.data?.filter((contact) => contact.is_active) ?? []
                   }
                   value={selectedCaller}
-                  onChange={(_, caller) => setSelectedCaller(caller)}
+                  onChange={(_, caller) => {
+                    setPendingPaste(null);
+                    setSelectedCaller(caller);
+                  }}
                   getOptionLabel={(caller) =>
                     `${caller.full_name}${caller.phone_number ? ` — ${caller.phone_number}` : ""}`
                   }
@@ -1709,6 +1924,26 @@ export function CreateTicketPage({
                   renderInput={(params) => (
                     <TextField
                       {...params}
+                      InputProps={{
+                        ...params.InputProps,
+                        startAdornment: (hasPermission("contact.manage") || hasPermission("contact.link_existing")) && (
+                          <IconButton
+                            aria-label={t("createTicket.addCaller")}
+                            title={t("createTicket.addCaller")}
+                            size="small"
+                            disabled={!selectedClientId}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => {
+                              setCallerError("");
+                              setExistingCallerSearch("");
+                              setSelectedExistingCaller(null);
+                              setNewCallerOpen(true);
+                            }}
+                          >
+                            <Add fontSize="small" />
+                          </IconButton>
+                        ),
+                      }}
                       required={isRequired("requester_contact_id")}
                       label={t("createTicket.caller")}
                       placeholder={t("createTicket.callerPlaceholder")}
@@ -1718,20 +1953,6 @@ export function CreateTicketPage({
                   filterOptions={filterCallerOptions}
                   noOptionsText={t("createTicket.callerSearchNoOptions")}
                 />
-                {(hasPermission("contact.manage") ||
-                  hasPermission("contact.link_existing")) && (
-                  <Button
-                    size="small"
-                    sx={{ mt: 1 }}
-                    disabled={!selectedClientId}
-                    onClick={() => {
-                      setCallerError("");
-                      setNewCallerOpen(true);
-                    }}
-                  >
-                    {t("createTicket.addCaller")}
-                  </Button>
-                )}
                 {selectedCaller && (
                   <Paper
                     variant="outlined"
@@ -1773,30 +1994,35 @@ export function CreateTicketPage({
               </>
             )}
             {isVisible("branch_id") && (
-              <>
-                <SearchableSelect
-                  required={isRequired("branch_id")}
-                  name="branch_id"
-                  label={t("createTicket.branchSite")}
-                  options={
-                    branches.data?.filter((item) => item.is_active) ?? []
-                  }
-                  valueId={selectedBranchId}
-                  onChange={(item) => setSelectedBranchId(item?.id ?? null)}
-                  disabled={!selectedClientId}
-                  emptyLabel={t("createTicket.clientWide")}
-                  margin="normal"
-                />
-                {hasPermission("client.manage") && (
-                  <Button
+              <SearchableSelect
+                required={isRequired("branch_id")}
+                name="branch_id"
+                label={t("createTicket.branchSite")}
+                options={branches.data?.filter((item) => item.is_active) ?? []}
+                valueId={selectedBranchId}
+                onChange={(item) => {
+                  setPendingPaste(null);
+                  setSelectedBranchId(item?.id ?? null);
+                }}
+                disabled={!selectedClientId}
+                emptyLabel={t("createTicket.clientWide")}
+                margin="normal"
+                startAdornment={(hasPermission("client.manage") || hasPermission("client.branch.create")) ? (
+                  <IconButton
+                    aria-label={t("createTicket.createBranchForClient")}
+                    title={t("createTicket.createBranchForClient")}
                     size="small"
                     disabled={!selectedClientId}
-                    onClick={() => setBranchOpen(true)}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      setBranchError("");
+                      setBranchOpen(true);
+                    }}
                   >
-                    {t("createTicket.createBranchForClient")}
-                  </Button>
-                )}
-              </>
+                    <Add fontSize="small" />
+                  </IconButton>
+                ) : undefined}
+              />
             )}
             {isVisible("assigned_team") && (
               <>
@@ -1807,9 +2033,11 @@ export function CreateTicketPage({
                 />
                 <Autocomplete
                   fullWidth
-                  options={teams.data ?? []}
+                  options={activeTeams}
                   value={selectedTeam}
-                  onChange={(_, item) => setSelectedTeam(item)}
+                  onChange={(_, item) => setTeamOverride(item)}
+                  onOpen={makeRoomBelowAssignmentField}
+                  slotProps={assignmentListSlotProps}
                   getOptionLabel={(item) => item.name}
                   isOptionEqualToValue={(option, value) =>
                     option.id === value.id
@@ -1840,10 +2068,11 @@ export function CreateTicketPage({
                   fullWidth
                   options={assignees.data ?? []}
                   value={selectedAssignee}
-                  onChange={(_, item) => setSelectedAssignee(item)}
-                  getOptionLabel={(item) =>
-                    `${item.full_name} — ${item.job_title ?? item.department ?? item.username}`
-                  }
+                  onChange={(_, item) => setAssigneeOverride(item)}
+                  onOpen={makeRoomBelowAssignmentField}
+                  slotProps={assignmentListSlotProps}
+                  getOptionLabel={(item) => item.full_name}
+                  getOptionKey={(item) => item.id}
                   isOptionEqualToValue={(option, value) =>
                     option.id === value.id
                   }
@@ -1852,10 +2081,14 @@ export function CreateTicketPage({
                     <TextField
                       {...params}
                       label={t("createTicket.assignEngineer")}
+                      slotProps={{
+                        inputLabel: { ...params.InputLabelProps, required: isRequired("assigned_user_id") },
+                        htmlInput: { ...params.inputProps, "aria-required": isRequired("assigned_user_id") },
+                      }}
                       margin="normal"
                       placeholder={t("createTicket.searchEngineers")}
                       helperText={
-                        !selectedAssignee
+                        !selectedAssignee && !isRequired("assigned_user_id")
                           ? t("createTicket.leaveUnassigned")
                           : undefined
                       }
@@ -1874,7 +2107,7 @@ export function CreateTicketPage({
             )}
             {isVisible("follower_user_ids") && (
               <MobileMultiAutocomplete
-                options={assignees.data ?? []}
+                options={followers.data ?? []}
                 value={selectedFollowers}
                 onChange={(_, value) => setSelectedFollowers(value)}
                 getOptionLabel={(item) =>
@@ -1890,6 +2123,137 @@ export function CreateTicketPage({
                   />
                 )}
               />
+            )}
+          </Paper>
+
+          <Paper variant="outlined" sx={{ p: { xs: 1.5, md: 2 } }}>
+            {(isVisible("category_id") || isVisible("subcategory_id")) && (
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2}>
+                {isVisible("category_id") && (
+                  <SearchableSelect
+                    required={isRequired("category_id")}
+                    name="category_id"
+                    label={t("createTicket.category")}
+                    options={categories.data ?? []}
+                    valueId={selectedCategoryId}
+                    onChange={(item) => {
+                      setSelectedCategoryId(item?.id ?? null);
+                      setFormValue("subcategory_id", "");
+                    }}
+                  />
+                )}
+                {isVisible("subcategory_id") && (
+                  <SearchableSelect
+                    key={selectedCategoryId ?? "no-category"}
+                    required={isRequired("subcategory_id")}
+                    name="subcategory_id"
+                    valueId={Number(fields.subcategory_id) || null}
+                    onChange={(item) => setFormValue("subcategory_id", item?.id ?? "")}
+                    label={t("createTicket.subcategory")}
+                    options={subcategories.data ?? []}
+                    disabled={!selectedCategoryId}
+                  />
+                )}
+              </Stack>
+            )}
+            <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={2}>
+              <TextField
+                select
+                required
+                name="impact"
+                {...textField("impact", "MEDIUM")}
+                label={t("createTicket.impact")}
+                fullWidth
+              >
+                {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
+                  <MenuItem key={item} value={item}>
+                    {t(`createTicket.${item.toLowerCase()}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <TextField
+                select
+                required
+                name="urgency"
+                {...textField("urgency", "MEDIUM")}
+                label={t("createTicket.urgency")}
+                fullWidth
+              >
+                {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((item) => (
+                  <MenuItem key={item} value={item}>
+                    {t(`createTicket.${item.toLowerCase()}`)}
+                  </MenuItem>
+                ))}
+              </TextField>
+              {isVisible("priority") && (
+                <TextField
+                  select
+                  name="priority"
+                  {...textField("priority", "P3")}
+                  label={t("createTicket.priority")}
+                  fullWidth
+                >
+                  <MenuItem value="P1">
+                    P1 — {t("createTicket.critical")}
+                  </MenuItem>
+                  <MenuItem value="P2">P2 — {t("createTicket.high")}</MenuItem>
+                  <MenuItem value="P3">
+                    P3 — {t("createTicket.medium")}
+                  </MenuItem>
+                  <MenuItem value="P4">P4 — {t("createTicket.low")}</MenuItem>
+                </TextField>
+              )}
+            </Stack>
+            {isVisible("affected_users") && (
+              <TextField
+                required={isRequired("affected_users")}
+                name="affected_users"
+                {...textField("affected_users")}
+                label={t("createTicket.affectedUsers")}
+                fullWidth
+                margin="normal"
+              />
+            )}
+            {isVisible("first_occurred_at") && (
+              <TextField
+                required={isRequired("first_occurred_at")}
+                type="datetime-local"
+                name="first_occurred_at"
+                {...textField("first_occurred_at")}
+                label={t("createTicket.firstOccurred")}
+                fullWidth
+                margin="normal"
+                slotProps={{ inputLabel: { shrink: true } }}
+              />
+            )}
+            {(isVisible("patient_safety_flag") ||
+              isVisible("security_incident_flag")) && (
+              <Stack direction={{ xs: "column", md: "row" }} spacing={2} mt={1}>
+                {isVisible("patient_safety_flag") && (
+                  <TextField
+                    select
+                    name="patient_safety_flag"
+                {...textField("patient_safety_flag", "false")}
+                    label={t("createTicket.patientSafety")}
+                    fullWidth
+                  >
+                    <MenuItem value="false">{t("createTicket.no")}</MenuItem>
+                    <MenuItem value="true">{t("createTicket.yes")}</MenuItem>
+                  </TextField>
+                )}
+                {isVisible("security_incident_flag") && (
+                  <TextField
+                    select
+                    name="security_incident_flag"
+                {...textField("security_incident_flag", "false")}
+                    label={t("createTicket.securityIncident")}
+                    fullWidth
+                  >
+                    <MenuItem value="false">{t("createTicket.no")}</MenuItem>
+                    <MenuItem value="true">{t("createTicket.yes")}</MenuItem>
+                  </TextField>
+                )}
+              </Stack>
             )}
           </Paper>
         </Box>
@@ -1921,7 +2285,7 @@ export function CreateTicketPage({
             insetInline: { xs: 0, md: "auto" },
             bottom: 0,
             // Keep the frozen actions above form content, but below MUI menus,
-            // dialogs, and the mobile additional-information drawer.
+            // and dialogs.
             zIndex: { xs: 1200, md: 10 },
             bgcolor: "background.paper",
             borderTop: 1,
@@ -1931,17 +2295,12 @@ export function CreateTicketPage({
           }}
         >
           <Button onClick={goBack}>{t("createTicket.cancel")}</Button>
-          {mobile && (
-            <Button variant="outlined" onClick={() => setAdditionalOpen(true)}>
-              {t("createTicket.additionalInformation")}
-            </Button>
-          )}
           {!workAssignmentId && (
             <Button
               type="submit"
               variant="outlined"
               disabled={
-                saving || !clients.data?.length || formSettings.isLoading
+                saving || Boolean(pendingPaste) || !clients.data?.length || formSettings.isLoading
               }
               onClick={() => {
                 completionMode.current = "new";
@@ -1957,6 +2316,7 @@ export function CreateTicketPage({
             variant="contained"
             disabled={
               saving ||
+              Boolean(pendingPaste) ||
               !clients.data?.length ||
               formSettings.isLoading ||
               Boolean(workAssignmentId && !workAssignment.data)

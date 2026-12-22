@@ -8,11 +8,11 @@ import {
 } from "react";
 import {
   api,
+  clearSessionEndState,
   clearStoredTokens,
-  consumeReturnPath,
-  consumeSessionEndReason,
   expireSessionByPolicy,
   persistTokens,
+  recordSessionEnd,
   restoreAccessToken,
   storedRefreshToken,
   storedSessionExpiry,
@@ -177,6 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     });
     persistTokens(data);
     const response = await api.get<User>("/auth/me");
+    clearSessionEndState();
     clearAccountScopedClientState();
     setUser(response.data);
     setPermissions(response.data.permissions);
@@ -199,9 +200,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       void api
         .post("/auth/logout", { refresh_token: refreshToken })
         .catch(() => undefined);
+    recordSessionEnd("manual_logout");
     clearStoredTokens();
-    consumeReturnPath();
-    consumeSessionEndReason();
     clearAccountScopedClientState();
     setUser(null);
     setPermissions([]);

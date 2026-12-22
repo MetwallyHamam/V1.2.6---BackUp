@@ -1,0 +1,5 @@
+# Deployment and operations
+
+IIS templates contain rewrite and backend process configuration. Repository tooling includes release builders, manual SQL files and rehearsal scripts. Deployments should pair the frontend artifact, backend executable, runtime configuration and expected schema head. Release files are historical evidence. Inspect production process identity, paths, restart policy, observability and certificate/proxy configuration only under approved operational access.
+
+[Backup service](../../backend/app/modules/configuration/service.py) uses SQL Server checksums and backup verification. Test application files and attachments together when measuring recovery. Scheduler continuity needs explicit recycle and overlap scenarios. Keep componentwise rollback and measure recovery before approving migration changes. [IIS runbook](../../docs/IIS_RELEASE_PROCESS.md) [MIH-006](15_TECHNICAL_DEBT_REGISTER.md#mih-006) [MIH-010](15_TECHNICAL_DEBT_REGISTER.md#mih-010) [MIH-011](15_TECHNICAL_DEBT_REGISTER.md#mih-011)

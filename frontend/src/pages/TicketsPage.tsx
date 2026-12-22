@@ -1,3 +1,4 @@
+import { canChangeTicketStatus, childTicketUnavailableKey } from "../utils/ticketActionAvailability";
 import { manualTicketOrigins, portalTicketOrigin } from "../utils/ticketOrigins";
 import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
@@ -32,6 +33,7 @@ import {
   Alert,
   Box,
   Button,
+  Avatar,
   Checkbox,
   Chip,
   CircularProgress,
@@ -51,11 +53,13 @@ import {
   MenuItem,
   Paper,
   Select,
+  Snackbar,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
+  TableSortLabel,
   TableRow,
   Tab,
   Tabs,
@@ -66,7 +70,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
@@ -74,6 +78,7 @@ import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { SemanticLink } from "../components/SemanticLink";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { TicketShareDialog } from "../components/TicketShareDialog";
+import { AddChildTicketDialog } from "../components/AddChildTicketDialog";
 import { useAuth } from "../auth/AuthContext";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { PreTicketsPage } from "./PreTicketsPage";
@@ -110,6 +115,7 @@ type Ticket = {
   uat_release_version?: string;
   ticket_type_id: number;
   branch_id?: number;
+  branch_name?: string | null;
   requester_contact_id?: number;
   requester_name?: string;
   requester_phone_number?: string;
@@ -125,13 +131,17 @@ type Ticket = {
     pauses_sla: boolean;
   }>;
   contract_id?: number;
+  contract_name?: string | null;
+  contract_number?: string | null;
   entitlement_status?: string;
   entitlement_approval_rejected?: boolean;
   assigned_user_id?: number;
   assigned_user_name?: string | null;
+  assigned_user_profile_picture_url?: string | null;
   is_shared_assignment?: boolean;
   assigned_team?: string;
   escalation_assignee_user_id?: number;
+  escalation_parent_ticket_id?: number | null;
   product_id?: number;
   product_module_id?: number;
   environment_id?: number;
@@ -186,6 +196,7 @@ type Catalog = {
   is_default_resolution_service?: boolean;
 };
 type RootCause = Catalog & {
+  is_default?: boolean;
   requires_resolution_outcome: boolean;
   requires_permanent_fix: boolean;
 };
@@ -242,8 +253,7 @@ type GridPreference = {
   column_widths: Record<string, number>;
   density: "COMPACT" | "STANDARD";
   page_size: 25 | 50 | 100;
-  sort_by:
-    "updated_at" | "created_at" | "resolved_at" | "priority" | "ticket_number";
+  sort_by: string;
   sort_direction: "asc" | "desc";
   group_by: string;
   default_view_mode: TicketViewMode;
@@ -327,6 +337,17 @@ export function resolveTicketListColumns(
 }
 export const ticketResolutionPath = (ticketId: number) =>
   `/tickets/${ticketId}?action=resolve`;
+export function useTicketWorkflowTransitions(ticket?: Pick<Ticket, "id" | "version">) {
+  return useQuery({
+    queryKey: ["ticket-allowed-transitions", String(ticket?.id), ticket?.version],
+    queryFn: async ({ signal }) =>
+      (await api.get<Catalog[]>(`/tickets/${ticket?.id}/allowed-transitions`, { signal })).data,
+    enabled: Boolean(ticket),
+    retry: false,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+}
 export const ticketCardTransitionMode = (statusCode: string) =>
   statusCode === "RESOLVED" ||
   statusCode === "CLOSED" ||
@@ -355,9 +376,10 @@ export const ticketCardRequiresResolution = (
   targetStatus: string,
   currentStatus: string,
   resolutionDetailsRequiredOnClose = false,
+  closeOnResolve = false,
 ) =>
   resolutionDetailsRequiredOnClose
-    ? targetStatus === "CLOSED"
+    ? targetStatus === "CLOSED" || (targetStatus === "RESOLVED" && closeOnResolve)
     : targetStatus === "RESOLVED" ||
       (targetStatus === "CLOSED" &&
         !["RESOLVED", "CLIENT_CONFIRMATION"].includes(currentStatus));
@@ -437,6 +459,31 @@ type BoardSettings = {
   swimlane: "" | "priority" | "assigned_engineer" | "client";
   cardOrder: number[];
 };
+type TicketListPosition = {
+  locationKey: string;
+  ticketId: number;
+  page: number;
+  pageSize: number;
+  cursors: { scope: string; pages: string[] };
+  sortBy: string;
+  sortDirection: "asc" | "desc";
+  viewMode: TicketViewMode;
+  groupBy: string;
+  selectedGroupValues: string[];
+  boardSettings: BoardSettings;
+  activeSavedViewId: number | null;
+  selectedIds: number[];
+};
+
+function readTicketListPosition(key: string, locationKey: string): TicketListPosition | null {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "null") as TicketListPosition | null;
+    return saved?.locationKey === locationKey ? saved : null;
+  } catch {
+    return null;
+  }
+}
+
 const defaultBoardSettings: BoardSettings = {
   density: "STANDARD",
   fields: ["client", "assigned_engineer", "priority", "status", "updated_at"],
@@ -927,6 +974,7 @@ export function TicketsPage() {
         ? t("ticketsList.minutes", { count: minutes })
         : t("ticketsList.hours", { count: Math.round(minutes / 6) / 10 });
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const { hasPermission, user, refreshPermissions } = useAuth();
   const canViewPreTickets =
@@ -946,11 +994,9 @@ export function TicketsPage() {
   }, [urlParams]);
   const ticketListSearch = searchParams.toString();
   const ticketListReturnTo = `/tickets${ticketListSearch ? `?${ticketListSearch}` : ""}`;
-  const ticketLinkState = { returnTo: ticketListReturnTo };
-  const openTicket = (ticketId: number, action?: string) =>
-    navigate(`/tickets/${ticketId}${action ? `?action=${action}` : ""}`, {
-      state: ticketLinkState,
-    });
+  const listPositionKey = `ticket-list-position:${user?.id ?? "anonymous"}`;
+  const [returnPosition] = useState(() => readTicketListPosition(listPositionKey, location.key));
+  const ticketLinkState = { returnTo: ticketListReturnTo, backToTicketList: true };
   const [filters, setFilters] = useState<Filters>(() => {
     const initial = filtersFromSearchParams(searchParams, true);
     return searchParams.get("tab") === "escalations" && hasPermission("ticket.view.department")
@@ -962,7 +1008,7 @@ export function TicketsPage() {
   const requestedSavedViewIdRef = useRef(
     Number(searchParams.get("saved_view_id") || 0),
   );
-  const appliedRequestedViewRef = useRef<number | null>(null);
+  const appliedRequestedViewRef = useRef<number | null>(returnPosition ? requestedSavedViewIdRef.current : null);
   const [visibleFilterKeys, setVisibleFilterKeys] = useState<string[]>(() =>
     Array.from(
       new Set([
@@ -981,7 +1027,7 @@ export function TicketsPage() {
   const [saveOpen, setSaveOpen] = useState(false);
   const [editingViewId, setEditingViewId] = useState<number | null>(null);
   const [activeSavedViewId, setActiveSavedViewId] = useState<number | null>(
-    null,
+    returnPosition?.activeSavedViewId ?? null,
   );
   const [viewName, setViewName] = useState("");
   const [makeDefault, setMakeDefault] = useState(false);
@@ -991,18 +1037,18 @@ export function TicketsPage() {
   >("PRIVATE");
   const [viewTeamId, setViewTeamId] = useState("");
   const [defaultApplied, setDefaultApplied] = useState(
-    () => searchParams.toString().length > 0,
+    () => Boolean(returnPosition) || searchParams.toString().length > 0,
   );
   const [layoutApplied, setLayoutApplied] = useState(false);
   const [ticketQueryReady, setTicketQueryReady] = useState(false);
-  const [page, setPage] = useState(0);
-  const [pageSize, setPageSize] = useState(25);
-  const [ticketCursors, setTicketCursors] = useState<{ scope: string; pages: string[] }>({ scope: "", pages: [] });
-  const [sortBy, setSortBy] = useState("updated_at");
-  const [sortDirection, setSortDirection] = useState<"asc" | "desc">("desc");
-  const [groupBy, setGroupBy] = useState("");
-  const [viewMode, setViewMode] = useState<TicketViewMode>("GRID");
-  const [selectedGroupValues, setSelectedGroupValues] = useState<string[]>([]);
+  const [page, setPage] = useState(returnPosition?.page ?? 0);
+  const [pageSize, setPageSize] = useState(returnPosition?.pageSize ?? 25);
+  const [ticketCursors, setTicketCursors] = useState(returnPosition?.cursors ?? { scope: "", pages: [] as string[] });
+  const [sortBy, setSortBy] = useState(returnPosition?.sortBy ?? "updated_at");
+  const [sortDirection, setSortDirection] = useState<"asc" | "desc">(returnPosition?.sortDirection ?? "desc");
+  const [groupBy, setGroupBy] = useState(returnPosition?.groupBy ?? "");
+  const [viewMode, setViewMode] = useState<TicketViewMode>(returnPosition?.viewMode ?? "GRID");
+  const [selectedGroupValues, setSelectedGroupValues] = useState<string[]>(returnPosition?.selectedGroupValues ?? []);
   const [layoutDirty, setLayoutDirty] = useState(false);
   const [density, setDensity] = useState<"COMPACT" | "STANDARD">("COMPACT");
   const [selectedDateType, setDateType] = useState<DateType>("created");
@@ -1015,13 +1061,41 @@ export function TicketsPage() {
   const [groupPickerOpen, setGroupPickerOpen] = useState(false);
   const [boardSettingsOpen, setBoardSettingsOpen] = useState(false);
   const [boardSettings, setBoardSettings] =
-    useState<BoardSettings>(defaultBoardSettings);
+    useState<BoardSettings>(returnPosition?.boardSettings ?? defaultBoardSettings);
   const [previewTicket, setPreviewTicket] = useState<Ticket | null>(null);
   const [boardMessage, setBoardMessage] = useState("");
   const [draggedLaneKey, setDraggedLaneKey] = useState<string | null>(null);
   const [visibleColumns, setVisibleColumns] =
     useState<string[]>(defaultColumns);
-  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectedIds, setSelectedIds] = useState<number[]>(returnPosition?.selectedIds ?? []);
+  const rememberTicketPosition = (ticketId: number) => {
+    const position: TicketListPosition = {
+      locationKey: location.key,
+      ticketId,
+      page,
+      pageSize,
+      cursors: ticketCursors,
+      sortBy,
+      sortDirection,
+      viewMode,
+      groupBy,
+      selectedGroupValues,
+      boardSettings,
+      activeSavedViewId,
+      selectedIds,
+    };
+    try {
+      sessionStorage.setItem(listPositionKey, JSON.stringify(position));
+    } catch {
+      // History navigation still works when session storage is unavailable.
+    }
+  };
+  const openTicket = (ticketId: number, action?: string) => {
+    rememberTicketPosition(ticketId);
+    navigate(`/tickets/${ticketId}${action ? `?action=${action}` : ""}`, {
+      state: ticketLinkState,
+    });
+  };
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkTeam, setBulkTeam] = useState("");
   const [bulkUser, setBulkUser] = useState("");
@@ -1053,6 +1127,8 @@ export function TicketsPage() {
   const [pendingTicket, setPendingTicket] = useState<Ticket | null>(null);
   const [rejectionReason, setRejectionReason] = useState<string | null>(null);
   const [shareTicket, setShareTicket] = useState<Ticket | null>(null);
+  const [childTicketParent, setChildTicketParent] = useState<Ticket | null>(null);
+  const [childTicketCreated, setChildTicketCreated] = useState(false);
   const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{
     ticket: Ticket;
@@ -1061,6 +1137,9 @@ export function TicketsPage() {
   } | null>(null);
   const [otherActionsAnchor, setOtherActionsAnchor] =
     useState<HTMLElement | null>(null);
+  const [workflowAnchor, setWorkflowAnchor] = useState<HTMLElement | null>(null);
+  const workflowTicket = workflowAnchor ? rowMenu?.ticket : undefined;
+  const workflowTransitions = useTicketWorkflowTransitions(workflowTicket);
   const assistantPreferences = useQuery({
     queryKey: ["support-assistant-preferences"],
     queryFn: async () =>
@@ -1447,6 +1526,7 @@ export function TicketsPage() {
     // Without URL filters, the default saved view is restored asynchronously.
     // Wait for it so the provisional Today range never flashes incorrect rows.
     enabled: ticketQueryReady && !preTicketsTab && !reportsTab,
+    staleTime: returnPosition ? 30_000 : undefined,
     refetchInterval: effectiveViewMode === "CARDS" ? 15_000 : false,
   });
   const statuses = useQuery({
@@ -1648,12 +1728,17 @@ export function TicketsPage() {
         (status) => status.id === cardTransitionTicket.status_id,
       )?.code ?? "")
     : "";
+  const canCardCloseAfterResolve = Boolean(
+    cardTransitionTicket && bulkStatus === "RESOLVED" && hasPermission("ticket.close"),
+  );
+  const cardWillCloseAfterResolve = canCardCloseAfterResolve && cardCloseAfterResolve;
   const cardRequiresResolution = Boolean(
     cardTransitionTicket &&
     ticketCardRequiresResolution(
       bulkStatus,
       cardCurrentStatus,
       resolutionDetailsRequiredOnClose,
+      cardWillCloseAfterResolve,
     ),
   );
   useEffect(() => {
@@ -1756,19 +1841,21 @@ export function TicketsPage() {
         ),
       );
     setDensity(preference.density);
-    setPageSize(preference.page_size);
-    setSortBy(preference.sort_by);
-    setSortDirection(preference.sort_direction);
-    setGroupBy(preference.group_by);
     setColumnWidths(preference.column_widths ?? {});
-    setViewMode(preference.default_view_mode ?? "GRID");
-    setSelectedGroupValues(preference.selected_group_values ?? []);
-    setBoardSettings({
-      ...defaultBoardSettings,
-      ...(preference.board_settings ?? {}),
-    });
+    if (!returnPosition) {
+      setPageSize(preference.page_size);
+      setSortBy(preference.sort_by);
+      setSortDirection(preference.sort_direction);
+      setGroupBy(preference.group_by);
+      setViewMode(preference.default_view_mode ?? "GRID");
+      setSelectedGroupValues(preference.selected_group_values ?? []);
+      setBoardSettings({
+        ...defaultBoardSettings,
+        ...(preference.board_settings ?? {}),
+      });
+    }
     setLayoutApplied(true);
-  }, [gridPreference.data, gridPreference.isError, layoutApplied]);
+  }, [gridPreference.data, gridPreference.isError, layoutApplied, returnPosition]);
 
   const persistGridLayout = (defaultViewMode?: TicketViewMode) =>
     saveGridPreference.mutate({
@@ -1841,10 +1928,26 @@ export function TicketsPage() {
     };
   }, [user?.id]);
 
+  const restoredTicketRef = useRef(false);
+  useEffect(() => {
+    if (!returnPosition || !ticketQueryReady || !tickets.data || restoredTicketRef.current) return;
+    const frame = window.requestAnimationFrame(() => {
+      const rows = document.querySelectorAll<HTMLElement>(
+        `[data-ticket-list-item="${returnPosition.ticketId}"]`,
+      );
+      const row = Array.from(rows).find((item) => item.getClientRects().length > 0);
+      if (!row) return;
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+      row.querySelector("a")?.focus({ preventScroll: true });
+      restoredTicketRef.current = true;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [returnPosition, ticketQueryReady, tickets.data]);
+
   useEffect(() => {
     if (defaultApplied) return;
     if (!layoutApplied) return;
-    if (savedViews.isError) {
+    if (!user?.default_saved_view_id || savedViews.isError) {
       setDefaultApplied(true);
       return;
     }
@@ -2192,8 +2295,8 @@ export function TicketsPage() {
           create_knowledge_article:
             cardRequiresResolution && cardCreateKnowledge,
           close_after_resolve:
-            cardRequiresResolution &&
-            (bulkStatus === "CLOSED" || cardCloseAfterResolve),
+            requestStatus === "RESOLVED" &&
+            (bulkStatus === "CLOSED" || cardWillCloseAfterResolve),
           pending_owner_user_id: bulkStatus.startsWith("PENDING_")
             ? Number(bulkPendingOwner || user?.id)
             : null,
@@ -2262,7 +2365,7 @@ export function TicketsPage() {
       api.post(`/tickets/${ticket.id}/transition`, {
         to_status_code: statusCode,
         reason:
-          statusCode === "RESOLVED" ? null : "Moved from ticket card board",
+          statusCode === "RESOLVED" ? null : "Status changed from Tickets",
         version: ticket.version,
       }),
     onMutate: async ({ ticket, statusCode }) => {
@@ -2278,7 +2381,7 @@ export function TicketsPage() {
         queryClient.setQueriesData<{ items: Ticket[]; total: number }>(
           { queryKey: ["tickets"] },
           (current) =>
-            current
+            current && Array.isArray(current.items)
               ? {
                   ...current,
                   items: current.items.map((item) =>
@@ -2291,10 +2394,12 @@ export function TicketsPage() {
         );
       return { snapshots };
     },
-    onError: (_error, _variables, context) =>
+    onError: (error, _variables, context) => {
       context?.snapshots.forEach(([key, data]) =>
         queryClient.setQueryData(key, data),
-      ),
+      );
+      setBoardMessage(apiErrorMessage(error, t("ticketsList.statusChangeFailed")));
+    },
     onSettled: async () =>
       queryClient.invalidateQueries({ queryKey: ["tickets"] }),
   });
@@ -2422,6 +2527,9 @@ export function TicketsPage() {
         selectedIds.includes(ticket.id) &&
         ticketWorkBlocked(ticket),
     ) ?? false;
+  const selectionIncludesUnownedTickets = selectedIds.some((ticketId) =>
+    !tickets.data?.items.some((ticket) => ticket.id === ticketId && ticket.assigned_user_id === user?.id),
+  );
   const selectedApproval = pendingTicket
     ? approvals.data?.find((item) => item.ticket_id === pendingTicket.id)
     : undefined;
@@ -2892,6 +3000,7 @@ export function TicketsPage() {
             <SemanticLink
               to={`/tickets/${ticket.id}`}
               state={ticketLinkState}
+              onClick={() => rememberTicketPosition(ticket.id)}
               fontWeight={800}
               sx={{
                 whiteSpace: "nowrap",
@@ -2944,7 +3053,7 @@ export function TicketsPage() {
           </Button>
         );
       case "branch":
-        return catalogName(branches.data, ticket.branch_id);
+        return ticket.branch_name ?? branches.data?.find((branch) => branch.id === ticket.branch_id)?.name ?? "—";
       case "requester":
       case "contact":
         return ticket.requester_contact_id ? (
@@ -2997,13 +3106,27 @@ export function TicketsPage() {
           "—"
         );
       case "contract":
-        return ticket.contract_id ? `#${ticket.contract_id}` : "—";
-      case "assigned_engineer":
+        return [ticket.contract_name, ticket.contract_number].filter(Boolean).join(" · ") || "—";
+      case "assigned_engineer": {
         if (ticket.is_shared_assignment) return t("ticketsList.unassigned");
+        const name = ticket.assigned_user_name?.trim() ||
+          assignees.data?.find((item) => item.id === ticket.assigned_user_id)?.full_name;
+        if (!name) return "—";
+        const initials = name.split(/\s+/).slice(0, 2)
+          .map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
         return (
-          assignees.data?.find((item) => item.id === ticket.assigned_user_id)
-            ?.full_name ?? "—"
+          <Stack direction="row" alignItems="center" gap={1}>
+            <Avatar
+              src={ticket.assigned_user_profile_picture_url || undefined}
+              aria-hidden="true"
+              sx={{ width: 26, height: 26, fontSize: "0.7rem" }}
+            >
+              {initials}
+            </Avatar>
+            <span>{name}</span>
+          </Stack>
         );
+      }
       case "escalation_engineer":
         return (
           assignees.data?.find(
@@ -3257,6 +3380,75 @@ export function TicketsPage() {
       (leftIndex < 0 ? 9999 : leftIndex) - (rightIndex < 0 ? 9999 : rightIndex)
     );
   });
+  function applyTicketWorkflow(
+    ticket: Ticket,
+    targetStatusCode: string,
+    targetStatusId: number,
+    lane?: (typeof cardGroups)[number],
+  ) {
+    if (ticketNeedsApprovalAttention(ticket)) {
+      setPendingTicket(ticket);
+      return;
+    }
+    const choosePending = targetStatusCode === "PENDING";
+    const currentStatus = statuses.data?.find((item) => item.id === ticket.status_id)?.code;
+    if (choosePending && isPendingStatusCode(currentStatus)) return;
+    const pendingStatus = choosePending
+      ? statuses.data?.find((item) => item.code === "PENDING_CLIENT")
+      : undefined;
+    const statusCode = choosePending ? (pendingStatus?.code ?? "PENDING_CLIENT") : targetStatusCode;
+    if (!ticketCardNeedsStatusMove(statusCode, pendingStatus?.id ?? targetStatusId, ticket)) return;
+
+    const transitionMode = ticketCardDropMode(statusCode, ticket, resolutionDetailsRequiredOnClose);
+    const canMove = transitionMode === "self-assignment"
+      ? hasPermission("ticket.assign.self")
+      : canChangeTicketStatus(ticket, user?.id, hasPermission, statusCode);
+    if (!canMove) {
+      setBoardMessage(t("ticketsList.statusChangeFailed"));
+      return;
+    }
+    if (lane) {
+      const limit = boardSettings.laneLimits[String(lane.key)] || 0;
+      if (limit > 0 && lane.tickets.length >= limit && !lane.tickets.some((item) => item.id === ticket.id)) {
+        setBoardMessage(t("ticketsList.laneLimitReached", { name: lane.label, count: limit }));
+        return;
+      }
+    }
+
+    setBoardMessage("");
+    if (transitionMode === "self-assignment") {
+      claimTicket.mutate({ ticket });
+      return;
+    }
+    if (transitionMode === "direct") {
+      moveTicketToStatus.mutate({ ticket, statusCode });
+      return;
+    }
+
+    bulkStatusChange.reset();
+    setCardTransitionTicket(ticket);
+    setBulkStatus(statusCode);
+    setChoosePendingStatus(choosePending);
+    setBulkReason("");
+    setBulkPendingOwner(String(user?.id ?? ""));
+    setBulkPendingFollowUp(
+      statusCode.startsWith("PENDING_")
+        ? new Date(Date.now() + 24 * 60 * 60_000).toISOString().slice(0, 16)
+        : "",
+    );
+    setBulkPendingParty(statusCode === "PENDING_CLIENT" ? "CUSTOMER" : "MILLENSYS");
+    setCardResolutionServiceIds(null);
+    setCardResolutionAttachments([]);
+    setCardKnowledgeSearch(ticket.subject);
+    setCardKnowledgeError("");
+    setCardRootCauseIds(null);
+    setCardResolutionOutcomeId("");
+    setCardPermanentFixStatus("PLANNED");
+    setCardPermanentFixSummary("");
+    setCardCreateKnowledge(false);
+    setCardCloseAfterResolve(user?.auto_close_on_resolve ?? true);
+    setStatusOpen(true);
+  }
   const orderedTickets = (items: Ticket[]) =>
     [...items].sort((left, right) => {
       const leftIndex = boardSettings.cardOrder.indexOf(left.id);
@@ -3380,6 +3572,14 @@ export function TicketsPage() {
     rowMenu.ticket.assigned_user_id !== user?.id &&
     (rowMenu.ticket.assigned_user_id == null || rowMenu.ticket.is_shared_assignment) &&
     hasPermission("ticket.assign.self");
+
+  const menuTicket = rowMenu?.ticket;
+  const workflowStatuses = workflowTransitions.data?.filter((status) =>
+    canChangeTicketStatus(workflowTicket, user?.id, hasPermission, status.code),
+  ) ?? [];
+  const menuStatusCode = statuses.data?.find((status) => status.id === menuTicket?.status_id)?.code;
+  const childTicketReason = childTicketUnavailableKey(menuTicket, menuStatusCode, hasPermission, trashTab);
+  const childTicketUnavailable = childTicketReason ? t(childTicketReason) : undefined;
 
   return (
     <Paper
@@ -4486,7 +4686,8 @@ export function TicketsPage() {
                     <Button
                       size="small"
                       variant="outlined"
-                      disabled={selectedHasPendingApproval}
+                      disabled={selectedHasPendingApproval || selectionIncludesUnownedTickets}
+                      title={selectionIncludesUnownedTickets ? t("ticketDetail.onlyAssignedChangeStatus") : undefined}
                       onClick={() => {
                         setBulkReason("");
                         setChoosePendingStatus(false);
@@ -4526,18 +4727,9 @@ export function TicketsPage() {
                     setPage(0);
                   }}
                 >
-                  <MenuItem value="updated_at">
-                    {t("ticketsList.updated")}
-                  </MenuItem>
-                  <MenuItem value="created_at">
-                    {t("ticketsList.created")}
-                  </MenuItem>
-                  <MenuItem value="priority">
-                    {t("ticketsList.fields.priority")}
-                  </MenuItem>
-                  <MenuItem value="ticket_number">
-                    {t("ticketsList.fields.ticket_number")}
-                  </MenuItem>
+                  {availableColumns.map(([column, label]) => (
+                    <MenuItem key={column} value={column}>{columnLabel(column, label)}</MenuItem>
+                  ))}
                 </TextField>
                 <TextField
                   select
@@ -4930,111 +5122,8 @@ export function TicketsPage() {
                           const ticket = displayedTickets.find(
                             (item) => item.id === droppedId,
                           );
-                          const isUnifiedPendingLane =
-                            String(group.statusCode) === "PENDING";
-                          const currentStatusCode = statuses.data?.find(
-                            (item) => item.id === ticket?.status_id,
-                          )?.code;
-                          const pendingDefaultStatus = statuses.data?.find(
-                            (item) => item.code === "PENDING_CLIENT",
-                          );
-                          const statusCode = isUnifiedPendingLane
-                            ? (pendingDefaultStatus?.code ?? "PENDING_CLIENT")
-                            : String(group.statusCode);
-                          const targetStatusId = isUnifiedPendingLane
-                            ? (pendingDefaultStatus?.id ?? ticket?.status_id ?? 0)
-                            : Number(group.key);
-                          if (ticket && ticketNeedsApprovalAttention(ticket)) {
-                            setPendingTicket(ticket);
-                            setDraggedTicketId(null);
-                            return;
-                          }
-                          if (
-                            ticket &&
-                            !(
-                              isUnifiedPendingLane &&
-                              isPendingStatusCode(currentStatusCode)
-                            ) &&
-                            ticketCardNeedsStatusMove(
-                              statusCode,
-                              targetStatusId,
-                              ticket,
-                            )
-                          ) {
-                            const canMoveToLane =
-                              statusCode === "IN_PROGRESS"
-                                ? hasPermission("ticket.start.progress")
-                                : statusCode === "ASSIGNED" &&
-                                    (ticket?.is_shared_assignment ||
-                                      !ticket?.assigned_user_id)
-                                  ? hasPermission("ticket.assign.self")
-                                  : hasPermission("ticket.change.status");
-                            if (!canMoveToLane) {
-                              setBoardMessage(
-                                t("ticketsList.statusChangeFailed", {
-                                  defaultValue:
-                                    "You do not have permission to move this ticket to that lane.",
-                                }),
-                              );
-                              setDraggedTicketId(null);
-                              return;
-                            }
-                            const limit =
-                              boardSettings.laneLimits[String(group.key)] || 0;
-                            if (limit > 0 && group.tickets.length >= limit) {
-                              setBoardMessage(
-                                t("ticketsList.laneLimitReached", {
-                                  name: group.label,
-                                  count: limit,
-                                  defaultValue: `${group.label} has reached its limit of ${limit}.`,
-                                }),
-                              );
-                              setDraggedTicketId(null);
-                              return;
-                            }
-                            const transitionMode = ticketCardDropMode(
-                              statusCode,
-                              ticket,
-                              resolutionDetailsRequiredOnClose,
-                            );
-                            if (transitionMode === "self-assignment") {
-                              claimTicket.mutate({ ticket });
-                              setDraggedTicketId(null);
-                              return;
-                            }
-                            if (transitionMode === "status-dialog") {
-                              setCardTransitionTicket(ticket);
-                              setBulkStatus(statusCode);
-                              setChoosePendingStatus(isUnifiedPendingLane);
-                              setBulkReason("");
-                              setBulkPendingOwner(String(user?.id ?? ""));
-                              setBulkPendingFollowUp(
-                                statusCode.startsWith("PENDING_")
-                                  ? new Date(Date.now() + 24 * 60 * 60_000)
-                                      .toISOString()
-                                      .slice(0, 16)
-                                  : "",
-                              );
-                              setBulkPendingParty(
-                                statusCode === "PENDING_CLIENT"
-                                  ? "CUSTOMER"
-                                  : "MILLENSYS",
-                              );
-                              setCardResolutionServiceIds(null);
-                              setCardResolutionAttachments([]);
-                              setCardKnowledgeSearch(ticket.subject);
-                              setCardKnowledgeError("");
-                              setCardRootCauseIds(null);
-                              setCardResolutionOutcomeId("");
-                              setCardPermanentFixStatus("PLANNED");
-                              setCardPermanentFixSummary("");
-                              setCardCreateKnowledge(false);
-                              setCardCloseAfterResolve(
-                                Boolean(user?.auto_close_on_resolve),
-                              );
-                              setStatusOpen(true);
-                            } else
-                              moveTicketToStatus.mutate({ ticket, statusCode });
+                          if (ticket) {
+                            applyTicketWorkflow(ticket, String(group.statusCode), Number(group.key), group);
                           }
                           setDraggedTicketId(null);
                         }}
@@ -5227,6 +5316,7 @@ export function TicketsPage() {
                                     )}
                                   <Paper
                                     data-ticket-card
+                                    data-ticket-list-item={ticket.id}
                                     draggable={
                                       groupBy === "status" &&
                                       (hasPermission("ticket.change.status") ||
@@ -5381,6 +5471,8 @@ export function TicketsPage() {
                                               event.preventDefault();
                                               event.stopPropagation();
                                               setPendingTicket(ticket);
+                                            } else {
+                                              rememberTicketPosition(ticket.id);
                                             }
                                           }}
                                           fontWeight={900}
@@ -5633,6 +5725,7 @@ export function TicketsPage() {
                 {displayedTickets.map((ticket) => (
                   <Paper
                     key={`mobile-${ticket.id}`}
+                    data-ticket-list-item={ticket.id}
                     variant="outlined"
                     onClick={(event) => {
                       if (!(event.target as HTMLElement).closest("a,button,input"))
@@ -5663,6 +5756,7 @@ export function TicketsPage() {
                         <SemanticLink
                           to={`/tickets/${ticket.id}`}
                           state={ticketLinkState}
+                          onClick={() => rememberTicketPosition(ticket.id)}
                           underline="hover"
                           fontWeight={800}
                           dir="ltr"
@@ -5737,9 +5831,11 @@ export function TicketsPage() {
                   maxWidth: "100%",
                   overflowX: "auto",
                   overscrollBehaviorInline: "contain",
+                  maxHeight: "max(12rem, calc(100dvh - 15rem))",
                 }}
               >
                 <Table
+                  stickyHeader
                   size="small"
                   sx={{
                     display: "table",
@@ -5785,12 +5881,6 @@ export function TicketsPage() {
                         />
                       </TableCell>
                       {listColumns.map((column) => {
-                        const sortable = [
-                          "updated_at",
-                          "created_at",
-                          "priority",
-                          "ticket_number",
-                        ].includes(column);
                         return (
                           <TableCell
                             key={column}
@@ -5818,25 +5908,9 @@ export function TicketsPage() {
                               setLayoutDirty(true);
                               setDraggedColumn(null);
                             }}
-                            onClick={() => {
-                              if (!sortable) return;
-                              if (sortBy === column)
-                                setSortDirection((current) =>
-                                  current === "asc" ? "desc" : "asc",
-                                );
-                              else {
-                                setSortBy(column);
-                                setSortDirection("asc");
-                              }
-                              setPage(0);
-                            }}
+                            sortDirection={sortBy === column ? sortDirection : false}
                             sx={{
                               whiteSpace: "nowrap",
-                              cursor: dedicatedListTab
-                                ? sortable
-                                  ? "pointer"
-                                  : "default"
-                                : "grab",
                               fontWeight: 800,
                               position: "relative",
                               width: dedicatedListTab
@@ -5854,17 +5928,18 @@ export function TicketsPage() {
                                 : columnWidths[column],
                             }}
                           >
-                            {columnLabel(
-                              column,
-                              availableColumns.find(
-                                ([key]) => key === column,
-                              )?.[1] ?? column,
-                            )}
-                            {sortBy === column
-                              ? sortDirection === "asc"
-                                ? " ↑"
-                                : " ↓"
-                              : ""}
+                            <TableSortLabel
+                              active={sortBy === column}
+                              direction={sortBy === column ? sortDirection : "asc"}
+                              onClick={() => {
+                                setSortDirection(sortBy === column && sortDirection === "asc" ? "desc" : "asc");
+                                setSortBy(column);
+                                setLayoutDirty(true);
+                                setPage(0);
+                              }}
+                            >
+                              {columnLabel(column, availableColumns.find(([key]) => key === column)?.[1] ?? column)}
+                            </TableSortLabel>
                             {!dedicatedListTab && <Box
                               role="separator"
                               aria-orientation="vertical"
@@ -5943,6 +6018,7 @@ export function TicketsPage() {
                         <TableRow
                           hover
                           key={ticket.id}
+                          data-ticket-list-item={ticket.id}
                           sx={ticketRowStyle(ticket)}
                           onAuxClick={(event) => {
                             if (
@@ -6138,10 +6214,27 @@ export function TicketsPage() {
           )}
         </>
       )}
+      {childTicketParent && user && (
+        <AddChildTicketDialog
+          parent={childTicketParent}
+          currentUserId={user.id}
+          onClose={() => setChildTicketParent(null)}
+          onCreated={() => {
+            setChildTicketParent(null);
+            setChildTicketCreated(true);
+          }}
+        />
+      )}
+      <Snackbar open={childTicketCreated} autoHideDuration={5000} onClose={() => setChildTicketCreated(false)}>
+        <Alert severity="success" onClose={() => setChildTicketCreated(false)}>
+          {t("ticketsList.childTicketCreated")}
+        </Alert>
+      </Snackbar>
       <Menu
         open={Boolean(rowMenu)}
         onClose={() => {
           setOtherActionsAnchor(null);
+          setWorkflowAnchor(null);
           setRowMenu(null);
         }}
         anchorReference="anchorPosition"
@@ -6174,6 +6267,38 @@ export function TicketsPage() {
           },
         }}
       >
+        {rowMenu && !trashTab &&
+          (hasPermission("ticket.change.status") || hasPermission("ticket.start.progress")) && (
+            <MenuItem
+              aria-haspopup="menu"
+              aria-expanded={Boolean(workflowAnchor)}
+              disabled={ticketWorkBlocked(rowMenu.ticket) || !canChangeTicketStatus(rowMenu.ticket, user?.id, hasPermission)}
+              onClick={(event) => {
+                setOtherActionsAnchor(null);
+                setWorkflowAnchor(event.currentTarget);
+              }}
+            >
+              <Box component="span" sx={{ flexGrow: 1 }}>{t("ticketsList.workflowMenu")}</Box>
+              <ArrowForwardIos sx={{ fontSize: 14, ml: 2 }} />
+            </MenuItem>
+          )}
+        {rowMenu && (
+          <MenuItem
+            disabled={Boolean(childTicketUnavailable)}
+            onClick={() => {
+              setChildTicketCreated(false);
+              setChildTicketParent(rowMenu.ticket);
+              setRowMenu(null);
+            }}
+          >
+            <Stack>
+              <Typography component="span">{t("ticketsList.addChildTicket")}</Typography>
+              {childTicketUnavailable && (
+                <Typography component="span" variant="caption">{childTicketUnavailable}</Typography>
+              )}
+            </Stack>
+          </MenuItem>
+        )}
         {rowMenu && canClaimMenuTicket && (
             <MenuItem
               disabled={claimTicket.isPending}
@@ -6185,7 +6310,7 @@ export function TicketsPage() {
               {t("ticketActions.claim")}
             </MenuItem>
           )}
-        {rowMenu && canClaimMenuTicket && hasPermission("ticket.start.progress") &&
+        {rowMenu && canClaimMenuTicket && canChangeTicketStatus(rowMenu.ticket, user?.id, hasPermission, "IN_PROGRESS") &&
           ["NEW", "TRIAGED", "ASSIGNED", "REOPENED", "PENDING_CLIENT", "PENDING_INTERNAL", "PENDING_VENDOR"].includes(
             statuses.data?.find((status) => status.id === rowMenu.ticket.status_id)?.code ?? "",
           ) && (
@@ -6479,6 +6604,43 @@ export function TicketsPage() {
             </MenuItem>
           </>
         )}
+      </Menu>
+      <Menu
+        anchorEl={workflowAnchor}
+        open={Boolean(workflowTicket)}
+        onClose={() => setWorkflowAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+        MenuListProps={{ "aria-label": t("ticketsList.workflowMenu") }}
+      >
+        {workflowTransitions.isPending && (
+          <MenuItem disabled>{t("ticketsList.workflowLoading")}</MenuItem>
+        )}
+        {workflowTransitions.isError && (
+          <MenuItem disabled>{apiErrorMessage(workflowTransitions.error, t("ticketsList.statusChangeFailed"))}</MenuItem>
+        )}
+        {workflowTransitions.isSuccess && !workflowStatuses.length && (
+          <MenuItem disabled>{t("ticketsList.workflowNoTransitions")}</MenuItem>
+        )}
+        {workflowStatuses.map((status) => (
+          <MenuItem
+            key={status.id}
+            onClick={() => {
+              if (!workflowTicket) return;
+              const laneKey = isPendingStatusCode(status.code) ? PENDING_BOARD_LANE_KEY : String(status.id);
+              const lane = groupBy === "status"
+                ? cardGroups.find((group) => String(group.key) === laneKey)
+                : undefined;
+              setWorkflowAnchor(null);
+              setRowMenu(null);
+              applyTicketWorkflow(workflowTicket, status.code, status.id, lane);
+            }}
+          >
+            {status.code === "IN_PROGRESS" && workflowTicket?.assigned_user_id !== user?.id
+              ? t("ticketActions.claimAndStart")
+              : getLocalizedName(status, language)}
+          </MenuItem>
+        ))}
       </Menu>
       <Menu
         anchorEl={otherActionsAnchor}
@@ -7968,20 +8130,20 @@ export function TicketsPage() {
                 }
                 label={t("ticketDetail.createKnowledgeFromResolution")}
               />
-              {bulkStatus === "RESOLVED" && hasPermission("ticket.close") && (
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={cardCloseAfterResolve}
-                      onChange={(event) =>
-                        setCardCloseAfterResolve(event.target.checked)
-                      }
-                    />
-                  }
-                  label={t("ticketDetail.closeAfterResolve")}
-                />
-              )}
             </>
+          )}
+          {canCardCloseAfterResolve && (
+            <FormControlLabel
+              control={
+                <Checkbox
+                  checked={cardCloseAfterResolve}
+                  onChange={(event) =>
+                    setCardCloseAfterResolve(event.target.checked)
+                  }
+                />
+              }
+              label={t("ticketDetail.closeAfterResolve")}
+            />
           )}
         </DialogContent>
         <DialogActions>
@@ -8023,7 +8185,7 @@ export function TicketsPage() {
             onClick={() => bulkStatusChange.mutate()}
           >
             {bulkStatus === "RESOLVED"
-              ? t("ticketsList.resolve", { defaultValue: "Resolve" })
+              ? t(cardWillCloseAfterResolve ? "ticketDetail.resolveAndClose" : "ticketDetail.resolveOnly")
               : t("ticketsList.changeStatus")}
           </Button>
         </DialogActions>

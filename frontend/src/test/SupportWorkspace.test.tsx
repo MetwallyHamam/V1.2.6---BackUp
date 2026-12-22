@@ -40,7 +40,8 @@ function authMe() {
 }
 
 function CurrentPath() {
-  return <output aria-label="Current path">{useLocation().pathname}</output>;
+  const location = useLocation();
+  return <output aria-label="Current path" data-search={location.search}>{location.pathname}</output>;
 }
 
 function renderWorkspace(path = "/support-workspace") {
@@ -80,6 +81,37 @@ test("Call Center opens the intake queue without the engineer workspace", async 
   await waitFor(() => expect(state.get).toHaveBeenCalledWith("/tickets", {
     params: { created_by_user_id: "41", limit: 20 },
   }));
+});
+
+test.each([
+  { action: "Workflow", search: "?action=status" },
+  { action: "Add child ticket", search: "?action=add-child" },
+])("standalone Call Center can open $action from its recent-ticket menu", async ({ action, search }) => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.created_tickets.view",
+    "ticket.view.own",
+    "ticket.change.status",
+  ]);
+  state.get.mockImplementation((url: string) => Promise.resolve(
+    url === "/auth/me" ? authMe() : {
+      data: url === "/tickets" ? [
+        { id: 7, ticket_number: "INC-000007", subject: "Open intake ticket", assigned_user_id: 41, status_code: "ASSIGNED" },
+        { id: 8, ticket_number: "INC-000008", subject: "Closed intake ticket", status_code: "CLOSED" },
+      ] : [],
+      headers: {},
+    },
+  ));
+  renderWorkspace("/support-assistant-app?cc_view=recent");
+
+  const closed = await screen.findByText("Closed intake ticket");
+  fireEvent.contextMenu(closed, { clientX: 30, clientY: 40 });
+  expect(screen.getByRole("menuitem", { name: /Add child ticket/ })).toHaveAttribute("aria-disabled", "true");
+  fireEvent.contextMenu(screen.getByText("Open intake ticket"), { clientX: 35, clientY: 45 });
+  fireEvent.click(screen.getByRole("menuitem", { name: action }));
+
+  expect(screen.getByRole("status", { name: "Current path" })).toHaveTextContent("/support-assistant-app/tickets/7");
+  expect(screen.getByRole("status", { name: "Current path" })).toHaveAttribute("data-search", search);
 });
 
 test("Call Center tabs require their own display and underlying access permissions", () => {
@@ -182,6 +214,8 @@ test("an authorized ticket user receives the compact open queue", async () => {
   state.permissions = new Set([
     "ticket.view.team",
     "ticket.copy",
+    "ticket.change.status",
+    "ticket.escalate",
     "ticket.create",
     "support_assistant.queue.view",
     "support_assistant.ops.view",
@@ -287,6 +321,8 @@ test("an authorized ticket user receives the compact open queue", async () => {
     screen.getByRole("menuitem", { name: "Pin to top" }),
   ).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Copy to new ticket" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "Workflow" })).toBeInTheDocument();
+  expect(screen.getByRole("menuitem", { name: "Add child ticket" })).not.toHaveAttribute("aria-disabled", "true");
   expect(
     screen.queryByRole("button", { name: "More ticket actions" }),
   ).not.toBeInTheDocument();
@@ -518,6 +554,8 @@ test("claim and start sends one atomic claim request", async () => {
                   client_name: "Hospital",
                   priority: "P2",
                   status_id: 1,
+                  assigned_user_id: 82,
+                  is_shared_assignment: true,
                   version: 4,
                   updated_at: "2026-09-07T10:00:00Z",
                 },
@@ -880,7 +918,7 @@ test("opens and saves personal notes inside the standalone Assistant", async () 
 });
 
 
-test("searches the selected client's contacts without opening an unfiltered caller list", async () => {
+test("shows the selected client's active callers and filters as the agent types", async () => {
   state.userType = "EMPLOYEE";
   state.permissions = new Set([
     "support_assistant.call_center.access",
@@ -910,9 +948,12 @@ test("searches the selected client's contacts without opening an unfiltered call
   expect(caller).toHaveAttribute("placeholder", "Name, mobile, or email");
   fireEvent.focus(caller);
   fireEvent.mouseDown(caller);
+  expect(await screen.findByRole("option", { name: "Mona Karim" })).toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Samir Adel" })).toBeInTheDocument();
+  expect(screen.queryByRole("option", { name: "Mona Inactive" })).not.toBeInTheDocument();
+  fireEvent.change(caller, { target: { value: "S" } });
   expect(screen.queryByRole("option", { name: "Mona Karim" })).not.toBeInTheDocument();
-  fireEvent.change(caller, { target: { value: "5" } });
-  expect(screen.queryByRole("option", { name: "Mona Karim" })).not.toBeInTheDocument();
+  expect(screen.getByRole("option", { name: "Samir Adel" })).toBeInTheDocument();
   fireEvent.change(caller, { target: { value: "5550199" } });
   expect(await screen.findByRole("option", { name: "Mona Karim" })).toBeInTheDocument();
   expect(screen.queryByRole("option", { name: "Samir Adel" })).not.toBeInTheDocument();

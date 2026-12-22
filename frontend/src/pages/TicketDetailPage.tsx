@@ -1,9 +1,24 @@
+import { filterCallerOptions } from "../utils/callerSearch";
+import { AddChildTicketDialog } from "../components/AddChildTicketDialog";
+import { canChangeTicketStatus, childTicketUnavailableKey, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
+import { ticketAiStatus } from "../api/ticketAi";
 import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
-import { ArrowBack, InfoOutlined } from "@mui/icons-material";
+import {
+  AddCircleOutline,
+  ArrowBack,
+  AttachFile,
+  ChatBubbleOutline,
+  History,
+  InfoOutlined,
+  LockOutlined,
+  SwapHoriz,
+} from "@mui/icons-material";
+import { alpha } from "@mui/material/styles";
 import {
   Alert,
   Autocomplete,
+  Avatar,
   Box,
   Button,
   Checkbox,
@@ -49,7 +64,7 @@ import { getLocalizedName } from "../i18n/localizedMasterData";
 import { UatTicketEvidencePanel } from "./UatTicketEvidencePanel";
 import { TicketImplementationHistoryPanel } from "../components/TicketImplementationHistoryPanel";
 
-type Ticket = {
+type Ticket = TicketActionSnapshot & {
   is_shared_assignment?: boolean;
   id: number;
   ticket_number: string;
@@ -74,8 +89,11 @@ type Ticket = {
   impact: string;
   urgency: string;
   status_id: number;
+  status_code?: string;
   version: number;
   assigned_user_id?: number;
+  assigned_user_name?: string | null;
+  assigned_user_profile_picture_url?: string | null;
   assigned_team?: string;
   routed_department_id?: number;
   routed_team_id?: number;
@@ -261,9 +279,10 @@ type ResolutionApplication = {
 export const showsResolutionWorkspace = (
   targetStatus: string,
   requireResolutionOnClose: boolean,
+  closeOnResolve = false,
 ) =>
   targetStatus === "CLOSED" ||
-  (targetStatus === "RESOLVED" && !requireResolutionOnClose);
+  (targetStatus === "RESOLVED" && (!requireResolutionOnClose || closeOnResolve));
 type ArticleDetail = ArticleOption & {
   body: string;
   tags?: string;
@@ -279,8 +298,19 @@ type TimelineEvent = {
   is_internal: boolean;
   created_at: string;
 };
+const timelineEventStyles: Record<
+  string,
+  { icon: typeof History; color: "primary" | "info" | "success" }
+> = {
+  CREATED: { icon: AddCircleOutline, color: "success" },
+  STATUS_CHANGED: { icon: SwapHoriz, color: "info" },
+  COMMENT: { icon: ChatBubbleOutline, color: "primary" },
+  ATTACHMENT: { icon: AttachFile, color: "primary" },
+};
+
 type Contact = {
   id: number;
+  code?: string | null;
   full_name: string;
   phone_number?: string;
   whatsapp_username?: string;
@@ -317,6 +347,7 @@ type ChecklistItem = {
 };
 type ResolutionOutcome = Catalog & { requires_permanent_fix: boolean };
 type RootCause = Catalog & {
+  is_default?: boolean;
   requires_resolution_outcome: boolean;
   requires_permanent_fix: boolean;
 };
@@ -389,15 +420,21 @@ export function TicketDetailPage() {
   const location = useLocation();
   const assistant = isSupportAssistantAppPath(location.pathname);
   const ticketsPath = assistant ? `${supportAssistantAppPath}/tickets` : "/tickets";
-  const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
+  const navigationState = location.state as {
+    returnTo?: string;
+    backToTicketList?: boolean;
+  } | null;
+  const requestedReturn = navigationState?.returnTo;
   const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const [actionParams, setActionParams] = useSearchParams();
   const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [statusHistoryOnly, setStatusHistoryOnly] = useState(false);
   const queryClient = useQueryClient();
-  const { hasPermission, user } = useAuth();
+  const { hasPermission, user, refreshPermissions } = useAuth();
   const [internal, setInternal] = useState(false);
   const [statusDialog, setStatusDialog] = useState(false);
+  const [childDialog, setChildDialog] = useState(false);
+  const [childCreated, setChildCreated] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
   const [resolutionServiceDraft, setResolutionServiceIds] = useState<number[] | null>(null);
   const [resolutionAttachments, setResolutionAttachments] = useState<File[]>(
@@ -405,7 +442,7 @@ export function TicketDetailPage() {
   );
   const [transitionSubmitting, setTransitionSubmitting] = useState(false);
   const [closeAfterResolve, setCloseAfterResolve] = useState(
-    Boolean(user?.auto_close_on_resolve),
+    user?.auto_close_on_resolve ?? true,
   );
   const [createKnowledgeArticle, setCreateKnowledgeArticle] = useState(false);
   const [saveCloseDefault, setSaveCloseDefault] = useState(false);
@@ -474,6 +511,7 @@ export function TicketDetailPage() {
   const [editError, setEditError] = useState("");
   const [editCategoryId, setEditCategoryId] = useState("");
   const [editClientId, setEditClientId] = useState("");
+  const [editReason, setEditReason] = useState<string | null>(null);
   const [editProductId, setEditProductId] = useState("");
   const [editServiceId, setEditServiceId] = useState("");
   const [slaEditPreview, setSlaEditPreview] = useState<SlaEditPreview | null>(
@@ -504,10 +542,14 @@ export function TicketDetailPage() {
   // An explicit Close action must always expose the complete resolution
   // workspace. Besides enforcing close-time requirements, this lets an
   // engineer review or complete evidence that was missed during resolution.
+  const canCloseAfterResolve = targetStatus === "RESOLVED" && hasPermission("ticket.close");
+  const willCloseAfterResolve = canCloseAfterResolve && closeAfterResolve;
   const resolutionDetailsTarget = showsResolutionWorkspace(
     targetStatus,
     requireResolutionOnClose,
+    willCloseAfterResolve,
   );
+  const ticketAi = useQuery({ ...ticketAiStatus, enabled: resolutionDetailsTarget });
   const departmentRequests = useQuery({
     queryKey: ["ticket-department-requests", id],
     queryFn: async () =>
@@ -934,13 +976,14 @@ export function TicketDetailPage() {
       setEditDialog(false);
       setEditError("");
       await queryClient.invalidateQueries({ queryKey: ["ticket", id] });
+      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
       await queryClient.invalidateQueries({
         queryKey: ["ticket-timeline", id],
       });
     },
-    onError: () =>
+    onError: (error) =>
       setEditError(
-        "The ticket could not be edited. Check your field permissions or refresh the ticket.",
+        apiErrorMessage(error, "The ticket could not be edited. Check your field permissions or refresh the ticket."),
       ),
   });
   const previewTicketSla = useMutation({
@@ -953,6 +996,15 @@ export function TicketDetailPage() {
         editTicket.mutate(currentPayload);
         return;
       }
+      const fields = preview.changed_fields.map((field) =>
+        t(`ticketsList.fields.${field}`, {
+          defaultValue: field === "contract_id"
+            ? t("portalTicketDetail.governingContract")
+            : field,
+        }),
+      );
+      const fieldList = new Intl.ListFormat(i18n.language).format(fields);
+      setSlaReevaluationReason(t("ticketDetail.slaReasonPrefill", { fields: fieldList }));
       setSlaPreviewError("");
       setPendingEditPayload(currentPayload);
       setSlaEditPreview(preview);
@@ -1130,6 +1182,10 @@ export function TicketDetailPage() {
     mutationFn: async (payload: Record<string, unknown>) =>
       (await api.post<Contact>("/contacts", payload)).data,
     onSuccess: async (contact) => {
+      queryClient.setQueryData<Contact[]>(
+        ["ticket-caller", ticket.data?.client_id],
+        (contacts = []) => [...contacts.filter((item) => item.id !== contact.id), contact],
+      );
       setCallerSelection(String(contact.id));
       setNewCallerDialog(false);
       setCallerError("");
@@ -1336,11 +1392,15 @@ export function TicketDetailPage() {
   async function submitTransition(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!ticket.data) return;
+    if (!targetStatus || !canChangeTicketStatus(ticket.data, user?.id, hasPermission, targetStatus)) {
+      setTransitionError(t("ticketDetail.onlyAssignedChangeStatus"));
+      return;
+    }
     const values = Object.fromEntries(new FormData(event.currentTarget));
     setTransitionError("");
     setTransitionSubmitting(true);
     if (
-      targetStatus === "RESOLVED" &&
+      canCloseAfterResolve &&
       saveCloseDefault &&
       hasPermission("ticket.auto_close_on_resolve")
     ) {
@@ -1348,6 +1408,7 @@ export function TicketDetailPage() {
         await api.put("/auth/me/resolve-preference", {
           auto_close_on_resolve: closeAfterResolve,
         });
+        void refreshPermissions().catch(() => undefined);
       } catch {
         setTransitionError("Your default close preference could not be saved.");
         setTransitionSubmitting(false);
@@ -1389,10 +1450,7 @@ export function TicketDetailPage() {
             ? permanentFixStatus || null
             : null,
         version: transitionVersion,
-        close_after_resolve:
-          targetStatus === "RESOLVED" &&
-          !requireResolutionOnClose &&
-          closeAfterResolve,
+        close_after_resolve: willCloseAfterResolve,
         create_knowledge_article:
           resolutionDetailsTarget && createKnowledgeArticle,
         pending_owner_user_id:
@@ -1462,9 +1520,7 @@ export function TicketDetailPage() {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
     updateCaller.mutate({
-      requester_contact_id: values.requester_contact_id
-        ? Number(values.requester_contact_id)
-        : null,
+      requester_contact_id: callerSelection ? Number(callerSelection) : null,
       reason: String(values.reason).trim(),
       version: ticket.data?.version,
     });
@@ -1532,7 +1588,7 @@ export function TicketDetailPage() {
     }
   }
   function startProgress() {
-    if (!ticket.data) return;
+    if (!ticket.data || !canChangeTicketStatus(ticket.data, user?.id, hasPermission, "IN_PROGRESS")) return;
     if (
       isSharedSupportAssignment &&
       ticket.data.assigned_user_id !== user?.id
@@ -1549,20 +1605,23 @@ export function TicketDetailPage() {
   useEffect(() => {
     const action = actionParams.get("action");
     if (!ticket.data || !action) return;
-    if (action === "start" && hasPermission("ticket.start.progress")) {
+    if (action === "start" && canChangeTicketStatus(ticket.data, user?.id, hasPermission, "IN_PROGRESS")) {
       setTargetStatus("IN_PROGRESS");
       setStatusDialog(true);
-    } else if (action === "status" && hasPermission("ticket.change.status"))
+    } else if (action === "status" && canChangeTicketStatus(ticket.data, user?.id, hasPermission))
       setStatusDialog(true);
-    else if (action === "resolve" && hasPermission("ticket.change.status")) {
+    else if (action === "add-child") {
+      setChildCreated(false);
+      setChildDialog(true);
+    } else if (action === "resolve" && canChangeTicketStatus(ticket.data, user?.id, hasPermission, "RESOLVED")) {
       setTargetStatus("RESOLVED");
       setKnowledgeSearch(ticket.data.subject);
       setStatusDialog(true);
-    } else if (action === "close" && hasPermission("ticket.change.status")) {
+    } else if (action === "close" && canChangeTicketStatus(ticket.data, user?.id, hasPermission, "CLOSED")) {
       setTargetStatus("CLOSED");
       setKnowledgeSearch(ticket.data.subject);
       setStatusDialog(true);
-    } else if (action === "pending" && hasPermission("ticket.change.status")) {
+    } else if (action === "pending" && canChangeTicketStatus(ticket.data, user?.id, hasPermission, "PENDING_INTERNAL")) {
       setTargetStatus("PENDING_INTERNAL");
       setStatusDialog(true);
     } else if (
@@ -1624,12 +1683,14 @@ export function TicketDetailPage() {
           ?.scrollIntoView({ behavior: "smooth", block: "start" }),
       );
     }
-    setActionParams({}, { replace: true });
+    setActionParams({}, { replace: true, state: location.state });
   }, [
     actionParams,
     hasPermission,
+    location.state,
     setActionParams,
     ticket.data,
+    user?.id,
     user?.user_type,
   ]);
   if (ticket.isLoading) return <CircularProgress />;
@@ -1644,15 +1705,26 @@ export function TicketDetailPage() {
   const isChangeRequest =
     ticketTypes.data?.find((type) => type.id === ticket.data.ticket_type_id)
       ?.code === "CHANGE_REQUEST";
-  const entitlement = ticket.data as Ticket & { entitlement_status?: string; entitlement_approval_rejected?: boolean };
+  const entitlement = ticket.data;
+  const childTicketReason = childTicketUnavailableKey(
+    ticket.data, currentStatus?.code ?? ticket.data.status_code, hasPermission,
+  );
   const approvalRejected = entitlement.entitlement_approval_rejected || entitlement.entitlement_status === "APPROVAL_REJECTED";
   const approvalPending = approvalRejected || entitlement.entitlement_status === "PENDING_APPROVAL";
   const canPerformOwnedActions =
     ticket.data.assigned_user_id === user?.id && !approvalPending;
-  const allowedStatuses = allowedTransitions.data ?? [];
+  const allowedStatuses = allowedTransitions.data?.filter((status) =>
+    canChangeTicketStatus(ticket.data, user?.id, hasPermission, status.code),
+  ) ?? [];
   const assignedEngineer = assignees.data?.find(
     (item) => item.id === ticket.data.assigned_user_id,
   );
+  const clientChangeAssignee = ticket.data.assigned_user_name?.trim() || assignedEngineer?.full_name;
+  const engineerInitials = clientChangeAssignee?.trim().split(/\s+/).slice(0, 2)
+    .map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
+  const defaultClientChangeReason = clientChangeAssignee
+    ? t("ticketDetail.customerChangeReasonWithAssignee", { assignee: clientChangeAssignee })
+    : t("ticketDetail.customerChangeReason");
   const isSharedSupportAssignment =
     ticket.data.is_shared_assignment ??
     (!ticket.data.assigned_user_id ||
@@ -1666,6 +1738,9 @@ export function TicketDetailPage() {
     (item) => item.id === ticket.data.requester_contact_id,
   );
   const callerWhatsappUrl = whatsappUrl(caller?.phone_number);
+  const activityEvents = statusHistoryOnly
+    ? timeline.data?.filter((event) => event.event_type === "STATUS_CHANGED")
+    : timeline.data;
   const selectedService = services.data?.find(
     (item) => item.id === ticket.data.service_id,
   );
@@ -1681,6 +1756,26 @@ export function TicketDetailPage() {
       ticket.data.sla_resolution_target_minutes != null);
   return (
     <>
+      {childDialog && user && (childTicketReason ? (
+        <Alert severity="warning" onClose={() => setChildDialog(false)}>{t(childTicketReason)}</Alert>
+      ) : (
+        <AddChildTicketDialog
+          parent={ticket.data}
+          currentUserId={user.id}
+          onClose={() => setChildDialog(false)}
+          onCreated={() => {
+            setChildDialog(false);
+            setChildCreated(true);
+            void queryClient.invalidateQueries({ queryKey: ["support-workspace"] });
+            void queryClient.invalidateQueries({ queryKey: ["call-center-assistant", "recent-tickets"] });
+          }}
+        />
+      ))}
+      {childCreated && (
+        <Alert severity="success" onClose={() => setChildCreated(false)}>
+          {t("ticketsList.childTicketCreated")}
+        </Alert>
+      )}
       {approvalRejected && <Alert severity="error" sx={{ mb: 2 }}>Contract approval was rejected. This ticket is available for review only.</Alert>}
       <TicketImplementationHistoryPanel ticketId={Number(id)} />
       {!assistant && ticket.data.escalation_parent_ticket_id && ticket.data.source_channel === "CR_DEVELOPMENT" && (
@@ -1693,76 +1788,122 @@ export function TicketDetailPage() {
           sx={{
             p: 3,
             flex: 2,
-            borderLeft: 4,
-            borderLeftColor: "primary.main",
+            minWidth: 0,
+            borderInlineStart: 4,
+            borderColor: "primary.main",
           }}
         >
-          <Stack direction="row" spacing={1} alignItems="center">
-            <Button
-              startIcon={<ArrowBack />}
-              onClick={() => (returnTo ? navigate(returnTo) : navigate(-1))}
-            >
-              {t("common.back")}
-            </Button>
-            <Typography variant="h4">
-              <TechnicalText>{ticket.data.ticket_number}</TechnicalText>
-            </Typography>
-            <Chip
-              label={t(`priority.${ticket.data.priority}`, {
-                defaultValue: ticket.data.priority,
-              })}
-              color={ticket.data.priority === "P1" ? "error" : "default"}
-            />
-            <Chip
-              label={
-                currentStatus ? localized(currentStatus) : t("common.loading")
-              }
-            />
-            {ticket.data.is_uat_defect && (
-              <Chip color="secondary" label="UAT Defect" />
-            )}
-            {!assistant && ticket.data.uat_cycle_id && (
+          <Box
+            component="header"
+            sx={{
+              p: { xs: 1.5, sm: 2 }, mb: 2, borderRadius: 2,
+              border: 1, borderColor: "divider", overflowWrap: "anywhere",
+              background: (theme) => `linear-gradient(115deg, ${alpha(theme.palette.primary.main, 0.09)}, transparent)`,
+            }}
+          >
+            <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
               <Button
-                variant="outlined"
-                color="secondary"
-                onClick={() =>
-                  navigate(
-                    `/uat?cycle_id=${ticket.data.uat_cycle_id}${ticket.data.uat_cycle_test_id ? `&test_id=${ticket.data.uat_cycle_test_id}` : ""}`,
-                  )
-                }
-              >
-                Open UAT Test
-              </Button>
-            )}
-            {[
-              "ticket.edit.own",
-              "ticket.edit.assigned",
-              "ticket.edit.team",
-              "ticket.edit.all",
-            ].some(hasPermission) && (
-              <Button
-                sx={{ marginInlineStart: "auto" }}
+                startIcon={<ArrowBack sx={{ transform: i18n.dir() === "rtl" ? "scaleX(-1)" : undefined }} />}
                 onClick={() => {
-                  setEditError("");
-                  setEditCategoryId(
-                    ticket.data.category_id
-                      ? String(ticket.data.category_id)
-                      : "",
-                  );
-                  setEditClientId(String(ticket.data.client_id));
-                  setEditProductId(
-                    ticket.data.product_id
-                      ? String(ticket.data.product_id)
-                      : "",
-                  );
-                  setEditServiceId(String(ticket.data.service_id ?? ""));
-                  setEditDialog(true);
+                  if (navigationState?.backToTicketList || !returnTo) navigate(-1);
+                  else navigate(returnTo);
                 }}
               >
-                {t("ticketDetail.editTicket")}
+                {t("common.back")}
               </Button>
-            )}
-          </Stack>
+              <Typography variant="subtitle1" fontWeight={800} color="primary.main">
+                <TechnicalText>{ticket.data.ticket_number}</TechnicalText>
+              </Typography>
+              <Chip
+                size="small"
+                label={t(`priority.${ticket.data.priority}`, {
+                  defaultValue: ticket.data.priority,
+                })}
+                color={ticket.data.priority === "P1" ? "error" : "default"}
+              />
+              <Chip
+                size="small"
+                color="primary"
+                variant="outlined"
+                label={
+                  currentStatus ? localized(currentStatus) : t("common.loading")
+                }
+              />
+              {ticket.data.is_uat_defect && (
+                <Chip color="secondary" label="UAT Defect" />
+              )}
+              {!assistant && ticket.data.uat_cycle_id && (
+                <Button
+                  variant="outlined"
+                  color="secondary"
+                  onClick={() =>
+                    navigate(
+                      `/uat?cycle_id=${ticket.data.uat_cycle_id}${ticket.data.uat_cycle_test_id ? `&test_id=${ticket.data.uat_cycle_test_id}` : ""}`,
+                    )
+                  }
+                >
+                  Open UAT Test
+                </Button>
+              )}
+              {[
+                "ticket.edit.own",
+                "ticket.edit.assigned",
+                "ticket.edit.team",
+                "ticket.edit.all",
+              ].some(hasPermission) && (
+                <Button
+                  size="small" variant="outlined" sx={{ marginInlineStart: "auto" }}
+                  onClick={() => {
+                    setEditError("");
+                    setEditCategoryId(
+                      ticket.data.category_id
+                        ? String(ticket.data.category_id)
+                        : "",
+                    );
+                    setEditClientId(String(ticket.data.client_id));
+                    setEditReason(null);
+                    setEditProductId(
+                      ticket.data.product_id
+                        ? String(ticket.data.product_id)
+                        : "",
+                    );
+                    setEditServiceId(String(ticket.data.service_id ?? ""));
+                    setEditDialog(true);
+                  }}
+                >
+                  {t("ticketDetail.editTicket")}
+                </Button>
+              )}
+            </Stack>
+            <Typography component="h1" variant="h5" fontWeight={750} sx={{ mt: 1.5 }}>
+              {ticket.data.subject}
+            </Typography>
+            <Stack
+              direction={{ xs: "column", sm: "row" }}
+              spacing={0.5}
+              alignItems={{ sm: "center" }}
+              sx={{ mt: 1 }}
+            >
+              <Typography color="text.secondary">
+                {t("tickets.client")}:
+              </Typography>
+              {!assistant && hasPermission("client.view") ? (
+                <Button
+                  size="small"
+                  onClick={() =>
+                    navigate(`/clients/${ticket.data.client_id}/edit`)
+                  }
+                  sx={{ justifyContent: "flex-start", fontWeight: 700, px: 0.5 }}
+                >
+                  {ticket.data.client_name ?? t("liveTicket.clientUnavailable")}
+                </Button>
+              ) : (
+                <Typography fontWeight={700}>
+                  {ticket.data.client_name ?? t("liveTicket.clientUnavailable")}
+                </Typography>
+              )}
+            </Stack>
+          </Box>
           {ticket.data.uat_ready_for_closure && (
             <Alert severity="success" sx={{ mt: 1 }}>
               The linked UAT retest passed. This ticket is ready for the normal closure workflow.
@@ -1774,34 +1915,6 @@ export function TicketDetailPage() {
             </Alert>
           )}
           <TicketFlagsPanel ticketId={ticket.data.id} />
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            spacing={0.5}
-            alignItems={{ sm: "center" }}
-            sx={{ mt: 1 }}
-          >
-            <Typography color="text.secondary">
-              {t("tickets.client")}:
-            </Typography>
-            {!assistant && hasPermission("client.view") ? (
-              <Button
-                size="small"
-                onClick={() =>
-                  navigate(`/clients/${ticket.data.client_id}/edit`)
-                }
-                sx={{ justifyContent: "flex-start", fontWeight: 700, px: 0.5 }}
-              >
-                {ticket.data.client_name ?? t("liveTicket.clientUnavailable")}
-              </Button>
-            ) : (
-              <Typography fontWeight={700}>
-                {ticket.data.client_name ?? t("liveTicket.clientUnavailable")}
-              </Typography>
-            )}
-          </Stack>
-          <Typography variant="h5" sx={{ mt: 2 }}>
-            {ticket.data.subject}
-          </Typography>
           <Typography sx={{ whiteSpace: "pre-wrap", my: 3 }}>
             {ticket.data.description}
           </Typography>
@@ -2083,9 +2196,14 @@ export function TicketDetailPage() {
               sx={{ scrollMarginTop: 80, flex: 1 }}
             >
               {statusHistoryOnly
-                ? "Status change history"
+                ? t("ticketDetail.statusHistory")
                 : t("ticketDetail.activity")}
             </Typography>
+            {statusHistoryOnly && (
+              <Button onClick={() => setStatusHistoryOnly(false)}>
+                {t("ticketDetail.showAllActivity")}
+              </Button>
+            )}
             {!statusHistoryOnly && hasPermission("ticket.comment.public") && (
               <Button
                 variant="outlined"
@@ -2100,61 +2218,116 @@ export function TicketDetailPage() {
               </Button>
             )}
           </Stack>
-          <Stack spacing={1} sx={{ my: 1 }}>
-            {statusHistoryOnly &&
-              !timeline.isLoading &&
-              !timeline.data?.some(
-                (event) => event.event_type === "STATUS_CHANGED",
-              ) && (
-                <Alert severity="info">
-                  No status changes have been recorded yet.
-                </Alert>
-              )}
-            {timeline.data
-              ?.filter(
-                (event) =>
-                  !statusHistoryOnly || event.event_type === "STATUS_CHANGED",
-              )
-              .map((event) => (
-                <Box
-                  key={event.id}
-                  sx={{
-                    p: 1.5,
-                    bgcolor: event.is_internal
-                      ? (theme) =>
-                          theme.palette.mode === "dark"
-                            ? "rgba(237, 108, 2, 0.14)"
-                            : "#fff8e1"
-                      : "action.hover",
-                    borderInlineStart: 3,
-                    borderColor: event.is_internal
-                      ? "warning.main"
-                      : "primary.main",
-                    borderRadius: 1,
-                  }}
-                >
-                  <Stack
-                    direction="row"
-                    justifyContent="space-between"
-                    spacing={1}
+          {timeline.isError && (
+            <Alert severity="error" sx={{ my: 2 }}>
+              {t("ticketDetail.activityLoadFailed")}
+            </Alert>
+          )}
+          {statusHistoryOnly && timeline.isSuccess && !activityEvents?.length && (
+            <Alert severity="info" sx={{ my: 2 }}>
+              {t("ticketDetail.noStatusHistory")}
+            </Alert>
+          )}
+          {Boolean(activityEvents?.length) && (
+            <Box
+              component="ol"
+              role="list"
+              aria-labelledby="ticket-activity-history"
+              sx={{ p: 0, my: 2, listStyle: "none" }}
+            >
+              {activityEvents?.map((event) => {
+                const { icon: EventIcon, color } = event.is_internal
+                  ? { icon: LockOutlined, color: "warning" as const }
+                  : timelineEventStyles[event.event_type] ?? {
+                      icon: History,
+                      color: "primary",
+                    };
+
+                return (
+                  <Box
+                    component="li"
+                    key={event.id}
+                    sx={{
+                      display: "grid",
+                      gridTemplateColumns: "32px minmax(0, 1fr)",
+                      columnGap: { xs: 1, sm: 1.5 },
+                      "&:not(:last-child)": { pb: 1.5 },
+                      "&:not(:last-child) .ticket-event-rail::after": {
+                        content: '""',
+                        position: "absolute",
+                        insetInlineStart: "15px",
+                        top: 32,
+                        bottom: -12,
+                        width: 2,
+                        bgcolor: "divider",
+                      },
+                    }}
                   >
-                    <Typography fontWeight={600}>{event.title}</Typography>
-                    <Typography variant="caption" color="text.secondary">
-                      {new Date(event.created_at).toLocaleString()}
-                    </Typography>
-                  </Stack>
-                  {event.description && (
-                    <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>
-                      {event.description}
-                    </Typography>
-                  )}
-                  <Typography variant="caption" color="text.secondary">
-                    {event.actor_name ?? "System"}
-                    {event.is_internal ? " · Internal" : ""}
-                  </Typography>
-                </Box>
-              ))}
-          </Stack>
+                    <Box className="ticket-event-rail" sx={{ position: "relative" }}>
+                      <Box
+                        sx={{
+                          display: "grid",
+                          placeItems: "center",
+                          width: 32,
+                          height: 32,
+                          borderRadius: "50%",
+                          color: (theme) => theme.palette[color].main,
+                          bgcolor: (theme) => alpha(theme.palette[color].main, 0.12),
+                        }}
+                      >
+                        <EventIcon sx={{ fontSize: 18 }} />
+                      </Box>
+                    </Box>
+                    <Paper
+                      variant="outlined"
+                      sx={{
+                        p: 1.5,
+                        borderRadius: 2,
+                        overflowWrap: "anywhere",
+                        bgcolor: event.is_internal
+                          ? (theme) => alpha(theme.palette.warning.main, 0.06)
+                          : "background.paper",
+                      }}
+                    >
+                      <Stack
+                        direction="row"
+                        justifyContent="space-between"
+                        alignItems="baseline"
+                        flexWrap="wrap"
+                        columnGap={2}
+                        rowGap={0.25}
+                      >
+                        <Typography variant="subtitle2" component="h3">
+                          {event.title}
+                        </Typography>
+                        <Typography
+                          component="time"
+                          dateTime={event.created_at}
+                          variant="caption"
+                          color="text.secondary"
+                        >
+                          {new Date(event.created_at).toLocaleString(i18n.language)}
+                        </Typography>
+                      </Stack>
+                      {event.description && (
+                        <Typography variant="body2" sx={{ mt: 0.5, whiteSpace: "pre-wrap" }}>
+                          {event.description}
+                        </Typography>
+                      )}
+                      <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap" mt={0.75}>
+                        <Typography variant="caption" color="text.secondary">
+                          {event.actor_name ?? t("ticketDetail.systemActor")}
+                        </Typography>
+                        {event.is_internal && (
+                          <Chip size="small" variant="outlined" color="warning" label={t("ticketDetail.internalActivity")} />
+                        )}
+                      </Stack>
+                    </Paper>
+                  </Box>
+                );
+              })}
+            </Box>
+          )}
           <Divider />
           <Typography variant="h6" sx={{ mt: 3 }}>
             {t("ticketDetail.conversation")}
@@ -2235,56 +2408,95 @@ export function TicketDetailPage() {
         </Paper>
         <Paper
           sx={{
-            p: 3,
+            p: { xs: 2, sm: 3 },
+            minWidth: 0,
             flex: 1,
             alignSelf: "flex-start",
-            borderLeft: 4,
-            borderLeftColor: "secondary.main",
+            borderInlineStart: 4,
+            borderColor: "secondary.main",
           }}
         >
           <Typography variant="h6">{t("ticketDetail.context")}</Typography>
-          <Typography color="text.secondary">
+          <Typography variant="body2" color="text.secondary">
             {t("ticketDetail.version", { version: ticket.data.version })}
           </Typography>
-          <Typography
-            id="ticket-contact"
-            variant="subtitle2"
-            sx={{ mt: 2, scrollMarginTop: 80 }}
+          <Paper
+            component="section"
+            aria-labelledby="ticket-contact"
+            variant="outlined"
+            sx={{ p: 2, mt: 2, borderRadius: 2, overflowWrap: "anywhere" }}
           >
-            {t("ticketDetail.caller")}
-          </Typography>
-          {ticket.data.requester_contact_id ? (
-            <Paper variant="outlined" sx={{ p: 1.5, mt: 0.5 }}>
-              <Typography fontWeight={600}>
-                {caller?.full_name ??
-                  t("ticketDetail.contactNumber", {
-                    id: ticket.data.requester_contact_id,
-                  })}
-              </Typography>
-              <Typography variant="body2">
-                {t("ticketDetail.mobile")}:{" "}
-                {caller?.phone_number ?? t("ticketDetail.notRecorded")}
-              </Typography>
-              <Typography variant="body2">
-                {t("ticketDetail.email")}:{" "}
-                {caller?.email ?? t("ticketDetail.notRecorded")}
-              </Typography>
-              <Typography variant="body2">
-                {t("ticketDetail.role")}:{" "}
-                {caller?.job_title ?? t("ticketDetail.notRecorded")}
-              </Typography>
-              {caller?.whatsapp_username && (
-                <Typography variant="body2">
-                  {t("callerWhatsapp.username")}{" "} <bdi>@{caller.whatsapp_username}</bdi>
+            <Typography
+              id="ticket-contact"
+              component="h3"
+              variant="subtitle1"
+              fontWeight={700}
+              sx={{ scrollMarginTop: 80, mb: 0.5 }}
+            >
+              {t("ticketDetail.caller")}
+            </Typography>
+            {ticket.data.requester_contact_id ? (
+              <Stack spacing={0.5} alignItems="flex-start">
+                <Typography fontWeight={600}>
+                  {caller?.full_name ??
+                    t("ticketDetail.contactNumber", {
+                      id: ticket.data.requester_contact_id,
+                    })}
                 </Typography>
-              )}
+                <Typography variant="body2">
+                  {t("ticketDetail.mobile")}:{" "}
+                  {caller?.phone_number ?? t("ticketDetail.notRecorded")}
+                </Typography>
+                <Typography variant="body2">
+                  {t("ticketDetail.email")}:{" "}
+                  {caller?.email ?? t("ticketDetail.notRecorded")}
+                </Typography>
+                <Typography variant="body2">
+                  {t("ticketDetail.role")}:{" "}
+                  {caller?.job_title ?? t("ticketDetail.notRecorded")}
+                </Typography>
+                {caller?.whatsapp_username && (
+                  <Typography variant="body2">
+                    {t("callerWhatsapp.username")}{" "} <bdi>@{caller.whatsapp_username}</bdi>
+                  </Typography>
+                )}
+                {caller && !caller.is_active && (
+                  <Chip
+                    size="small"
+                    color="warning"
+                    label={t("ticketDetail.inactiveContact")}
+                    sx={{ mt: 1 }}
+                  />
+                )}
+              </Stack>
+            ) : (
+              <Typography variant="body2" color="text.secondary">
+                {t("ticketDetail.noCaller")}
+              </Typography>
+            )}
+            <Stack
+              direction="row"
+              gap={1}
+              flexWrap="wrap"
+              sx={{ "&:not(:empty)": { mt: 1.5 } }}
+            >
               {caller?.whatsapp_username && !callerWhatsappUrl && (
-                <Button size="small" onClick={() => setWhatsappUsername(caller.whatsapp_username ?? null)}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="success"
+                  onClick={() =>
+                    setWhatsappUsername(caller.whatsapp_username ?? null)
+                  }
+                >
                   {t("ticketDetail.openWhatsApp")}
                 </Button>
               )}
               {whatsappUsername && (
-                <CallerWhatsAppDialog username={whatsappUsername} onClose={() => setWhatsappUsername(null)} />
+                <CallerWhatsAppDialog
+                  username={whatsappUsername}
+                  onClose={() => setWhatsappUsername(null)}
+                />
               )}
               {callerWhatsappUrl && (
                 <Button
@@ -2293,133 +2505,219 @@ export function TicketDetailPage() {
                   target="_blank"
                   rel="noopener noreferrer"
                   size="small"
-                  variant="contained"
-                  sx={{
-                    display: "flex",
-                    width: "fit-content",
-                    mt: 1,
-                    bgcolor: "#25D366",
-                    color: "#fff",
-                    "&:hover": { bgcolor: "#1da851" },
-                  }}
+                  variant="outlined"
+                  color="success"
                 >
                   {t("ticketDetail.openWhatsApp")}
                 </Button>
               )}
-              {caller && !caller.is_active && (
-                <Chip
+              <TicketSendActionsButton ticketId={ticket.data.id} />
+              {hasPermission("ticket.change.status") && (
+                <Button
                   size="small"
-                  color="warning"
-                  label={t("ticketDetail.inactiveContact")}
-                  sx={{ mt: 1 }}
-                />
+                  variant="outlined"
+                  onClick={() => {
+                    setCallerSelection(
+                      ticket.data.requester_contact_id
+                        ? String(ticket.data.requester_contact_id)
+                        : "",
+                    );
+                    setCallerDialog(true);
+                  }}
+                >
+                  {t(
+                    ticket.data.requester_contact_id
+                      ? "ticketDetail.changeCaller"
+                      : "ticketDetail.selectCaller",
+                  )}
+                </Button>
               )}
-            </Paper>
-          ) : (
-            <Typography color="text.secondary">
-              {t("ticketDetail.noCaller")}
+            </Stack>
+          </Paper>
+          <Paper
+            component="section"
+            aria-labelledby="ticket-context-workflow"
+            variant="outlined"
+            sx={{ p: 2, mt: 1.5, borderRadius: 2, overflowWrap: "anywhere" }}
+          >
+            <Typography
+              id="ticket-context-workflow"
+              component="h3"
+              variant="subtitle1"
+              fontWeight={700}
+              sx={{ mb: 1 }}
+            >
+              {t("ticketsList.workflowMenu")}
             </Typography>
-          )}
-          <Stack sx={{ mt: 1 }} alignItems="flex-start">
-            <TicketSendActionsButton ticketId={ticket.data.id} />
-          </Stack>
-          {hasPermission("ticket.change.status") && (
-            <Button
-              size="small"
-              variant="outlined"
-              sx={{ mt: 1 }}
-              onClick={() => {
-                setCallerSelection(
-                  ticket.data.requester_contact_id
-                    ? String(ticket.data.requester_contact_id)
-                    : "",
-                );
-                setCallerDialog(true);
+            <Stack
+              direction="row"
+              alignItems="center"
+              gap={1.5}
+              sx={{
+                p: 1.5, mb: 1.5, borderRadius: 2,
+                bgcolor: (theme) => alpha(theme.palette.primary.main, 0.06),
               }}
             >
-              {t(
-                ticket.data.requester_contact_id
-                  ? "ticketDetail.changeCaller"
-                  : "ticketDetail.selectCaller",
-              )}
-            </Button>
-          )}
-          <Typography variant="subtitle2" sx={{ mt: 2 }}>
-            {t("ticketDetail.assignedEngineer")}
-          </Typography>
-          <Typography>
-            {assignedEngineer?.full_name ??
-              (ticket.data.assigned_user_id
-                ? t("ticketDetail.userNumber", {
-                    id: ticket.data.assigned_user_id,
-                  })
-                : t("ticketDetail.unassigned"))}
-          </Typography>
-          {ticket.data.assigned_team && (
-            <Typography color="text.secondary">
-              {t("ticketDetail.team")}: {ticket.data.assigned_team}
-            </Typography>
-          )}
-          {assignmentError && (
-            <Alert severity="error" sx={{ mt: 1 }}>
-              {assignmentError}
-            </Alert>
-          )}
-          <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
-            {hasPermission("ticket.assign.self") && (
-              <Button
-                variant="contained"
-                disabled={
-                  approvalPending ||
-                  claim.isPending ||
-                  ticket.data.assigned_user_id === user?.id ||
-                  !canTakeTicket
-                }
-                onClick={() => claim.mutate(false)}
-                title={
-                  !canTakeTicket ? t("ticketDetail.assignedAnother") : undefined
-                }
-              >
-                {ticket.data.assigned_user_id === user?.id
-                  ? t("ticketDetail.assignedToMe")
-                  : claim.isPending
-                    ? t("ticketDetail.assigning")
-                    : t("ticketActions.claim")}
-              </Button>
-            )}
-            {hasPermission("ticket.assign.team") && (
-              <Button
-                variant="outlined"
-                disabled={approvalPending}
-                title={
-                  approvalPending
-                    ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeAssignment")
-                    : undefined
-                }
-                onClick={() => {
-                  setAssignmentSearch("");
-                  setAssignmentDialog(true);
+              <Avatar
+                src={ticket.data.assigned_user_profile_picture_url || undefined}
+                aria-hidden="true"
+                sx={{
+                  width: 44, height: 44, fontSize: "1rem", fontWeight: 700,
+                  bgcolor: ticket.data.assigned_user_id ? "primary.main" : "action.disabledBackground",
+                  color: ticket.data.assigned_user_id ? "primary.contrastText" : "text.secondary",
                 }}
               >
-                {t(
-                  ticket.data.assigned_user_id
-                    ? "ticketDetail.reassignEngineer"
-                    : "ticketDetail.assignEngineer",
+                {ticket.data.assigned_user_id ? engineerInitials : undefined}
+              </Avatar>
+              <Box sx={{ minWidth: 0 }}>
+                <Typography variant="caption" color="text.secondary">
+                  {t("ticketDetail.assignedEngineer")}
+                </Typography>
+                <Typography variant="subtitle1" fontWeight={700} lineHeight={1.35}>
+                  {ticket.data.assigned_user_id
+                    ? clientChangeAssignee || t("ticketDetail.userNumber", { id: ticket.data.assigned_user_id })
+                    : t("ticketDetail.unassigned")}
+                </Typography>
+                {ticket.data.assigned_team && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+                    {t("ticketDetail.team")}: {ticket.data.assigned_team}
+                  </Typography>
                 )}
-              </Button>
+              </Box>
+            </Stack>
+            {assignmentError && (
+              <Alert severity="error" sx={{ mt: 1 }}>
+                {assignmentError}
+              </Alert>
             )}
-            {(ticket.data.assigned_user_id === user?.id ||
-              hasPermission("ticket.assign.team")) && (
-              <Button
-                color="warning"
-                variant="contained"
-                disabled={approvalPending}
-                onClick={() => setHandoverDialog(true)}
-              >
-                {t("ticketDetail.handOver")}
-              </Button>
+            <Stack direction="row" gap={1} flexWrap="wrap" sx={{ mt: 1 }}>
+              {hasPermission("ticket.assign.self") && (
+                <Button
+                  variant="contained"
+                  disabled={
+                    approvalPending ||
+                    claim.isPending ||
+                    ticket.data.assigned_user_id === user?.id ||
+                    !canTakeTicket
+                  }
+                  onClick={() => claim.mutate(false)}
+                  title={
+                    !canTakeTicket ? t("ticketDetail.assignedAnother") : undefined
+                  }
+                >
+                  {ticket.data.assigned_user_id === user?.id
+                    ? t("ticketDetail.assignedToMe")
+                    : claim.isPending
+                      ? t("ticketDetail.assigning")
+                      : t("ticketActions.claim")}
+                </Button>
+              )}
+              {hasPermission("ticket.assign.team") && (
+                <Button
+                  variant="outlined"
+                  disabled={approvalPending}
+                  title={
+                    approvalPending
+                      ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeAssignment")
+                      : undefined
+                  }
+                  onClick={() => {
+                    setAssignmentSearch("");
+                    setAssignmentDialog(true);
+                  }}
+                >
+                  {t(
+                    ticket.data.assigned_user_id
+                      ? "ticketDetail.reassignEngineer"
+                      : "ticketDetail.assignEngineer",
+                  )}
+                </Button>
+              )}
+              {(ticket.data.assigned_user_id === user?.id ||
+                hasPermission("ticket.assign.team")) && (
+                <Button
+                  color="warning"
+                  variant="contained"
+                  disabled={approvalPending}
+                  onClick={() => setHandoverDialog(true)}
+                >
+                  {t("ticketDetail.handOver")}
+                </Button>
+              )}
+            </Stack>
+            {allowedStatuses.length > 0 && (
+              <>
+                <Divider sx={{ my: 1.5 }} />
+                <Stack direction="row" gap={1} flexWrap="wrap">
+                  {allowedStatuses.some(
+                    (status) => status.code === "IN_PROGRESS",
+                  ) && (
+                    <Button
+                      variant="contained"
+                      disabled={approvalPending || changeStatus.isPending || claim.isPending}
+                      onClick={startProgress}
+                    >
+                      {changeStatus.isPending
+                        ? "Starting…"
+                        : isSharedSupportAssignment &&
+                            ticket.data.assigned_user_id !== user?.id
+                          ? t("ticketActions.claimAndStart")
+                          : "Start progress"}
+                    </Button>
+                  )}
+                  {allowedStatuses.some((status) => status.code === "RESOLVED") && (
+                    <Button
+                      color="success"
+                      variant="contained"
+                      disabled={!canPerformOwnedActions}
+                      title={
+                        !canPerformOwnedActions
+                          ? t("ticketDetail.onlyAssignedResolve")
+                          : undefined
+                      }
+                      onClick={() => {
+                        setTargetStatus("RESOLVED");
+                        setStatusDialog(true);
+                      }}
+                    >
+                      {t("ticketDetail.resolve")}
+                    </Button>
+                  )}
+                  {allowedStatuses.some(
+                    (status) => status.code === "PENDING_INTERNAL",
+                  ) && (
+                    <Button
+                      color="warning"
+                      variant="outlined"
+                      disabled={approvalPending}
+                      onClick={() => {
+                        setTargetStatus("PENDING_INTERNAL");
+                        setStatusDialog(true);
+                      }}
+                    >
+                      {t("ticketDetail.pending")}
+                    </Button>
+                  )}
+                  <Button
+                    variant="outlined"
+                    disabled={approvalPending}
+                    title={
+                      approvalPending
+                        ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeStatus")
+                        : undefined
+                    }
+                    onClick={() => {
+                      setCloseAfterResolve(user?.auto_close_on_resolve ?? true);
+                      setSaveCloseDefault(false);
+                      setStatusDialog(true);
+                    }}
+                  >
+                    {t("ticketDetail.changeStatus")}
+                  </Button>
+                </Stack>
+              </>
             )}
-          </Stack>
+          </Paper>
           <Divider sx={{ my: 2 }} />
           <Typography variant="subtitle2">
             {t("ticketDetail.internalEscalation")}
@@ -2637,90 +2935,6 @@ export function TicketDetailPage() {
               {t("ticketDetail.manageFollowers")}
             </Button>
           )}
-          {allowedStatuses.length > 0 && (
-            <Button
-              variant="outlined"
-              disabled={approvalPending}
-              title={
-                approvalPending
-                  ? approvalRejected ? "Contract approval was rejected." : t("ticketDetail.approvalBeforeStatus")
-                  : undefined
-              }
-              sx={{ mt: 2 }}
-              onClick={() => {
-                setCloseAfterResolve(Boolean(user?.auto_close_on_resolve));
-                setSaveCloseDefault(false);
-                setStatusDialog(true);
-              }}
-            >
-              {t("ticketDetail.changeStatus")}
-            </Button>
-          )}
-          <Stack direction="row" spacing={1} mt={1} flexWrap="wrap">
-            {allowedStatuses.some(
-              (status) => status.code === "IN_PROGRESS",
-            ) && (
-              <Button
-                variant="contained"
-                disabled={
-                  approvalPending ||
-                  changeStatus.isPending ||
-                  claim.isPending ||
-                  (isSharedSupportAssignment &&
-                    ticket.data.assigned_user_id !== user?.id &&
-                    !hasPermission("ticket.assign.self")) ||
-                  (!canTakeTicket &&
-                    !hasPermission("ticket.start_progress_any"))
-                }
-                title={
-                  !canTakeTicket
-                    ? "Only the assigned engineer can start progress"
-                    : undefined
-                }
-                onClick={startProgress}
-              >
-                {changeStatus.isPending
-                  ? "Starting…"
-                  : isSharedSupportAssignment &&
-                      ticket.data.assigned_user_id !== user?.id
-                    ? t("ticketActions.claimAndStart")
-                    : "Start progress"}
-              </Button>
-            )}
-            {allowedStatuses.some((status) => status.code === "RESOLVED") && (
-              <Button
-                color="success"
-                variant="contained"
-                disabled={!canPerformOwnedActions}
-                title={
-                  !canPerformOwnedActions
-                    ? t("ticketDetail.onlyAssignedResolve")
-                    : undefined
-                }
-                onClick={() => {
-                  setTargetStatus("RESOLVED");
-                  setStatusDialog(true);
-                }}
-              >
-                {t("ticketDetail.resolve")}
-              </Button>
-            )}
-            {allowedStatuses.some(
-              (status) => status.code === "PENDING_INTERNAL",
-            ) && (
-              <Button
-                color="warning"
-                variant="outlined"
-                disabled={approvalPending}
-                onClick={() => {
-                  setTargetStatus("PENDING_INTERNAL");
-                  setStatusDialog(true);
-                }}
-              >
-                {t("ticketDetail.pending")}
-              </Button>
-            )}
-          </Stack>
           <Paper
             variant="outlined"
             sx={{
@@ -3241,12 +3455,14 @@ export function TicketDetailPage() {
                 setTargetStatus(event.target.value);
                 setCreateKnowledgeArticle(false);
                 if (event.target.value === "RESOLVED")
-                  setCloseAfterResolve(Boolean(user?.auto_close_on_resolve));
+                  setCloseAfterResolve(user?.auto_close_on_resolve ?? true);
               }}
             >
               {allowedStatuses.map((status) => (
                 <MenuItem key={status.code} value={status.code}>
-                  {localized(status)}
+                  {status.code === "IN_PROGRESS" && ticket.data.assigned_user_id !== user?.id
+                    ? t("ticketActions.claimAndStart")
+                    : localized(status)}
                 </MenuItem>
               ))}
             </TextField>
@@ -3356,45 +3572,49 @@ export function TicketDetailPage() {
             )}
             {resolutionDetailsTarget && (
               <>
-                <Button
-                  variant="outlined"
-                  onClick={generateResolutionWithLocalAi}
-                  disabled={resolutionAiLoading}
-                  sx={{ mt: 1 }}
-                >
-                  {resolutionAiLoading
-                    ? "Drafting with local AI…"
-                    : "Draft resolution with local AI"}
-                </Button>
-                {resolutionAiError && (
-                  <Alert severity="error" sx={{ mt: 1 }}>
-                    {resolutionAiError}
-                  </Alert>
-                )}
-                {resolutionAiSuggestion && (
-                  <Alert severity="info" sx={{ mt: 1 }}>
-                    {resolutionAiSuggestion.customer_resolution && (
-                      <Typography variant="body2">
-                        <strong>Customer-facing wording:</strong>{" "}
-                        {resolutionAiSuggestion.customer_resolution}
-                      </Typography>
+                {ticketAi.data?.enabled === true && (
+                  <>
+                    <Button
+                      variant="outlined"
+                      onClick={generateResolutionWithLocalAi}
+                      disabled={resolutionAiLoading}
+                      sx={{ mt: 1 }}
+                    >
+                      {resolutionAiLoading
+                        ? "Drafting with local AI…"
+                        : "Draft resolution with local AI"}
+                    </Button>
+                    {resolutionAiError && (
+                      <Alert severity="error" sx={{ mt: 1 }}>
+                        {resolutionAiError}
+                      </Alert>
                     )}
-                    {resolutionAiSuggestion.preventive_action && (
-                      <Typography variant="body2">
-                        <strong>Preventive action:</strong>{" "}
-                        {resolutionAiSuggestion.preventive_action}
-                      </Typography>
-                    )}
-                    {resolutionAiSuggestion.missing_closure_information.length >
-                      0 && (
-                      <Typography variant="body2">
-                        <strong>Still needed:</strong>{" "}
-                        {resolutionAiSuggestion.missing_closure_information.join(
-                          " · ",
+                    {resolutionAiSuggestion && (
+                      <Alert severity="info" sx={{ mt: 1 }}>
+                        {resolutionAiSuggestion.customer_resolution && (
+                          <Typography variant="body2">
+                            <strong>Customer-facing wording:</strong>{" "}
+                            {resolutionAiSuggestion.customer_resolution}
+                          </Typography>
                         )}
-                      </Typography>
+                        {resolutionAiSuggestion.preventive_action && (
+                          <Typography variant="body2">
+                            <strong>Preventive action:</strong>{" "}
+                            {resolutionAiSuggestion.preventive_action}
+                          </Typography>
+                        )}
+                        {resolutionAiSuggestion.missing_closure_information.length >
+                          0 && (
+                          <Typography variant="body2">
+                            <strong>Still needed:</strong>{" "}
+                            {resolutionAiSuggestion.missing_closure_information.join(
+                              " · ",
+                            )}
+                          </Typography>
+                        )}
+                      </Alert>
                     )}
-                  </Alert>
+                  </>
                 )}
                 <TextField
                   name="resolution_summary"
@@ -3643,61 +3863,60 @@ export function TicketDetailPage() {
                     />
                   </Tooltip>
                 </Stack>}
-                {targetStatus === "RESOLVED" &&
-                  hasPermission("ticket.close") && (
-                    <Stack
-                      direction={{ xs: "column", sm: "row" }}
-                      alignItems={{ xs: "stretch", sm: "center" }}
-                      gap={{ xs: 0, sm: 1 }}
-                      sx={{ py: 0.5, borderTop: 1, borderColor: "divider" }}
-                    >
-                      <FormControlLabel
-                        sx={{ m: 0 }}
-                        control={
-                          <Switch
-                            size="small"
-                            checked={closeAfterResolve}
-                            onChange={(_, checked) =>
-                              setCloseAfterResolve(checked)
-                            }
-                          />
-                        }
-                        label={t("ticketDetail.closeAfterResolve")}
-                      />
-                      <Tooltip
-                        title={t("ticketDetail.closeAfterResolveHelp")}
-                        arrow
-                      >
-                        <InfoOutlined
-                          color="action"
-                          fontSize="small"
-                          aria-label={t("ticketDetail.closeAfterResolveHelp")}
-                        />
-                      </Tooltip>
-                      {hasPermission("ticket.auto_close_on_resolve") && (
-                        <FormControlLabel
-                          sx={{
-                            m: 0,
-                            marginInlineStart: { sm: "auto" },
-                            "& .MuiFormControlLabel-label": {
-                              typography: "caption",
-                            },
-                          }}
-                          control={
-                            <Checkbox
-                              size="small"
-                              checked={saveCloseDefault}
-                              onChange={(_, checked) =>
-                                setSaveCloseDefault(checked)
-                              }
-                            />
-                          }
-                          label={t("ticketDetail.saveResolutionDefault")}
-                        />
-                      )}
-                    </Stack>
-                  )}
               </>
+            )}
+            {canCloseAfterResolve && (
+              <Stack
+                direction={{ xs: "column", sm: "row" }}
+                alignItems={{ xs: "stretch", sm: "center" }}
+                gap={{ xs: 0, sm: 1 }}
+                sx={{ py: 0.5, borderTop: 1, borderColor: "divider" }}
+              >
+                <FormControlLabel
+                  sx={{ m: 0 }}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={closeAfterResolve}
+                      onChange={(_, checked) =>
+                        setCloseAfterResolve(checked)
+                      }
+                    />
+                  }
+                  label={t("ticketDetail.closeAfterResolve")}
+                />
+                <Tooltip
+                  title={t("ticketDetail.closeAfterResolveHelp")}
+                  arrow
+                >
+                  <InfoOutlined
+                    color="action"
+                    fontSize="small"
+                    aria-label={t("ticketDetail.closeAfterResolveHelp")}
+                  />
+                </Tooltip>
+                {hasPermission("ticket.auto_close_on_resolve") && (
+                  <FormControlLabel
+                    sx={{
+                      m: 0,
+                      marginInlineStart: { sm: "auto" },
+                      "& .MuiFormControlLabel-label": {
+                        typography: "caption",
+                      },
+                    }}
+                    control={
+                      <Checkbox
+                        size="small"
+                        checked={saveCloseDefault}
+                        onChange={(_, checked) =>
+                          setSaveCloseDefault(checked)
+                        }
+                      />
+                    }
+                    label={t("ticketDetail.saveResolutionDefault")}
+                  />
+                )}
+              </Stack>
             )}
             {(targetStatus === "RESOLVED" || targetStatus === "CLOSED") &&
               (hasPermission("ticket.comment.public") ||
@@ -3796,7 +4015,9 @@ export function TicketDetailPage() {
             >
               {transitionSubmitting
                 ? t("ticketDetail.uploadingSaving")
-                : t("ticketDetail.changeStatus")}
+                : targetStatus === "RESOLVED"
+                  ? t(willCloseAfterResolve ? "ticketDetail.resolveAndClose" : "ticketDetail.resolveOnly")
+                  : t("ticketDetail.changeStatus")}
             </Button>
           </DialogActions>
         </Box>
@@ -4391,30 +4612,53 @@ export function TicketDetailPage() {
                 {callerError}
               </Alert>
             )}
-            <TextField
-              select
-              name="requester_contact_id"
-              label={t("ticketDetail.caller")}
+            {callerContacts.isError && (
+              <Alert severity="error" sx={{ mb: 1 }}>
+                {t("ticketDetail.callerSearchFailed")}
+              </Alert>
+            )}
+            <Autocomplete
               fullWidth
-              margin="normal"
-              value={callerSelection}
-              onChange={(event) =>
-                setCallerSelection(String(event.target.value))
-              }
-              helperText={t("ticketDetail.activeCallersHelp")}
-            >
-              <MenuItem value="">{t("ticketDetail.noCaller")}</MenuItem>
-              {callerContacts.data
-                ?.filter((contact) => contact.is_active)
-                .map((contact) => (
-                  <MenuItem key={contact.id} value={contact.id}>
-                    {contact.full_name} —{" "}
-                    {contact.phone_number ??
-                      contact.email ??
-                      t("ticketDetail.noContactDetails")}
-                  </MenuItem>
-                ))}
-            </TextField>
+              options={callerContacts.data?.filter((contact) => contact.is_active) ?? []}
+              value={callerContacts.data?.find((contact) => String(contact.id) === callerSelection) ?? null}
+              onChange={(_, contact) => setCallerSelection(contact ? String(contact.id) : "")}
+              getOptionLabel={(contact) => contact.full_name}
+              getOptionKey={(contact) => contact.id}
+              isOptionEqualToValue={(option, value) => option.id === value.id}
+              filterOptions={filterCallerOptions}
+              loading={callerContacts.isFetching}
+              noOptionsText={t("ticketDetail.noMatchingCallers")}
+              renderOption={(props, contact) => {
+                const { key, ...optionProps } = props;
+                const details = [
+                  contact.phone_number,
+                  contact.email,
+                  contact.whatsapp_username && `@${contact.whatsapp_username}`,
+                  contact.code,
+                ].filter(Boolean);
+                return (
+                  <li key={key} {...optionProps}>
+                    <Box sx={{ minWidth: 0, overflowWrap: "anywhere" }}>
+                      <Typography variant="body2" fontWeight={600}>
+                        {contact.full_name}
+                      </Typography>
+                      <Typography variant="caption" color="text.secondary">
+                        {details.length ? details.join(" \u00b7 ") : t("ticketDetail.noContactDetails")}
+                      </Typography>
+                    </Box>
+                  </li>
+                );
+              }}
+              renderInput={(params) => (
+                <TextField
+                  {...params}
+                  label={t("ticketDetail.caller")}
+                  placeholder={t("ticketDetail.callerSearchPlaceholder")}
+                  helperText={t("ticketDetail.activeCallersHelp")}
+                  margin="normal"
+                />
+              )}
+            />
             {hasPermission("contact.manage") && (
               <Button
                 type="button"
@@ -4968,7 +5212,7 @@ export function TicketDetailPage() {
               ...(hasPermission("ticket.change.priority")
                 ? { priority: values.priority }
                 : {}),
-              ...(hasPermission("ticket.change.client")
+              ...(hasPermission("ticket.change.client") && editClientId !== String(ticket.data?.client_id)
                 ? {
                     client_id: Number(
                       values.client_id || ticket.data?.client_id,
@@ -5115,17 +5359,12 @@ export function TicketDetailPage() {
                 label={t("ticketDetail.customer")}
                 value={editClientId}
                 onChange={(event) => setEditClientId(event.target.value)}
-                disabled={
-                  !hasPermission("ticket.change.client") ||
-                  Boolean(
-                    ticket.data.branch_id || ticket.data.requester_contact_id,
-                  )
-                }
+                disabled={!hasPermission("ticket.change.client") || ticketClients.isPending}
                 fullWidth
               >
-                {!hasPermission("ticket.change.client") && (
+                {!ticketClients.data?.some((client) => client.id === ticket.data?.client_id) && (
                   <MenuItem value={String(ticket.data.client_id)}>
-                    {t("ticketDetail.currentCustomer")}
+                    {ticket.data.client_name || t("ticketDetail.currentCustomer")}
                   </MenuItem>
                 )}
                 {ticketClients.data?.map((value) => (
@@ -5167,12 +5406,15 @@ export function TicketDetailPage() {
                 fullWidth
               />
             </Stack>
-            {Boolean(
-              ticket.data.branch_id || ticket.data.requester_contact_id,
-            ) &&
+            {ticketClients.isError && (
+              <Alert severity="error" sx={{ mt: 1 }}>
+                {apiErrorMessage(ticketClients.error)}
+              </Alert>
+            )}
+            {editClientId !== String(ticket.data.client_id) &&
               hasPermission("ticket.change.client") && (
                 <Alert severity="info" sx={{ mt: 1 }}>
-                  {t("ticketDetail.customerChangeBlocked")}
+                  {t("ticketDetail.customerChangeConsequences")}
                 </Alert>
               )}
             <Divider sx={{ my: 2 }} />
@@ -5372,6 +5614,8 @@ export function TicketDetailPage() {
               required
               name="reason"
               label={t("ticketDetail.changeReason")}
+              value={editReason ?? (editClientId !== String(ticket.data.client_id) ? defaultClientChangeReason : "")}
+              onChange={(event) => setEditReason(event.target.value)}
               fullWidth
               multiline
               rows={2}
@@ -5444,7 +5688,7 @@ export function TicketDetailPage() {
             multiline
             rows={2}
             margin="normal"
-            inputProps={{ minLength: 5 }}
+            inputProps={{ minLength: 5, maxLength: 500 }}
           />
           {slaPreviewError && <Alert severity="error">{slaPreviewError}</Alert>}
         </DialogContent>

@@ -222,25 +222,22 @@ export function clearStoredTokens() {
   refreshStorage().removeItem(sessionExpiryKey);
 }
 
-export function consumeSessionEndReason() {
-  const value = tokenStorage().getItem(sessionEndReasonKey);
-  tokenStorage().removeItem(sessionEndReasonKey);
-  return value;
+export function storedSessionEndReason() {
+  return tokenStorage().getItem(sessionEndReasonKey);
 }
-export function consumeReturnPath() {
-  const value = tokenStorage().getItem(returnPathKey);
+export function recordSessionEnd(reason: string) {
+  tokenStorage().setItem(sessionEndReasonKey, reason);
   tokenStorage().removeItem(returnPathKey);
-  return value;
+}
+export function clearSessionEndState() {
+  tokenStorage().removeItem(sessionEndReasonKey);
+  tokenStorage().removeItem(returnPathKey);
 }
 export function storedSessionExpiry() {
   return refreshStorage().getItem(sessionExpiryKey);
 }
 export function expireSessionByPolicy() {
-  tokenStorage().setItem(sessionEndReasonKey, "expired");
-  tokenStorage().setItem(
-    returnPathKey,
-    `${window.location.pathname}${window.location.search}${window.location.hash}`,
-  );
+  recordSessionEnd("expired");
   diagnostic("INACTIVITY_EXPIRY");
   clearStoredTokens();
   window.dispatchEvent(
@@ -412,11 +409,7 @@ api.interceptors.response.use(
         !refreshToken
       ) {
         diagnostic("STORAGE_LOSS", 401);
-        tokenStorage().setItem(sessionEndReasonKey, "storage_loss");
-        tokenStorage().setItem(
-          returnPathKey,
-          `${window.location.pathname}${window.location.search}${window.location.hash}`,
-        );
+        if (!storedSessionEndReason()) recordSessionEnd("storage_loss");
         clearStoredTokens();
         window.dispatchEvent(
           new CustomEvent("support-hub-session-expired", {
@@ -439,11 +432,7 @@ api.interceptors.response.use(
     } catch (refreshError) {
       const reason = authoritativeSessionEndReason(refreshError);
       if (reason) {
-        tokenStorage().setItem(sessionEndReasonKey, reason);
-        tokenStorage().setItem(
-          returnPathKey,
-          `${window.location.pathname}${window.location.search}${window.location.hash}`,
-        );
+        if (!storedSessionEndReason()) recordSessionEnd(reason);
         clearStoredTokens();
         window.dispatchEvent(
           new CustomEvent("support-hub-session-expired", {
@@ -464,11 +453,9 @@ api.interceptors.response.use(
 
 window.addEventListener("storage", (event) => {
   if (event.key === refreshTokenKey && !event.newValue) {
-    tokenStorage().setItem(sessionEndReasonKey, "signed_out_elsewhere");
-    tokenStorage().setItem(
-      returnPathKey,
-      `${window.location.pathname}${window.location.search}${window.location.hash}`,
-    );
+    recordSessionEnd("signed_out_elsewhere");
+    tokenStorage().removeItem(accessTokenKey);
+    tokenStorage().removeItem(refreshTokenKey);
     setAccessToken(null);
     diagnostic("SIGNED_OUT_ELSEWHERE");
     window.dispatchEvent(

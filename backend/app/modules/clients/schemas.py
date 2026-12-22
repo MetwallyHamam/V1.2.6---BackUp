@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, StringConstraints
 
@@ -634,3 +634,16 @@ class TicketSubcategoryRead(OrmModel):
     name: str
     name_ar: str | None
     is_active: bool
+
+
+
+CursorRow = TypeVar("CursorRow")
+
+
+class ClientCursorPage(BaseModel, Generic[CursorRow]):
+    items: list[CursorRow]
+    next_cursor: int | None
+
+
+class ClientContactRow(ContactRead):
+    branch_name: str | None = None

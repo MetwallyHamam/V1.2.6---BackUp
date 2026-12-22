@@ -438,7 +438,7 @@ def test_contract_coverage_requires_audited_override(
     assert created.json()["contract_id"] == contract.json()["id"]
 
 
-def test_extended_contract_releases_stale_ticket_approval_block(
+def test_extended_contract_keeps_ticket_workflow_assignment_required(
     client: TestClient, admin_headers: dict[str, str], database: Session
 ) -> None:
     status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
@@ -483,7 +483,7 @@ def test_extended_contract_releases_stale_ticket_approval_block(
         json={"end_date": str(date.today() + timedelta(days=60)), "status": "ACTIVE", "is_active": True},
     )
     assert extended.status_code == 200, extended.text
-    progressed = client.post(
+    blocked = client.post(
         f"/api/v1/tickets/{created.json()['id']}/transition",
         headers=admin_headers,
         json={
@@ -492,14 +492,14 @@ def test_extended_contract_releases_stale_ticket_approval_block(
             "version": created.json()["version"],
         },
     )
-    assert progressed.status_code == 200, progressed.text
-    assert progressed.json()["entitlement_status"] == "COVERED"
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"]["code"] == "TICKET_NOT_ASSIGNED_TO_ACTOR"
     ticket = database.get(Ticket, created.json()["id"])
-    assert ticket is not None and ticket.contract_id == contract.json()["id"]
+    assert ticket is not None and ticket.assigned_user_id is None
     approval = database.scalar(
         select(EntitlementApproval).where(EntitlementApproval.ticket_id == ticket.id)
     )
-    assert approval is not None and approval.status == "CANCELLED"
+    assert approval is not None and approval.status == "PENDING"
 
 
 def test_contract_coverage_rejects_invalid_context_and_duplicates(

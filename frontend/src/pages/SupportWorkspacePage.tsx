@@ -1,3 +1,4 @@
+import { canChangeTicketStatus, childTicketUnavailableKey, ticketActionBlocked, ticketWorkflowAction, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
 import {
   Add,
   ArrowForwardIos,
@@ -85,13 +86,14 @@ import { OperationPanels } from "../components/HomeOperations";
 import { TechnicalText } from "../components/TechnicalText";
 import { playNotificationSound } from "../utils/notificationSound";
 
-type TicketCard = {
+type TicketCard = TicketActionSnapshot & {
   id: number;
   ticket_number: string;
   subject: string;
   client_name?: string;
   priority: string;
   status_id: number;
+  status_code?: string;
   assigned_user_id?: number;
   assigned_user_name?: string;
   is_shared_assignment?: boolean;
@@ -1011,7 +1013,7 @@ function StandardSupportWorkspace() {
     )
       return null;
     const canClaimAndStart =
-      canStartProgress &&
+      canChangeTicketStatus(ticket, user?.id, hasPermission, "IN_PROGRESS") &&
       ["NEW", "TRIAGED", "ASSIGNED", "REOPENED"].includes(statusFor(ticket)?.code ?? "");
     return (
       <>
@@ -1399,7 +1401,9 @@ function StandardSupportWorkspace() {
       window.removeEventListener("offline", disconnected);
     };
   }, [queryClient]);
-  const menuStatusCode = menu ? statusFor(menu.ticket)?.code : undefined;
+  const menuStatusCode = menu ? menu.ticket.status_code || statusFor(menu.ticket)?.code : undefined;
+  const workflowAction = ticketWorkflowAction(hasPermission);
+  const childTicketReason = childTicketUnavailableKey(menu?.ticket, menuStatusCode, hasPermission);
   const menuIsTerminal = ["RESOLVED", "CLOSED", "CANCELLED"].includes(
     menuStatusCode ?? "",
   );
@@ -3577,6 +3581,19 @@ function StandardSupportWorkspace() {
         >
           Common actions
         </ListSubheader>
+        {menu && workflowAction && (
+          <MenuItem disabled={ticketActionBlocked(menu.ticket) || !canChangeTicketStatus(menu.ticket, user?.id, hasPermission)} onClick={() => openAction(menu.ticket, workflowAction)}>
+            {t("ticketsList.workflowMenu")}
+          </MenuItem>
+        )}
+        {menu && (
+          <MenuItem disabled={Boolean(childTicketReason)} onClick={() => openAction(menu.ticket, "add-child")}>
+            <Stack>
+              <Typography component="span">{t("ticketsList.addChildTicket")}</Typography>
+              {childTicketReason && <Typography component="span" variant="caption">{t(childTicketReason)}</Typography>}
+            </Stack>
+          </MenuItem>
+        )}
         {hasPermission("ticket.copy") && (
           <MenuItem
             onClick={() => {

@@ -71,7 +71,9 @@ from app.modules.clients.schemas import (
     ClientAccessUpdate,
     ClientBulkCountryAssign,
     ClientBulkCountryAssignResult,
+    ClientContactRow,
     ClientCreate,
+    ClientCursorPage,
     ClientHierarchyNode,
     ClientHierarchyRead,
     ClientLocationCreate,
@@ -1400,24 +1402,45 @@ def list_branches(
     )
 
 
+@router.get("/{client_id}/branches/page", response_model=ClientCursorPage[BranchRead])
+def page_client_branches(
+    client_id: int,
+    cursor: int | None = Query(default=None, ge=1, le=9_223_372_036_854_775_807),
+    limit: int = Query(default=5, ge=1, le=50),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("client.view")),
+) -> ClientCursorPage[BranchRead]:
+    statement = select(Branch).where(Branch.client_id == client_id)
+    if cursor is not None:
+        statement = statement.where(Branch.id > cursor)
+    rows = list(db.scalars(statement.order_by(Branch.id).limit(limit + 1)))
+    return ClientCursorPage(
+        items=[BranchRead.model_validate(row) for row in rows[:limit]],
+        next_cursor=rows[limit - 1].id if len(rows) > limit else None,
+    )
+
+
 @router.post("/{client_id}/branches", response_model=BranchRead, status_code=201)
 def create_branch(
     client_id: int,
     data: BranchCreate,
     db: Session = Depends(get_db),
-    actor: User = Depends(require_any_permission("client.manage", "project.manage.assigned")),
+    actor: User = Depends(
+        require_any_permission("client.manage", "client.branch.create", "project.manage.assigned")
+    ),
 ) -> Branch:
     client = db.get(Client, client_id)
     if not client:
         raise NotFoundError()
     access = effective_permissions(db, actor)
     if "client.manage" not in access.permissions:
-        if "project.create" not in access.permissions or actor.department_id is None:
-            raise AuthorizationError("Branch creation requires Project Management and an owning department.")
-        if client.owner_department_id != actor.department_id or (
-            access.client_scope_ids and client_id not in access.client_scope_ids
-        ):
-            raise AuthorizationError("Project managers can add branches only to clients they can manage in their own department.")
+        if access.client_scope_ids and client_id not in access.client_scope_ids:
+            raise AuthorizationError("You can add branches only to clients in your scope.")
+        if "client.branch.create" not in access.permissions:
+            if "project.create" not in access.permissions or actor.department_id is None:
+                raise AuthorizationError("Branch creation requires Project Management and an owning department.")
+            if client.owner_department_id != actor.department_id:
+                raise AuthorizationError("Project managers can add branches only to clients they can manage in their own department.")
     if data.escalation_contact_id:
         contact = db.get(Contact, data.escalation_contact_id)
         if not contact or contact.client_id != client_id:
@@ -1473,6 +1496,34 @@ def update_branch(
     return branch
 
 
+def _contact_matches_client(client_id: int) -> ColumnElement[bool]:
+    linked = select(ContactClientLink.contact_id).where(ContactClientLink.client_id == client_id)
+    return or_(Contact.client_id == client_id, Contact.id.in_(linked))
+
+
+@router.get("/{client_id}/contacts/page", response_model=ClientCursorPage[ClientContactRow])
+def page_client_contacts(
+    client_id: int,
+    cursor: int | None = Query(default=None, ge=1, le=9_223_372_036_854_775_807),
+    limit: int = Query(default=5, ge=1, le=50),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("client.view")),
+) -> ClientCursorPage[ClientContactRow]:
+    statement = select(Contact, Branch.name).outerjoin(
+        Branch, (Contact.branch_id == Branch.id) & (Branch.client_id == client_id),
+    ).where(_contact_matches_client(client_id))
+    if cursor is not None:
+        statement = statement.where(Contact.id > cursor)
+    rows = db.execute(statement.order_by(Contact.id).limit(limit + 1)).all()
+    return ClientCursorPage(
+        items=[
+            ClientContactRow.model_validate(contact).model_copy(update={"branch_name": branch_name})
+            for contact, branch_name in rows[:limit]
+        ],
+        next_cursor=rows[limit - 1][0].id if len(rows) > limit else None,
+    )
+
+
 @catalog_router.get("/contacts", response_model=list[ContactRead])
 def list_contacts(
     client_id: int | None = None,
@@ -1495,10 +1546,7 @@ def list_contacts(
     )
     statement = select(Contact)
     if client_id is not None:
-        linked = select(ContactClientLink.contact_id).where(
-            ContactClientLink.client_id == client_id
-        )
-        statement = statement.where(or_(Contact.client_id == client_id, Contact.id.in_(linked)))
+        statement = statement.where(_contact_matches_client(client_id))
     return list(db.scalars(statement.order_by(recent_use.desc(), Contact.full_name)))
 
 

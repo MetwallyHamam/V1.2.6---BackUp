@@ -12,6 +12,36 @@ from app.modules.shifts.models import Shift, ShiftType
 from app.modules.shifts.schemas import ScheduleRecurrence
 
 
+def test_shift_type_icon_persists_and_appears_in_calendar(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    url = "/api/v1/shift-types"
+    created = client.post(url, headers=admin_headers, json={"name": "Icon test shift", "icon_key": "moon"})
+    assert created.status_code == 201, created.text
+    type_id = created.json()["id"]
+    assert created.json()["icon_key"] == "moon"
+
+    updated = client.patch(f"{url}/{type_id}", headers=admin_headers, json={"name": "Icon test shift", "icon_key": "headset"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["icon_key"] == "headset"
+    invalid = client.patch(f"{url}/{type_id}", headers=admin_headers, json={"name": "Icon test shift", "icon_key": "unknown-icon"})
+    assert invalid.status_code == 422
+    legacy_edit = client.patch(f"{url}/{type_id}", headers=admin_headers, json={"name": "Icon test shift"})
+    assert legacy_edit.json()["icon_key"] == "headset"
+
+    admin = database.scalar(select(User).where(User.username == "admin"))
+    assert admin is not None
+    start = datetime(2026, 12, 20, 10, tzinfo=UTC)
+    shift = Shift(shift_type_id=type_id, user_id=admin.id, created_by_user_id=admin.id,
+                  starts_at=start, ends_at=start + timedelta(hours=3), status="PUBLISHED")
+    database.add(shift)
+    database.commit()
+    calendar = client.get("/api/v1/shift-calendar", headers=admin_headers)
+    assert calendar.status_code == 200, calendar.text
+    row = next(row for row in calendar.json() if row["id"] == shift.id)
+    assert row["shift_icon"] == "headset"
+
+
 def test_real_date_recurrence_handles_month_lengths_leap_year_and_cross_year() -> None:
     leap=recurrence_dates(ScheduleRecurrence(frequency="DAILY",date_from=date(2028,2,1),date_to=date(2028,2,29)))
     normal=recurrence_dates(ScheduleRecurrence(frequency="DAILY",date_from=date(2027,2,1),date_to=date(2027,2,28)))

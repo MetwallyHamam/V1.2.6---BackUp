@@ -16,7 +16,7 @@ export function ProtectedRoute() {
   const implementation = isImplementationEntryRoute(location.pathname)
   const loginPath = assistant ? `${supportAssistantAppPath}/login` : implementation ? implementationLoginPath : '/login'
   const passwordPath = assistant ? `${supportAssistantAppPath}/change-password` : implementation ? implementationPasswordPath : '/change-password'
-  if (!user) return <Navigate to={loginPath} replace state={{ from: location }} />
+  if (!user) return <Navigate to={loginPath} replace />
   if (user.require_password_change) {
     if (location.pathname === passwordPath) return <Outlet />
     return <Navigate to={passwordPath} replace state={location.state} />
@@ -45,7 +45,7 @@ export function ProtectedRoute() {
       : <Navigate to={adminWorkspacePath} replace />
   }
   if (location.pathname === implementationEntryPath) return <Outlet />
-  if (user.user_type === 'EMPLOYEE' && ['/', '/home'].includes(location.pathname)) {
+  if (user.user_type === 'EMPLOYEE' && location.pathname === '/') {
     const preferred = preferredWorkspace(user.id, hasPermission)
     if (preferred) return <Navigate to={preferred.path} replace />
   }

@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { createElement, type PropsWithChildren } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { api } from "../api/client";
+import { canChangeTicketStatus } from "../utils/ticketActionAvailability";
 import {
   ticketCardDropMode,
   ticketCardAllowsResolutionAttachments,
@@ -8,7 +13,65 @@ import {
   ticketCardRequiresResolution,
   ticketCardTransitionMode,
   ticketNeedsApprovalAttention,
+  useTicketWorkflowTransitions,
 } from "../pages/TicketsPage";
+
+describe("ticket context workflow requests", () => {
+  it("limits status changes to the owner or claim-and-start from Support", () => {
+    const permissions = new Set(["ticket.change.status", "ticket.start.progress", "ticket.assign.self"]);
+    const hasPermission = (permission: string) => permissions.has(permission);
+    expect(canChangeTicketStatus({ assigned_user_id: 41 }, 41, hasPermission, "PENDING_INTERNAL")).toBe(true);
+    expect(canChangeTicketStatus({ assigned_user_id: 42 }, 41, hasPermission, "IN_PROGRESS")).toBe(false);
+    expect(canChangeTicketStatus({ assigned_user_id: null, is_shared_assignment: true }, 41, hasPermission, "IN_PROGRESS")).toBe(false);
+
+    const support = { assigned_user_id: 42, is_shared_assignment: true };
+    expect(canChangeTicketStatus(support, 41, hasPermission, "IN_PROGRESS")).toBe(true);
+    expect(canChangeTicketStatus(support, 41, hasPermission, "PENDING_INTERNAL")).toBe(false);
+    permissions.delete("ticket.assign.self");
+    expect(canChangeTicketStatus(support, 41, hasPermission, "IN_PROGRESS")).toBe(false);
+  });
+
+  function renderWorkflow(ticket?: { id: number; version: number }) {
+    const client = new QueryClient({ defaultOptions: { queries: { retryDelay: 0 } } });
+    return renderHook(({ selected }) => useTicketWorkflowTransitions(selected), {
+      initialProps: { selected: ticket },
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(QueryClientProvider, { client }, children),
+    });
+  }
+
+  it("fetches on opening the menu and reuses results until the ticket version changes", async () => {
+    const get = vi.spyOn(api, "get").mockResolvedValue({ data: [{ id: 3, code: "IN_PROGRESS" }] });
+    try {
+      const view = renderWorkflow();
+      expect(get).not.toHaveBeenCalled();
+      view.rerender({ selected: { id: 12, version: 1 } });
+      await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+      expect(get).toHaveBeenCalledWith("/tickets/12/allowed-transitions", {
+        signal: expect.any(AbortSignal),
+      });
+      view.rerender({ selected: undefined });
+      view.rerender({ selected: { id: 12, version: 1 } });
+      expect(get).toHaveBeenCalledTimes(1);
+      view.rerender({ selected: { id: 12, version: 2 } });
+      await waitFor(() => expect(view.result.current.isSuccess).toBe(true));
+      expect(get).toHaveBeenCalledTimes(2);
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it("surfaces an API failure without retrying automatically", async () => {
+    const get = vi.spyOn(api, "get").mockRejectedValue(new Error("Database busy"));
+    try {
+      const view = renderWorkflow({ id: 12, version: 1 });
+      await waitFor(() => expect(view.result.current.isError).toBe(true));
+      expect(get).toHaveBeenCalledTimes(1);
+    } finally {
+      get.mockRestore();
+    }
+  });
+});
 
 describe("ticket board assignment lane", () => {
   it("self-assigns an unassigned or shared ticket", () => {
@@ -96,6 +159,7 @@ describe("ticket card resolution navigation", () => {
       false,
     );
     expect(ticketCardRequiresResolution("CLOSED", "RESOLVED", true)).toBe(true);
+    expect(ticketCardRequiresResolution("RESOLVED", "ASSIGNED", true, true)).toBe(true);
     expect(
       ticketCardDropMode(
         "RESOLVED",

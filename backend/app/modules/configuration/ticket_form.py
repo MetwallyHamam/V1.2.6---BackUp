@@ -5,6 +5,8 @@ from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
 from app.modules.configuration.models import TicketFormFieldSetting
+from app.modules.iam.models import User
+from app.modules.iam.service import effective_permissions
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,7 @@ TICKET_FIELD_DEFINITIONS = (
         "assigned_team", "Assigned team", "ADDITIONAL", 230, True, False, "ticket.assign.team"
     ),
     TicketFieldDefinition(
-        "assigned_user_id", "Assigned engineer", "ADDITIONAL", 240, True, False, "ticket.assign.team"
+        "assigned_user_id", "Assigned engineer", "ADDITIONAL", 240, permission="ticket.assign.team"
     ),
     TicketFieldDefinition(
         "follower_user_ids", "Followers", "ADDITIONAL", 250, True, False, "ticket.assign.team"
@@ -84,12 +86,18 @@ def ticket_field_settings(db: Session) -> list[TicketFormFieldSetting]:
     return [rows[item.key] for item in TICKET_FIELD_DEFINITIONS if item.key in rows]
 
 
-def validate_required_ticket_fields(db: Session, data: object) -> None:
+def validate_required_ticket_fields(db: Session, data: object, actor: User) -> None:
     missing: list[str] = []
+    permissions: set[str] | None = None
     for setting in ticket_field_settings(db):
         definition = DEFINITIONS_BY_KEY[setting.field_key]
         if not setting.is_visible or not setting.is_required or not definition.can_require:
             continue
+        if definition.permission:
+            if permissions is None:
+                permissions = set(effective_permissions(db, actor).permissions)
+            if definition.permission not in permissions:
+                continue
         value = getattr(data, setting.field_key, None)
         if value is None or value == "" or value == []:
             missing.append(definition.label)

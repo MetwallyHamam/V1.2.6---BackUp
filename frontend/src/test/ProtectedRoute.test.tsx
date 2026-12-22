@@ -15,17 +15,20 @@ beforeEach(() => {
   auth.permissions.clear()
 })
 
-function LoginDestination(){const location=useLocation();const from=(location.state as {from?:{pathname?:string;search?:string}}|null)?.from;return <div>Login destination {from?.pathname}{from?.search}</div>}
+function LoginDestination() {
+  const location = useLocation()
+  return <div>Login destination {location.pathname}{location.state ? ' with retained route state' : ''}</div>
+}
 
 test.each([
   ['/private', '/login'],
   ['/support-assistant-app/tickets/42', '/support-assistant-app/login'],
-])('redirects an anonymous request for %s to %s and preserves the destination', (path, login) => {
+])('redirects an anonymous request for %s to %s without retaining the previous page', (path, login) => {
   render(<MemoryRouter initialEntries={[`${path}?ticket=42`]}><Routes>
     <Route path={login} element={<LoginDestination/>} />
     <Route element={<ProtectedRoute />}><Route path={path} element={<div>Private</div>} /></Route>
   </Routes></MemoryRouter>)
-  expect(screen.getByText(`Login destination ${path}?ticket=42`)).toBeInTheDocument()
+  expect(screen.getByText(`Login destination ${login}`)).toBeInTheDocument()
 })
 
 test.each([
@@ -73,7 +76,7 @@ test.each(['/', '/home', '/support-workspace'])('recovers an older Assistant sho
         <Route path="/support-assistant-app" element={<div>Assistant</div>} />
       </Route>
     </Routes></MemoryRouter>)
-    expect(screen.getByText('Login destination /support-assistant-app?tab=mine')).toBeInTheDocument()
+    expect(screen.getByText('Login destination /support-assistant-app/login')).toBeInTheDocument()
     expect(screen.queryByText('Global workspace')).not.toBeInTheDocument()
   } finally { window.name = previousName }
 })

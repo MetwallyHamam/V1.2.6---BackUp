@@ -3,6 +3,8 @@ type ResolutionOption = {
   code?: string;
   name: string;
   is_default_resolution_service?: boolean;
+  is_default?: boolean;
+  is_active?: boolean;
 };
 
 export function defaultResolutionService(options: ResolutionOption[] = []) {
@@ -12,8 +14,7 @@ export function defaultResolutionService(options: ResolutionOption[] = []) {
 }
 
 export function defaultResolutionRootCause(options: ResolutionOption[] = []) {
-  return options.find((option) => option.code?.toUpperCase() === "OTHER")
-    ?? options.find((option) => option.name.trim().toLowerCase() === "other");
+  return options.find((option) => option.is_default && option.is_active !== false);
 }
 
 export function resolutionSelection(

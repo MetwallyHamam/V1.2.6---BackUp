@@ -1,19 +1,31 @@
-import { Add, OpenInNew } from "@mui/icons-material";
-import { Alert, Button, CircularProgress, List, ListItemButton, ListItemText, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { Add, MoreVert, OpenInNew } from "@mui/icons-material";
+import { Alert, Button, CircularProgress, IconButton, List, ListItem, ListItemButton, ListItemText, Menu, MenuItem, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { supportAssistantAppPath } from "../auth/supportAssistantApp";
+import { canChangeTicketStatus, childTicketUnavailableKey, ticketActionBlocked, ticketWorkflowAction, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
 import { QuickActions } from "../components/QuickActions";
 import { PreTicketsPage, type IntakeView } from "./PreTicketsPage";
 
 type AssistantView = IntakeView | "recent";
-type IntakeTicket = { id: number; ticket_number: string; subject: string; status_name?: string; status_code: string };
+type IntakeTicket = TicketActionSnapshot & { id: number; ticket_number: string; assigned_user_id?: number | null; is_shared_assignment?: boolean; subject: string; status_name?: string; status_code: string };
 
 function RecentIntakeTickets({ userId, returnTo, ticketsPath }: { userId: number; returnTo: string; ticketsPath: string }) {
   const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const navigate = useNavigate();
+  const [menu, setMenu] = useState<{ ticket: IntakeTicket; top: number; left: number } | null>(null);
+  const workflow = ticketWorkflowAction(hasPermission);
+  const childReason = childTicketUnavailableKey(menu?.ticket, menu?.ticket.status_code, hasPermission);
+  function openAction(action: string) {
+    if (!menu) return;
+    navigate(ticketsPath + "/" + menu.ticket.id + "?action=" + action, { state: { returnTo } });
+    setMenu(null);
+  }
   const tickets = useQuery({
     queryKey: ["call-center-assistant", "recent-tickets", userId],
     queryFn: async () => (await api.get<IntakeTicket[]>("/tickets", {
@@ -29,11 +41,47 @@ function RecentIntakeTickets({ userId, returnTo, ticketsPath }: { userId: number
     <Paper variant="outlined">
       <List disablePadding>
         {tickets.data.map((ticket) => (
-          <ListItemButton key={ticket.id} component={Link} to={`${ticketsPath}/${ticket.id}`} state={{ returnTo }}>
-            <ListItemText primary={ticket.subject} secondary={`${ticket.ticket_number} · ${ticket.status_name ?? ticket.status_code}`} />
-          </ListItemButton>
+          <ListItem key={ticket.id} disablePadding secondaryAction={
+            <IconButton
+              aria-label={t("ticketsList.ticketActions", { defaultValue: "Ticket actions" })}
+              onClick={(event) => {
+                const anchor = event.currentTarget.getBoundingClientRect();
+                setMenu({ ticket, top: anchor.bottom, left: anchor.left });
+              }}
+            >
+              <MoreVert />
+            </IconButton>
+          }>
+            <ListItemButton
+              component={Link} to={ticketsPath + "/" + ticket.id} state={{ returnTo }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setMenu({ ticket, top: event.clientY, left: event.clientX });
+              }}
+            >
+              <ListItemText primary={ticket.subject} secondary={ticket.ticket_number + " · " + (ticket.status_name ?? ticket.status_code)} />
+            </ListItemButton>
+          </ListItem>
         ))}
       </List>
+      <Menu
+        open={Boolean(menu)}
+        onClose={() => setMenu(null)}
+        anchorReference="anchorPosition"
+        anchorPosition={menu ? { top: menu.top, left: menu.left } : undefined}
+      >
+        {workflow && (
+          <MenuItem disabled={ticketActionBlocked(menu?.ticket) || !canChangeTicketStatus(menu?.ticket, userId, hasPermission)} onClick={() => openAction(workflow)}>
+            {t("ticketsList.workflowMenu")}
+          </MenuItem>
+        )}
+        <MenuItem disabled={Boolean(childReason)} onClick={() => openAction("add-child")}>
+          <Stack>
+            <Typography component="span">{t("ticketsList.addChildTicket")}</Typography>
+            {childReason && <Typography component="span" variant="caption">{t(childReason)}</Typography>}
+          </Stack>
+        </MenuItem>
+      </Menu>
     </Paper>
   );
 }

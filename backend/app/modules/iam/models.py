@@ -95,7 +95,7 @@ class User(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     require_password_change: Mapped[bool] = mapped_column(Boolean, default=False)
-    auto_close_on_resolve: Mapped[bool] = mapped_column(Boolean, default=False)
+    auto_close_on_resolve: Mapped[bool] = mapped_column(Boolean, default=True)
     default_page: Mapped[str | None] = mapped_column(String(80), default="home")
     default_dashboard_scope: Mapped[str] = mapped_column(String(20), default="GENERAL")
     default_saved_view_id: Mapped[int | None] = mapped_column(IdType)

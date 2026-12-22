@@ -32,12 +32,21 @@ class MaintenanceSchedule(Base):
 
 class MaintenanceRun(Base):
     __tablename__ = "maintenance_runs"
-    __table_args__ = (Index("ix_maintenance_runs_schedule_started", "schedule_id", "started_at"),)
+    __table_args__ = (
+        Index("ix_maintenance_runs_schedule_started", "schedule_id", "started_at"),
+        Index("ix_maintenance_runs_queue", "status", "retry_at", "id"),
+    )
     id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
     schedule_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("maintenance_schedules.id", ondelete="SET NULL"))
     job_type: Mapped[str] = mapped_column(String(40))
     trigger_type: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(20))
+    attempt_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    retry_limit: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    request_retention_days: Mapped[int | None] = mapped_column(Integer)
+    request_keep_last: Mapped[int | None] = mapped_column(Integer)
+    pending_artifact_path: Mapped[str | None] = mapped_column(String(1000))
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     duration_ms: Mapped[int | None] = mapped_column(Integer)

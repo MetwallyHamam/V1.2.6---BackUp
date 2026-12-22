@@ -26,8 +26,13 @@ async def run_maintenance_scheduler(settings: Settings, stop_event: asyncio.Even
                             run_due_jobs(db, engine, settings)
                             db.commit()
                         finally:
-                            release_scheduler_lock(db)
-                            db.commit()
+                            try:
+                                db.rollback()
+                                release_scheduler_lock(db)
+                                db.commit()
+                            except Exception:
+                                connection.invalidate()
+                                raise
             await asyncio.to_thread(cycle)
         except Exception:
             logger.exception("Maintenance scheduler cycle failed")

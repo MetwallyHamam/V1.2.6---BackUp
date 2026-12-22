@@ -22,6 +22,7 @@ import {
   Box,
   Button,
   Checkbox,
+  CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
@@ -36,14 +37,17 @@ import {
   useTheme,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, Suspense, lazy, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { InternalOperationsPage } from "../pages/InternalOperationsPage";
-import { CreateTicketPage } from "../pages/CreateTicketPage";
 import { PreTicketsPage } from "../pages/PreTicketsPage";
+
+const CreateTicketPage = lazy(() =>
+  import("../pages/CreateTicketPage").then(({ CreateTicketPage }) => ({ default: CreateTicketPage })),
+);
 
 type ClientOption = { id: number; code: string; name: string };
 type OperationType = {
@@ -509,14 +513,16 @@ export function QuickActions({
         maxWidth="xl"
       >
         <DialogContent dividers sx={{ p: { xs: 1, md: 2 } }}>
-          <CreateTicketPage
-            key={ticketFormKey}
-            onCreated={(mode) => {
-              if (intakeOnly) void cache.invalidateQueries({ queryKey: ["call-center-assistant", "recent-tickets"] });
-              if (mode === "close") setDialogAction(null);
-              else setTicketFormKey((value) => value + 1);
-            }}
-          />
+          <Suspense fallback={<Box sx={{ display: "grid", placeItems: "center", minHeight: 160 }}><CircularProgress size={24} /></Box>}>
+            <CreateTicketPage
+              key={ticketFormKey}
+              onCreated={(mode) => {
+                if (intakeOnly) void cache.invalidateQueries({ queryKey: ["call-center-assistant", "recent-tickets"] });
+                if (mode === "close") setDialogAction(null);
+                else setTicketFormKey((value) => value + 1);
+              }}
+            />
+          </Suspense>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setDialogAction(null)}>Close</Button>

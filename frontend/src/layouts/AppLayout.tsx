@@ -2,7 +2,6 @@ import {
   AccountBalance,
   AccountTree,
   AdminPanelSettings,
-  Analytics,
   ArrowDropDown,
   Assessment,
   AssignmentInd,
@@ -1011,6 +1010,13 @@ function SupportHubLayout() {
           visible: hasPermission("configuration.manage"),
         },
         {
+          label: t("ticketFormSettingsPage.title"),
+          path: "/ticket-form-settings",
+          icon: <Tune />,
+          color: "#546e7a",
+          visible: hasPermission("configuration.manage"),
+        },
+        {
           label: "System Maintenance",
           path: "/maintenance",
           icon: <SettingsBackupRestore />,
@@ -1036,13 +1042,6 @@ function SupportHubLayout() {
           path: "/dashboard?report=sla",
           icon: <Timer />,
           color: "#9c4e00",
-          visible: mobile && hasPermission("dashboard.manager"),
-        },
-        {
-          label: t("navigation.operationsReports"),
-          path: "/internal-operations?section=reports",
-          icon: <Analytics />,
-          color: "#00695c",
           visible: mobile && hasPermission("dashboard.manager"),
         },
       ],
@@ -1477,17 +1476,6 @@ function SupportHubLayout() {
                     {t("navigation.slaWorkloadReport")}
                   </MenuItem>
                 )}
-                {hasPermission("dashboard.manager") && (
-                  <MenuItem
-                    onClick={() => {
-                      setReportsAnchor(null);
-                      navigate("/internal-operations?section=reports");
-                    }}
-                  >
-                    {reportIcon("/internal-operations?section=reports")}
-                    {t("navigation.operationsReports")}
-                  </MenuItem>
-                )}
               </Menu>
             </>
           )}
@@ -1579,7 +1567,6 @@ function SupportHubLayout() {
                 navigate(isImplementationEntryRoute(location.pathname) || deliveryLanding === implementationWorkspacePath
                   ? implementationLoginPath : "/login", {
                   replace: true,
-                  state: { manualLogout: true },
                 });
               }}
             >

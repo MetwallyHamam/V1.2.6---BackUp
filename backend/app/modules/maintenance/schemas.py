@@ -1,7 +1,7 @@
 from datetime import datetime, time
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 
 class ScheduleWrite(BaseModel):
@@ -50,6 +50,9 @@ class RunRead(BaseModel):
     job_type: str
     trigger_type: str
     status: str
+    attempt_count: int
+    retry_limit: int
+    retry_at: datetime | None
     started_at: datetime
     completed_at: datetime | None
     duration_ms: int | None
@@ -64,3 +67,32 @@ class ManualRunWrite(BaseModel):
     job_type: Literal["LOG_CLEANUP", "DATABASE_BACKUP", "APPLICATION_BACKUP"]
     retention_days: int = Field(default=30, ge=1, le=3650)
     keep_last: int = Field(default=7, ge=1, le=1000)
+
+
+BackupPath = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
+
+
+class ApplicationBackupSettings(BaseModel):
+    destination: BackupPath
+    source_folders: list[BackupPath] = Field(min_length=1, max_length=50)
+    retention_days: int | None = Field(default=None, ge=1, le=3650)
+    keep_last: int | None = Field(default=None, ge=1, le=1000)
+    use_schedule_retention: bool = True
+    backup_retry_limit: int = Field(default=2, ge=0, le=10)
+
+    @model_validator(mode="after")
+    def validate_retention(self) -> "ApplicationBackupSettings":
+        if not self.use_schedule_retention and self.retention_days is None and self.keep_last is None:
+            raise ValueError("Choose an age limit, a number of successful backups, or both.")
+        return self
+
+
+class BackupFolderEntry(BaseModel):
+    name: str
+    path: str
+
+
+class BackupFolderListing(BaseModel):
+    path: str | None
+    parent: str | None
+    folders: list[BackupFolderEntry]

@@ -110,6 +110,7 @@ type Contact = {
   id: number;
   client_id: number;
   branch_id?: number;
+  branch_name?: string | null;
   full_name: string;
   email?: string;
   phone_number?: string;
@@ -140,6 +141,63 @@ type ClientLocation = {
   longitude?: number;
   is_active: boolean;
 };
+
+type ClientCursorPage<Row> = { items: Row[]; next_cursor: number | null };
+
+function useClientCursorPage<Row>(clientId: string | undefined, resource: "contacts" | "branches") {
+  const [navigation, setNavigation] = useState<{ clientId: string | undefined; cursors: (number | null)[] }>({
+    clientId,
+    cursors: [null],
+  });
+  const cursors = navigation.clientId === clientId ? navigation.cursors : [null];
+  const cursor = cursors[cursors.length - 1];
+  const query = useQuery({
+    queryKey: [`client-${resource}`, clientId, "page", cursor],
+    queryFn: async ({ signal }) => (
+      await api.get<ClientCursorPage<Row>>(`/clients/${clientId}/${resource}/page`, {
+        params: { cursor: cursor ?? undefined, limit: 5 },
+        signal,
+      })
+    ).data,
+    enabled: Boolean(clientId),
+  });
+
+  return {
+    query,
+    page: cursors.length,
+    next: () => {
+      const nextCursor = query.data?.next_cursor;
+      if (nextCursor != null) setNavigation({ clientId, cursors: [...cursors, nextCursor] });
+    },
+    previous: () => setNavigation({ clientId, cursors: cursors.slice(0, -1) }),
+  };
+}
+
+function ClientCursorControls({ pagination, label }: {
+  pagination: {
+    page: number;
+    next: () => void;
+    previous: () => void;
+    query: { data?: { next_cursor: number | null }; isFetching: boolean };
+  };
+  label: string;
+}) {
+  const { t } = useTranslation();
+  const { page, next, previous, query } = pagination;
+  const hasNext = query.data?.next_cursor != null;
+  if (page === 1 && !hasNext) return null;
+  return (
+    <Stack component="nav" aria-label={label} direction="row" justifyContent="flex-end" alignItems="center" spacing={1} mt={1}>
+      <Button size="small" onClick={previous} disabled={page === 1 || query.isFetching}>
+        {t("editClient.previousPage")}
+      </Button>
+      <Typography variant="body2" aria-live="polite">{t("editClient.pageNumber", { page })}</Typography>
+      <Button size="small" onClick={next} disabled={!hasNext || query.isFetching}>
+        {t("editClient.nextPage")}
+      </Button>
+    </Stack>
+  );
+}
 
 export function EditClientPage() {
   const { i18n, t } = useTranslation();
@@ -226,18 +284,21 @@ export function EditClientPage() {
       );
     }
   }, [client.isLoading, location.hash]);
-  const branches = useQuery({
-    queryKey: ["client-branches", id],
-    queryFn: async () =>
-      (await api.get<Branch[]>(`/clients/${id}/branches`)).data,
-    enabled: Boolean(id),
+  const branchPaging = useClientCursorPage<Branch>(id, "branches");
+  const contactPaging = useClientCursorPage<Contact>(id, "contacts");
+  const branches = branchPaging.query;
+  const contacts = contactPaging.query;
+  const branchOptions = useQuery({
+    queryKey: ["client-branches", id, "options"],
+    queryFn: async ({ signal }) => (await api.get<Branch[]>(`/clients/${id}/branches`, { signal })).data,
+    enabled: Boolean(id) && contactOpen,
   });
-  const contacts = useQuery({
-    queryKey: ["client-contacts", id],
-    queryFn: async () =>
-      (await api.get<Contact[]>("/contacts", { params: { client_id: id } }))
-        .data,
-    enabled: Boolean(id),
+  const contactOptions = useQuery({
+    queryKey: ["client-contacts", id, "options"],
+    queryFn: async ({ signal }) => (
+      await api.get<Contact[]>("/contacts", { params: { client_id: id }, signal })
+    ).data,
+    enabled: Boolean(id) && branchOpen,
   });
   const countries = useQuery({
     queryKey: ["countries"],
@@ -939,10 +1000,10 @@ export function EditClientPage() {
         {contacts.isError && (
           <Alert severity="error">{t("editClient.contactsFailed")}</Alert>
         )}
-        {contacts.data?.length === 0 && (
+        {contacts.data?.items.length === 0 && (
           <Alert severity="info">{t("editClient.noCallers")}</Alert>
         )}
-        {!!contacts.data?.length && (
+        {!!contacts.data?.items.length && (
           <Table>
             <TableHead>
               <TableRow>
@@ -956,7 +1017,7 @@ export function EditClientPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {contacts.data.map((contact) => (
+              {contacts.data.items.map((contact) => (
                 <TableRow key={contact.id}>
                   <TableCell>
                     <Typography fontWeight={700}>
@@ -973,9 +1034,7 @@ export function EditClientPage() {
                   <TableCell>{contact.phone_number ?? "—"}</TableCell>
                   <TableCell>{contact.email ?? "—"}</TableCell>
                   <TableCell>
-                    {branches.data?.find(
-                      (branch) => branch.id === contact.branch_id,
-                    )?.name ?? t("editClient.allSites")}
+                    {contact.branch_name ?? t("editClient.allSites")}
                   </TableCell>
                   <TableCell>
                     {contact.job_title ?? contact.contact_role ?? "—"}
@@ -1019,6 +1078,7 @@ export function EditClientPage() {
             </TableBody>
           </Table>
         )}
+        <ClientCursorControls pagination={contactPaging} label={t("editClient.contactsTitle")} />
       </Paper>
 
       <Paper sx={{ p: 3 }}>
@@ -1038,10 +1098,10 @@ export function EditClientPage() {
         {branches.isError && (
           <Alert severity="error">{t("editClient.branchesFailed")}</Alert>
         )}
-        {branches.data?.length === 0 && (
+        {branches.data?.items.length === 0 && (
           <Alert severity="info">{t("editClient.noBranches")}</Alert>
         )}
-        {!!branches.data?.length && (
+        {!!branches.data?.items.length && (
           <Table>
             <TableHead>
               <TableRow>
@@ -1054,7 +1114,7 @@ export function EditClientPage() {
               </TableRow>
             </TableHead>
             <TableBody>
-              {branches.data.map((branch) => (
+              {branches.data.items.map((branch) => (
                 <TableRow key={branch.id}>
                   <TableCell>{branch.code}</TableCell>
                   <TableCell>
@@ -1099,6 +1159,7 @@ export function EditClientPage() {
             </TableBody>
           </Table>
         )}
+        <ClientCursorControls pagination={branchPaging} label={t("editClient.branchesTitle")} />
       </Paper>
 
       <Dialog
@@ -1367,7 +1428,11 @@ export function EditClientPage() {
               margin="normal"
             >
               <MenuItem value="">{t("editClient.notAssigned")}</MenuItem>
-              {contacts.data
+              {editingBranch?.escalation_contact_id &&
+                !contactOptions.data?.some((contact) => contact.id === editingBranch.escalation_contact_id && contact.is_active) && (
+                  <MenuItem value={editingBranch.escalation_contact_id}>#{editingBranch.escalation_contact_id}</MenuItem>
+                )}
+              {contactOptions.data
                 ?.filter((contact) => contact.is_active)
                 .map((contact) => (
                   <MenuItem key={contact.id} value={contact.id}>
@@ -1460,7 +1525,13 @@ export function EditClientPage() {
               margin="normal"
             >
               <MenuItem value="">{t("editClient.allSites")}</MenuItem>
-              {branches.data?.map((branch) => (
+              {editingContact?.branch_id &&
+                !branchOptions.data?.some((branch) => branch.id === editingContact.branch_id) && (
+                  <MenuItem value={editingContact.branch_id}>
+                    {editingContact.branch_name ?? `#${editingContact.branch_id}`}
+                  </MenuItem>
+                )}
+              {branchOptions.data?.map((branch) => (
                 <MenuItem key={branch.id} value={branch.id}>
                   {branch.name}
                 </MenuItem>

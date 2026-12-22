@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0323_contact_whatsapp_username"
+EXPECTED_DATABASE_REVISION = "0328_root_cause_default"
 REQUIRED_COLUMNS = {
     "integration_sync_connectors": {"id", "key_hash", "actor_user_id", "operations_json", "mappings_json", "is_active"},
     "integration_sync_links": {"connector_id", "entity", "external_id", "record_id"},
@@ -88,6 +88,8 @@ REQUIRED_COLUMNS = {
         "next_run_at",
     },
     "maintenance_runs": {
+        "attempt_count", "retry_limit", "retry_at", "request_retention_days",
+        "request_keep_last", "pending_artifact_path",
         "id",
         "schedule_id",
         "job_type",
@@ -686,6 +688,7 @@ REQUIRED_COLUMNS = {
     },
     "shifts": {"status", "updated_at", "generation_batch_id"},
     "shift_types": {
+        "icon_key",
         "description",
         "display_order",
         "enforce_employee_eligibility",
@@ -943,6 +946,7 @@ REQUIRED_COLUMNS = {
     "outlook_messages": {"graph_message_id", "sender_address", "status", "ticket_id"},
     "outlook_outbound_deliveries": {"deduplication_key", "ticket_id", "event_key", "status"},
     "root_causes": {
+        "is_default",
         "code",
         "name",
         "description",

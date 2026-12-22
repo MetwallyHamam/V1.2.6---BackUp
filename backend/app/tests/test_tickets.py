@@ -31,6 +31,7 @@ from app.modules.iam.models import (
     Profile,
     ProfilePermission,
     User,
+    UserClientScope,
     UserPermissionOverride,
     UserProfile,
 )
@@ -48,6 +49,7 @@ from app.modules.tickets.models import (
     TicketAttachment,
     TicketDeletionRequest,
     TicketFlag,
+    TicketLiveUpdate,
     TicketRelation,
     TicketSatisfaction,
     TicketStatus,
@@ -78,6 +80,117 @@ def test_priority_derivation() -> None:
     assert derive_priority("HIGH", "MEDIUM") == "P2"
     assert derive_priority("MEDIUM", "LOW") == "P3"
     assert derive_priority("LOW", "LOW") == "P4"
+
+
+def test_call_center_can_change_client_on_own_ticket_with_dedicated_permission(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    original_client = create_test_client(client, admin_headers, database)
+    status_id = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    new_client = client.post(
+        "/api/v1/clients", headers=admin_headers,
+        json={"code": "CORRECTCLIENT", "name": "Correct Client", "status_id": status_id},
+    )
+    assert new_client.status_code == 201, new_client.text
+    branch = client.post(
+        f"/api/v1/clients/{original_client}/branches", headers=admin_headers,
+        json={"name": "Original Branch"},
+    )
+    assert branch.status_code == 201, branch.text
+    contact = client.post(
+        "/api/v1/contacts", headers=admin_headers,
+        json={"client_id": original_client, "full_name": "Original Caller", "is_active": True},
+    )
+    assert contact.status_code == 201, contact.text
+    admin = database.scalar(select(User).where(User.username == "admin"))
+    profile = database.scalar(select(Profile).where(Profile.code == "CALL_CENTER"))
+    permission = database.scalar(select(Permission).where(Permission.code == "ticket.change.client"))
+    assert admin is not None and profile is not None and permission is not None
+    agent = User(
+        username="client-correction-agent",
+        username_normalized="client-correction-agent",
+        email="client-correction-agent@example.com",
+        email_normalized="client-correction-agent@example.com",
+        full_name="Client Correction Agent",
+        user_type="EMPLOYEE",
+        is_active=True,
+        password_hash=admin.password_hash,
+    )
+    database.add(agent)
+    database.flush()
+    database.add(UserProfile(user_id=agent.id, profile_id=profile.id))
+    database.commit()
+    login = client.post(
+        "/api/v1/auth/login", json={"login": agent.username, "password": "DevelopmentPassword!123"},
+    )
+    assert login.status_code == 200, login.text
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    created = client.post(
+        "/api/v1/tickets", headers=headers,
+        json={
+            "client_id": original_client, "ticket_type_id": ticket_type_id,
+            "branch_id": branch.json()["id"], "requester_contact_id": contact.json()["id"],
+            "impact": "LOW", "urgency": "LOW", "subject": "Ticket with incorrect client",
+            "description": "Call Center needs to correct the client on this ticket.",
+        },
+    )
+    assert created.status_code == 201, created.text
+    original = created.json()
+    live_link = TicketLiveUpdate(
+        ticket_id=original["id"], token_hash="client-correction-test-link",
+        expires_at=server_now() + timedelta(days=1), created_by_user_id=agent.id,
+    )
+    database.add(live_link)
+    database.commit()
+    ticket_path = f"/api/v1/tickets/{original['id']}"
+    client_change = {"client_id": new_client.json()["id"], "version": original["version"]}
+    preview = client.post(f"{ticket_path}/sla-preview", headers=headers, json=client_change)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["changed_fields"] == ["client_id"]
+
+    edited = client.patch(ticket_path, headers=headers, json={
+        **client_change, "reason": "Corrected the client selected at intake.",
+        "sla_reevaluation_reason": "Evaluate SLA under the correct client.",
+    })
+    assert edited.status_code == 200, edited.text
+    updated = edited.json()
+    assert updated["client_id"] == client_change["client_id"]
+    assert updated["branch_id"] is None
+    assert updated["requester_contact_id"] is None
+    database.refresh(live_link)
+    assert not live_link.is_active
+
+    database.add(UserPermissionOverride(
+        user_id=agent.id, permission_id=permission.id, effect=Effect.DENY,
+        reason="Verify that ticket edit scope does not grant client reassignment.",
+    ))
+    database.commit()
+    denied = client.patch(ticket_path, headers=headers, json={
+        "client_id": original_client, "version": updated["version"], "reason": "Try moving back.",
+    })
+    assert denied.status_code == 403
+
+    database.add(UserClientScope(user_id=agent.id, client_id=original_client))
+    database.commit()
+    created_branch = client.post(
+        f"/api/v1/clients/{original_client}/branches",
+        headers=headers,
+        json={"name": "Call Center Branch"},
+    )
+    assert created_branch.status_code == 201, created_branch.text
+    denied_branch = client.post(
+        f"/api/v1/clients/{client_change['client_id']}/branches",
+        headers=headers,
+        json={"name": "Outside client scope"},
+    )
+    assert denied_branch.status_code == 403
+    edit_branch = client.patch(
+        f"/api/v1/clients/{original_client}/branches/{created_branch.json()['id']}",
+        headers=headers,
+        json={"name": "Changed Branch"},
+    )
+    assert edit_branch.status_code == 403
 
 
 def test_personal_workspace_tickets_only_show_the_signed_in_assignee(
@@ -1373,13 +1486,28 @@ def test_closing_escalation_child_closes_parent_as_parent_engineer(
     assert parent_row.assigned_user_id in attributed
 
 
+@pytest.mark.parametrize("as_call_center", [False, True])
 def test_closing_escalation_parent_closes_active_children_as_parent_engineer(
-    client: TestClient, admin_headers: dict[str, str], database: Session
+    client: TestClient, admin_headers: dict[str, str], database: Session, as_call_center: bool
 ) -> None:
     client_id = create_test_client(client, admin_headers, database)
     ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
     admin = database.scalar(select(User).where(User.username == "admin"))
     assert admin is not None
+    engineer = User(
+        username="quick-child-engineer",
+        email="quick-child-engineer@example.com",
+        username_normalized="quick-child-engineer",
+        email_normalized="quick-child-engineer@example.com",
+        full_name="Quick Child Engineer",
+        user_type="EMPLOYEE",
+        department="Support",
+        department_id=admin.department_id,
+        is_active=True,
+        password_hash=admin.password_hash,
+    )
+    database.add(engineer)
+    database.commit()
     parent = client.post(
         "/api/v1/tickets",
         headers=admin_headers,
@@ -1393,27 +1521,67 @@ def test_closing_escalation_parent_closes_active_children_as_parent_engineer(
             "assigned_user_id": admin.id,
         },
     ).json()
-    escalated = client.post(
-        f"/api/v1/tickets/{parent['id']}/escalation",
-        headers=admin_headers,
-        json={
-            "escalation_assignee_user_id": admin.id,
-            "escalation_level": "SENIOR_ENGINEER",
-            "reason": "Specialist investigation is required",
-            "version": parent["version"],
-        },
-    )
-    assert escalated.status_code == 200, escalated.text
-    child = database.scalar(
-        select(Ticket).where(Ticket.escalation_parent_ticket_id == parent["id"])
-    )
-    assert child is not None
+    headers = admin_headers
+    if as_call_center:
+        call_center = User(
+            username="quick-child-call-center",
+            email="quick-child-call-center@example.com",
+            username_normalized="quick-child-call-center",
+            email_normalized="quick-child-call-center@example.com",
+            full_name="Quick Child Call Center",
+            user_type="EMPLOYEE",
+            is_active=True,
+            password_hash=admin.password_hash,
+        )
+        profile = database.scalar(select(Profile).where(Profile.code == "CALL_CENTER"))
+        assert profile is not None
+        database.add(call_center)
+        database.flush()
+        database.add(UserProfile(user_id=call_center.id, profile_id=profile.id))
+        parent_row = database.get(Ticket, parent["id"])
+        assert parent_row is not None
+        parent_row.created_by_user_id = call_center.id
+        database.commit()
+        login = client.post(
+            "/api/v1/auth/login",
+            json={"login": call_center.username, "password": "DevelopmentPassword!123"},
+        )
+        assert login.status_code == 200, login.text
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        recipient_path = f"/api/v1/tickets/{parent['id']}/escalation-recipients"
+        assert client.get(recipient_path, headers=headers).status_code == 403
+        recipients = client.get(recipient_path, headers=headers, params={"create_child": True})
+        assert recipients.status_code == 200, recipients.text
+        recipient_ids = {row["id"] for row in recipients.json()}
+        assert engineer.id in recipient_ids and admin.id not in recipient_ids
+        parent = client.get(f"/api/v1/tickets/{parent['id']}", headers=headers).json()
+    version = parent["version"]
+    for reason in ("Specialist investigation is required", "Follow-up investigation is required"):
+        escalated = client.post(
+            f"/api/v1/tickets/{parent['id']}/escalation",
+            headers=headers,
+            json={
+                "create_child": True,
+                "escalation_assignee_user_id": engineer.id,
+                "escalation_level": "SENIOR_ENGINEER",
+                "reason": reason,
+                "version": version,
+            },
+        )
+        assert escalated.status_code == 200, escalated.text
+        version = escalated.json()["version"]
+    children = list(database.scalars(
+        select(Ticket).where(Ticket.escalation_parent_ticket_id == parent["id"]).order_by(Ticket.id)
+    ))
+    assert len(children) == 2
+    assert all(child.assigned_user_id == engineer.id for child in children)
+    child = children[0]
     closed_parent = client.post(
         f"/api/v1/tickets/{parent['id']}/transition",
         headers=admin_headers,
         json={
             "to_status_code": "RESOLVED",
-            "version": escalated.json()["version"],
+            "version": version,
             "close_after_resolve": True,
             "resolution_summary": "The main engineer verified the complete correction.",
             "root_cause_summary": "The escalated technical cause was corrected.",
@@ -1424,6 +1592,7 @@ def test_closing_escalation_parent_closes_active_children_as_parent_engineer(
     child_row = database.get(Ticket, child.id)
     closed_status_id = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "CLOSED"))
     assert child_row is not None and child_row.status_id == closed_status_id
+    assert children[1].status_id == closed_status_id
     assert child_row.resolution_summary == "The main engineer verified the complete correction."
     child_histories = list(
         database.scalars(
@@ -1782,6 +1951,7 @@ def test_required_work_blocks_resolution_unless_audited_override_is_authorized(
         json={
             "ticket_type_id": ticket_type_id,
             "client_id": client_id,
+            "assigned_user_id": database.scalar(select(User.id).where(User.username == "admin")),
             "impact": "LOW",
             "urgency": "LOW",
             "subject": "Resolution readiness",
@@ -2273,6 +2443,77 @@ def test_username_only_caller_can_be_used_for_whatsapp(
     assert updated.status_code == 200, updated.text
     assert updated.json()["whatsapp_username"] == "Caller123"
     assert client.get(path, headers=admin_headers).json()["url"] == "https://wa.me/201001234567"
+
+
+@pytest.mark.parametrize("assignment", ["unassigned", "another_engineer", "support"])
+def test_ticket_workflow_uses_current_assignment(
+    client: TestClient, admin_headers: dict[str, str], database: Session, assignment: str,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    actor_id = database.scalar(select(User.id).where(User.username == "admin"))
+    account = User(
+        full_name="Workflow assignee",
+        username="workflow-assignee",
+        username_normalized="workflow-assignee",
+        email="workflow-assignee@example.com",
+        email_normalized="workflow-assignee@example.com",
+        password_hash="not-used",
+        user_type="EMPLOYEE",
+        is_active=True,
+    )
+    database.add(account)
+    database.flush()
+    if assignment == "support":
+        database.add(SiteSetting(key="default_assignee_user_id", value=str(account.id)))
+    database.commit()
+    created = client.post(
+        "/api/v1/tickets",
+        headers=admin_headers,
+        json={
+            "ticket_type_id": ticket_type_id,
+            "client_id": client_id,
+            "assigned_user_id": account.id,
+            "impact": "LOW",
+            "urgency": "LOW",
+            "subject": "Check workflow ownership",
+            "description": "The status follows the assigned engineer.",
+        },
+    )
+    assert created.status_code == 201, created.text
+    ticket = created.json()
+    if assignment == "unassigned":
+        row = database.get(Ticket, ticket["id"])
+        assert row is not None
+        row.assigned_user_id = None
+        database.commit()
+
+    path = f"/api/v1/tickets/{ticket['id']}"
+    allowed = client.get(f"{path}/allowed-transitions", headers=admin_headers)
+    assert allowed.status_code == 200, allowed.text
+    assert [item["code"] for item in allowed.json()] == (["IN_PROGRESS"] if assignment == "support" else [])
+
+    denied = client.post(
+        f"{path}/transition",
+        headers=admin_headers,
+        json={"to_status_code": "CANCELLED", "reason": "Check ownership", "version": ticket["version"]},
+    )
+    assert denied.status_code == 409, denied.text
+
+    response = client.post(
+        f"{path}/transition",
+        headers=admin_headers,
+        json={"to_status_code": "IN_PROGRESS", "version": ticket["version"]},
+    )
+    if assignment == "support":
+        assert response.status_code == 200, response.text
+        assert response.json()["assigned_user_id"] == actor_id
+        assert response.json()["progress_started_at"] is not None
+    else:
+        assert response.status_code == 409, response.text
+        current = client.get(path, headers=admin_headers).json()
+        assert current["version"] == ticket["version"]
+        assert current["assigned_user_id"] == (None if assignment == "unassigned" else account.id)
 
 
 @pytest.mark.parametrize("start_progress", [False, True])
@@ -3290,11 +3531,15 @@ def test_root_cause_conditionally_requires_permanent_fix_and_creates_kb_draft(
     )
 
 
+@pytest.mark.parametrize("start_progress", [False, True])
 def test_resolve_can_close_immediately_and_save_user_default(
     client: TestClient,
     admin_headers: dict[str, str],
     database: Session,
+    start_progress: bool,
 ) -> None:
+    me = client.get("/api/v1/auth/me", headers=admin_headers)
+    assert me.json()["auto_close_on_resolve"] is True
     preference = client.put(
         "/api/v1/auth/me/resolve-preference",
         headers=admin_headers,
@@ -3318,6 +3563,18 @@ def test_resolve_can_close_immediately_and_save_user_default(
             "description": "Verify the optional combined resolved and closed workflow.",
         },
     ).json()
+    assert created["progress_started_at"] is None
+    started = None
+    if start_progress:
+        progress = client.post(
+            f"/api/v1/tickets/{created['id']}/transition",
+            headers=admin_headers,
+            json={"to_status_code": "IN_PROGRESS", "version": created["version"]},
+        )
+        assert progress.status_code == 200, progress.text
+        created = progress.json()
+        started = created["progress_started_at"]
+        assert started is not None
     result = client.post(
         f"/api/v1/tickets/{created['id']}/transition",
         headers=admin_headers,
@@ -3332,6 +3589,8 @@ def test_resolve_can_close_immediately_and_save_user_default(
     assert result.status_code == 200, result.text
     closed_status_id = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "CLOSED"))
     assert result.json()["status_id"] == closed_status_id
+    assert result.json()["progress_started_at"] == (started or result.json()["resolved_at"])
+    assert result.json()["resolved_at"] is not None
     database.expire_all()
     histories = list(
         database.scalars(
@@ -3347,6 +3606,12 @@ def test_resolve_can_close_immediately_and_save_user_default(
     ]
     stored = database.get(User, database.scalar(select(User.id).where(User.username == "admin")))
     assert stored is not None and stored.auto_close_on_resolve is True
+    opt_out = client.put(
+        "/api/v1/auth/me/resolve-preference",
+        headers=admin_headers,
+        json={"auto_close_on_resolve": False},
+    )
+    assert opt_out.json()["auto_close_on_resolve"] is False
 
 
 def test_cancel_and_reopen_manage_terminal_timestamps(
@@ -3362,6 +3627,7 @@ def test_cancel_and_reopen_manage_terminal_timestamps(
         json={
             "ticket_type_id": ticket_type_id,
             "client_id": client_id,
+            "assigned_user_id": database.scalar(select(User.id).where(User.username == "admin")),
             "impact": "LOW",
             "urgency": "LOW",
             "subject": "Cancellation and reopen timestamp policy",
@@ -3469,6 +3735,44 @@ def test_reopened_ticket_can_return_to_progress_then_resolve_or_close(
     )
     assert second_resolution.status_code == 200, second_resolution.text
     assert second_resolution.json()["resolved_at"] is not None
+
+
+def test_support_assignee_filter_excludes_inactive_and_other_departments(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    support = database.scalar(select(Department).where(Department.code == "SUPPORT"))
+    if support is None:
+        support = Department(code="SUPPORT", name="Support")
+    other = Department(code="ASSIGNMENT_TEST", name="Assignment Test")
+    database.add_all([support, other])
+    database.flush()
+    users = []
+    for suffix, department_id, department, active in (
+        ("support", support.id, None, True),
+        ("legacy", None, "Support", True),
+        ("other", other.id, "Support", True),
+        ("inactive", support.id, "Support", False),
+    ):
+        login = f"support-filter-{suffix}"
+        user = User(
+            full_name=login, username=login, username_normalized=login,
+            email=f"{login}@example.test", email_normalized=f"{login}@example.test",
+            password_hash="not-used", department_id=department_id, department=department,
+            is_active=active, user_type="EMPLOYEE",
+        )
+        database.add(user)
+        users.append(user)
+    database.commit()
+
+    response = client.get("/api/v1/ticket-assignees", headers=admin_headers,
+                          params={"q": "support-filter-", "support_only": True})
+    assert response.status_code == 200, response.text
+    assert {row["id"] for row in response.json()} == {users[0].id, users[1].id}
+
+    response = client.get("/api/v1/ticket-assignees", headers=admin_headers,
+                          params={"q": "support-filter-"})
+    assert response.status_code == 200, response.text
+    assert {row["id"] for row in response.json()} == {user.id for user in users[:3]}
 
 
 def test_engineer_assignment_creates_visible_ticket_and_notification(

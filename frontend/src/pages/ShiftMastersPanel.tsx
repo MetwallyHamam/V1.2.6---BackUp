@@ -9,7 +9,6 @@ import { EmployeeShiftEligibilityPanel } from './EmployeeShiftEligibilityPanel'
 import { AssignmentRotationsPanel } from './AssignmentRotationsPanel'
 import { ShiftRosterTemplatesPanel } from './ShiftRosterTemplatesPanel'
 import { SmartScheduleBuilder } from './SmartScheduleBuilder'
-import { ScheduleRecipesPanel } from './ScheduleRecipesPanel'
 import { TechnicalText } from '../components/TechnicalText'
 import { getLocalizedName } from '../i18n/localizedMasterData'
 
@@ -77,7 +76,6 @@ export function ShiftMastersPanel({section,onApplied,showSmart=true}:{section:Sh
   </Stack>
 
   return <Stack spacing={2}>
-    {showSmart&&<ScheduleRecipesPanel/>}
     {showSmart&&<SmartScheduleBuilder onApplied={onApplied}/>} 
     <ShiftRosterTemplatesPanel onApplied={onApplied}/>
     <Paper sx={{p:2}}><Stack direction={{xs:'column',sm:'row'}} alignItems={{sm:'center'}} gap={1}><Box flex={1}><Typography variant="h5" fontWeight={900}>{t('shiftMasters.templatesTitle')}</Typography><Typography color="text.secondary">{t('shiftMasters.templatesHelp')}</Typography></Box><Button startIcon={<Add/>} variant="contained" onClick={()=>{setWeeks([1,2,3,4]);setWeekdays([6,0,1,2,3,4]);setWeekStartDay(6);setCreateOpen(true)}}>{t('shiftMasters.createTemplate')}</Button></Stack></Paper>

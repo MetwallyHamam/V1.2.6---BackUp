@@ -30,6 +30,7 @@ class ShiftType(Base):
     description: Mapped[str | None] = mapped_column(String(1000))
     description_ar: Mapped[str | None] = mapped_column(Unicode(1000))
     color: Mapped[str] = mapped_column(String(20), default="#145da0")
+    icon_key: Mapped[str | None] = mapped_column(String(24))
     is_on_call: Mapped[bool] = mapped_column(Boolean, default=False)
     display_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)

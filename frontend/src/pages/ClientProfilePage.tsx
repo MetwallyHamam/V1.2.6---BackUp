@@ -1,4 +1,5 @@
 import { serverDateInput } from "../utils/serverTime";
+import { ClientTicketActivity } from "../components/ClientTicketActivity";
 import { ClientWorkingHours } from "../components/ClientWorkingHours";
 import { ArrowBack, Download, Insights, OpenInNew } from "@mui/icons-material";
 import { ClientLifecycleOverview, type ClientLifecycle } from "../components/ClientLifecycleOverview";
@@ -362,8 +363,11 @@ export function ClientProfilePage() {
       params.get("date_from") ?? `${today.slice(0, 8)}01`,
     ),
     [to, setTo] = useState(params.get("date_to") ?? today);
+  const [draftFrom, setDraftFrom] = useState(from);
+  const [draftTo, setDraftTo] = useState(to);
   const profile = useQuery({
     queryKey: ["client-profile", id, from, to],
+    placeholderData: (previous, query) => query?.queryKey[1] === id ? previous : undefined,
     queryFn: async () =>
       (
         await api.get<Profile>("/reports/client-profile", {
@@ -457,17 +461,26 @@ export function ClientProfilePage() {
           <TextField
             size="small"
             type="date"
-            value={from}
-            onChange={(event) => setFrom(event.target.value)}
+            label={t("clientTicketActivity.dateFrom")}
+            slotProps={{ inputLabel: { shrink: true } }}
+            value={draftFrom}
+            onChange={(event) => setDraftFrom(event.target.value)}
             sx={{ bgcolor: "white", borderRadius: 1 }}
           />
           <TextField
             size="small"
             type="date"
-            value={to}
-            onChange={(event) => setTo(event.target.value)}
+            label={t("clientTicketActivity.dateTo")}
+            slotProps={{ inputLabel: { shrink: true } }}
+            value={draftTo}
+            onChange={(event) => setDraftTo(event.target.value)}
             sx={{ bgcolor: "white", borderRadius: 1 }}
           />
+          <Button color="inherit" variant="outlined"
+            disabled={!draftFrom || !draftTo || draftFrom > draftTo || (draftFrom === from && draftTo === to)}
+            onClick={() => { setFrom(draftFrom); setTo(draftTo); }}>
+            {t("clientTicketActivity.applyDates")}
+          </Button>
           {hasPermission("report.export") && (
             <Button
               color="inherit"
@@ -481,6 +494,7 @@ export function ClientProfilePage() {
         </Stack>
       </Paper>
       <ClientLifecycleOverview lifecycle={p.lifecycle} />
+      <ClientTicketActivity key={id} clientId={Number(id)} from={from} to={to} canExport={hasPermission("report.export")} />
       <ClientWorkingHours key={id} clientId={Number(id)} dateFrom={from} dateTo={to} canRecord={hasPermission("client.manage")} />
       <Typography component="h2" variant="h6" fontWeight={800}>Tickets and SLA performance</Typography>
       <Typography variant="body2" color="text.secondary">

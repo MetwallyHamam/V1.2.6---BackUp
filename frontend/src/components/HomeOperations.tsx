@@ -36,6 +36,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { ShiftTypeIcon } from "./ShiftTypeIcon";
 import { InternalOperationsPage } from "../pages/InternalOperationsPage";
 import { ShiftPaintMode } from "../pages/ShiftPaintMode";
 import { serverDateInput } from "../utils/serverTime";
@@ -45,6 +46,9 @@ type CalendarItem = {
   title?: string;
   name?: string;
   shift_name?: string;
+  shift_type_id?: number;
+  shift_color?: string;
+  shift_icon?: string | null;
   operation_type?: string;
   status: string;
   starts_at: string;
@@ -123,37 +127,10 @@ export const shiftTimeState = (
       ? "ACTIVE"
       : "ENDED";
 
-const shiftTimePresentation: Record<
-  ShiftTimeState,
-  {
-    label: string;
-    background: string;
-    border: string;
-    foreground: string;
-    badgeBackground: string;
-  }
-> = {
-  UPCOMING: {
-    label: "Upcoming",
-    background: "#2563a6",
-    border: "#174a7e",
-    foreground: "#ffffff",
-    badgeBackground: "rgba(255,255,255,0.18)",
-  },
-  ACTIVE: {
-    label: "In progress",
-    background: "#087f6b",
-    border: "#056253",
-    foreground: "#ffffff",
-    badgeBackground: "rgba(255,255,255,0.18)",
-  },
-  ENDED: {
-    label: "Ended",
-    background: "#e7ebf0",
-    border: "#aab4c2",
-    foreground: "#263548",
-    badgeBackground: "#d3dae3",
-  },
+const shiftTimeLabels: Record<ShiftTimeState, string> = {
+  UPCOMING: "Upcoming",
+  ACTIVE: "In progress",
+  ENDED: "Ended",
 };
 
 export function HomePlanner({ today }: { today?: string }) {
@@ -371,7 +348,7 @@ export function HomePlanner({ today }: { today?: string }) {
                 {dayItems.map((item, index) => {
                   const shiftTiming =
                     item.kind === "Shift"
-                      ? shiftTimePresentation[
+                      ? shiftTimeLabels[
                           shiftTimeState(item.starts_at, item.ends_at, clock)
                         ]
                       : null;
@@ -397,20 +374,13 @@ export function HomePlanner({ today }: { today?: string }) {
                     sx={{
                       p: 0.65,
                       borderRadius: 1,
-                      color:
-                        item.kind === "Shift"
-                          ? shiftTiming?.foreground
-                          : "secondary.contrastText",
-                      bgcolor:
-                        item.kind === "Shift"
-                          ? shiftTiming?.background
-                          : "secondary.main",
+                      color: shiftTiming ? "text.primary" : "secondary.contrastText",
+                      bgcolor: shiftTiming ? "background.paper" : "secondary.main",
                       fontFamily: "inherit",
                       border: 1,
-                      borderColor:
-                        item.kind === "Shift"
-                          ? shiftTiming?.border
-                          : "secondary.dark",
+                      borderColor: shiftTiming ? "divider" : "secondary.dark",
+                      borderLeftWidth: shiftTiming ? "4px" : undefined,
+                      borderLeftColor: shiftTiming ? item.shift_color || "primary.main" : undefined,
                       cursor: item.kind === "Operation" ? "pointer" : "default",
                       "&:hover":
                         item.kind === "Operation"
@@ -419,6 +389,13 @@ export function HomePlanner({ today }: { today?: string }) {
                     }}
                   >
                     <Stack direction="row" alignItems="center" gap={0.5}>
+                      {shiftTiming && (
+                        <ShiftTypeIcon
+                          iconKey={item.shift_icon}
+                          typeId={item.shift_type_id}
+                          color={item.shift_color || "primary.main"}
+                        />
+                      )}
                       <Typography
                         variant="caption"
                         fontWeight={800}
@@ -431,12 +408,12 @@ export function HomePlanner({ today }: { today?: string }) {
                       {shiftTiming && (
                         <Chip
                           size="small"
-                          label={shiftTiming.label}
+                          label={shiftTiming}
+                          variant="outlined"
                           sx={{
                             height: 19,
-                            bgcolor: shiftTiming.badgeBackground,
-                            color: shiftTiming.foreground,
-                            border: `1px solid ${shiftTiming.border}`,
+                            color: "text.secondary",
+                            borderColor: "divider",
                             fontWeight: 850,
                             "& .MuiChip-label": { px: 0.75 },
                           }}
@@ -468,6 +445,7 @@ export function HomePlanner({ today }: { today?: string }) {
                           Date.now() <= new Date(item.ends_at).getTime() && (
                             <Chip
                               size="small"
+                              variant="outlined"
                               label={
                                 item.presence_status === "ACTIVE"
                                   ? "Active now"
@@ -483,13 +461,8 @@ export function HomePlanner({ today }: { today?: string }) {
                               sx={{
                                 alignSelf: "flex-start",
                                 height: 20,
-                                bgcolor:
-                                  item.presence_status === "ACTIVE"
-                                    ? "success.light"
-                                    : item.presence_status === "IDLE"
-                                      ? "warning.light"
-                                      : "grey.300",
-                                color: "grey.900",
+                                color: "text.secondary",
+                                borderColor: "divider",
                                 fontWeight: 850,
                                 "& .MuiChip-label": { px: 0.8 },
                               }}

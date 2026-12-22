@@ -4,6 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
+from app.modules.tickets.schemas import TicketListSort
+
+
 class AgentKpi(BaseModel):
     user_id: int | None
     agent: str
@@ -216,7 +219,7 @@ class TicketGridPreferenceData(BaseModel):
     column_widths: dict[str, int] = Field(default_factory=dict)
     density: Literal["COMPACT", "STANDARD"] = "COMPACT"
     page_size: Literal[25, 50, 100] = 25
-    sort_by: Literal["updated_at", "created_at", "priority", "ticket_number"] = "updated_at"
+    sort_by: TicketListSort = "updated_at"
     sort_direction: Literal["asc", "desc"] = "desc"
     group_by: str = Field(default="", max_length=40)
     default_view_mode: Literal["GRID", "CARDS"] = "GRID"

@@ -92,22 +92,17 @@ def test_start_progress_uses_its_dedicated_permission() -> None:
     )
 
 
-def test_resolve_any_authorization_is_explicit_and_reusable() -> None:
-    permissions = {"ticket.change.status", "ticket.resolve"}
+@pytest.mark.parametrize("target", ["IN_PROGRESS", "RESOLVED", "PENDING_INTERNAL", "CLOSED"])
+def test_legacy_permission_overrides_do_not_bypass_workflow_ownership(target: str) -> None:
+    permissions = {"ticket.start_progress_any", "ticket.resolve.any", "ticket.assign.self"}
     with pytest.raises(ConflictError) as error:
         authorize_transition_actor(
-            target_code="RESOLVED",
+            target_code=target,
             assigned_user_id=7,
             actor_user_id=9,
             permissions=permissions,
         )
     assert error.value.code == "TICKET_NOT_ASSIGNED_TO_ACTOR"
-    authorize_transition_actor(
-        target_code="RESOLVED",
-        assigned_user_id=7,
-        actor_user_id=9,
-        permissions=permissions | {"ticket.resolve.any"},
-    )
 
 
 @pytest.mark.parametrize("current", ["NEW", "TRIAGED"])

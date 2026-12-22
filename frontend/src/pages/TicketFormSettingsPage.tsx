@@ -27,6 +27,14 @@ export function TicketFormSettingsPage() {
     queryKey: ['ticket-form-fields'],
     queryFn: async () => (await api.get<TicketFormFieldSetting[]>('/system/ticket-form-fields')).data,
   })
+  const drafts = useQuery({
+    queryKey: ['ticket-draft-settings'],
+    queryFn: async () => (await api.get<{ enabled: boolean }>('/system/ticket-draft-settings')).data,
+  })
+  const saveDraftSetting = useMutation({
+    mutationFn: async (enabled: boolean) => (await api.put<{ enabled: boolean }>('/system/ticket-draft-settings', { enabled })).data,
+    onSuccess: data => queryClient.setQueryData(['ticket-draft-settings'], data),
+  })
   const preTicketQuery = useQuery({ queryKey: ['pre-ticket-form-fields'], queryFn: async () => (await api.get<TicketFormFieldSetting[]>('/system/pre-ticket-form-fields')).data })
   const ticketTypes = useQuery({ queryKey: ['ticket-types'], queryFn: async () => (await api.get<Array<{ id: number; code: string; name: string; name_ar?:string }>>('/ticket-types')).data })
   const products = useQuery({
@@ -62,6 +70,18 @@ export function TicketFormSettingsPage() {
   return <Paper sx={{ p: 3, maxWidth: 1000 }}>
     <Typography variant="h4" gutterBottom>{t('ticketFormSettingsPage.title')}</Typography>
     <Typography color="text.secondary" sx={{ mb: 3 }}>{t('ticketFormSettingsPage.subtitle')}</Typography>
+    <FormControlLabel
+      sx={{ mb: 2 }}
+      control={<Switch
+        checked={drafts.data?.enabled ?? false}
+        disabled={!drafts.isSuccess || saveDraftSetting.isPending}
+        onChange={(_, enabled) => saveDraftSetting.mutate(enabled)}
+      />}
+      label={t('createTicket.rememberDraft')}
+    />
+    {(drafts.isError || saveDraftSetting.isError) && (
+      <Alert severity="error" sx={{ mb: 2 }}>{t('ticketFormSettingsPage.saveFailed')}</Alert>
+    )}
     {save.isError && <Alert severity="error" sx={{ mb: 2 }}>{saveError || t('ticketFormSettingsPage.saveFailed')}</Alert>}
     {save.isSuccess && <Alert severity="success" sx={{ mb: 2 }}>{t('ticketFormSettingsPage.saved')}</Alert>}
     {(['PRIMARY', 'ADDITIONAL'] as const).map((section) => <Stack key={section} spacing={1.25} sx={{ mb: 3 }}>

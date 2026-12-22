@@ -46,6 +46,8 @@ import { WeeklyPlannerDialog } from "./WeeklyPlannerDialog";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput, serverDateTimeInput } from "../utils/serverTime";
 
+import { ShiftTypeIcon } from "../components/ShiftTypeIcon";
+
 type Shift = {
   id: number;
   shift_type_id: number;
@@ -53,6 +55,7 @@ type Shift = {
   employee_name: string;
   shift_name: string;
   shift_color: string;
+  shift_icon?: string | null;
   team?: string;
   on_call_role?: string;
   work_location: "OFFICE" | "WORK_FROM_HOME" | "HYBRID";
@@ -101,6 +104,7 @@ type CoverageSlot = {
   id: number;
   shift_type_id: number;
   shift_type_name: string;
+  shift_icon?: string | null;
   department_id: number | null;
   team: string | null;
   starts_at: string;
@@ -153,7 +157,7 @@ const addDays = (date: Date, days: number) => {
 };
 const localInput = (value: string) => serverDateTimeInput(value);
 
-export function ShiftsPage() {
+export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}) {
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
   const shiftStatus = (value: string) =>
@@ -164,7 +168,7 @@ export function ShiftsPage() {
     t(`shiftsPage.coverageStatuses.${value}`, {
       defaultValue: value.replaceAll("_", " "),
     });
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { hasPermission, user } = useAuth();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -212,7 +216,7 @@ export function ShiftsPage() {
   const [bulkStatus, setBulkStatus] = useState("");
   const [calendarFilter, setCalendarFilter] = useState<
     "ALL" | "SHIFTS" | "OPERATIONS" | "VISITS"
-  >("ALL");
+  >(shiftsOnly ? "SHIFTS" : "ALL");
   const weekStart = startOfWeek(focus);
   const monthGridStart = startOfWeek(
     new Date(focus.getFullYear(), focus.getMonth(), 1),
@@ -228,10 +232,10 @@ export function ShiftsPage() {
     view === "DAY" ? 1 : view === "MONTH" ? 42 : 7,
   );
   const canViewShifts = hasPermission("shift.view");
-  const canViewOperations =
-    hasPermission("internal_operation.calendar.view") ||
-    hasPermission("internal_operation.view");
-  const canViewVisits = hasPermission("visit.entitlement.view");
+  const canViewOperations = !shiftsOnly && (
+    hasPermission("internal_operation.calendar.view") || hasPermission("internal_operation.view")
+  );
+  const canViewVisits = !shiftsOnly && hasPermission("visit.entitlement.view");
   const shifts = useQuery({
     queryKey: [
       "shift-calendar",
@@ -621,6 +625,7 @@ export function ShiftsPage() {
             {item.employee_name}
           </Typography>
           <Typography variant="caption" display="block">
+            <ShiftTypeIcon iconKey={item.shift_icon} typeId={item.shift_type_id} color={item.shift_color} />{" "}
             {item.shift_name} ·{" "}
             {new Date(item.starts_at).toLocaleTimeString(
               i18n.resolvedLanguage === "ar" ? "ar-EG" : "en-GB",
@@ -911,7 +916,7 @@ export function ShiftsPage() {
           <Typography fontWeight={900}>
             {t("shiftsPage.calendarContent")}
           </Typography>
-          <TextField
+          {!shiftsOnly && <TextField
             select
             size="small"
             value={calendarFilter}
@@ -932,7 +937,7 @@ export function ShiftsPage() {
             {canViewVisits && (
               <MenuItem value="VISITS">{t("shiftsPage.visitsOnly")}</MenuItem>
             )}
-          </TextField>
+          </TextField>}
           {canManageShiftMasters && (
             <>
               <Button
@@ -1125,6 +1130,7 @@ export function ShiftsPage() {
                                 ? "warning"
                                 : "error"
                         }
+                        icon={<ShiftTypeIcon iconKey={slot.shift_icon} typeId={slot.shift_type_id} />}
                         label={`${slot.shift_type_name} ${slot.assigned_headcount}/${slot.required_headcount}`}
                       />
                     ))}
@@ -1347,6 +1353,7 @@ export function ShiftsPage() {
                   <Stack direction="row">
                     <Box flex={1}>
                       <Typography fontWeight={900}>
+                        <ShiftTypeIcon iconKey={slot.shift_icon} typeId={slot.shift_type_id} />{" "}
                         {slot.shift_type_name}
                       </Typography>
                       <Typography variant="body2">
@@ -1626,7 +1633,14 @@ export function ShiftsPage() {
         initialDate={quickDate}
         initialShiftTypeId={quickTypeId}
         initialTeam={quickTeam}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          if (searchParams.get("create") === "shift") {
+            const next = new URLSearchParams(searchParams);
+            next.delete("create");
+            setSearchParams(next, { replace: true });
+          }
+        }}
       />
       <Dialog
         open={Boolean(editing)}

@@ -40,11 +40,61 @@ class TicketFilterGroup(BaseModel):
     rules: list[TicketFilterRule | TicketFilterGroup] = Field(min_length=1, max_length=20)
 
 
+TicketListSort = Literal[
+    "ticket_number",
+    "subject",
+    "created_by",
+    "department",
+    "parent_department",
+    "ticket_type",
+    "client",
+    "branch",
+    "contact",
+    "flags",
+    "status",
+    "shift_handover_status",
+    "shift_handover_reason",
+    "contract",
+    "entitlement_status",
+    "assigned_engineer",
+    "assigned_team",
+    "escalation_engineer",
+    "product",
+    "module",
+    "environment",
+    "service",
+    "category",
+    "subcategory",
+    "source_channel",
+    "impact",
+    "urgency",
+    "priority",
+    "description",
+    "affected_users",
+    "first_occurred_at",
+    "patient_safety_flag",
+    "security_incident_flag",
+    "resolution_summary",
+    "root_cause_summary",
+    "sla_resolution_target",
+    "sla_actual_business_time",
+    "sla_time_balance",
+    "sla_resolution_state",
+    "created_at",
+    "updated_at",
+    "resolved_at",
+    "closed_at",
+    "archived_at",
+    "archive_reason",
+    "sla_match_reason",
+    "sla_target_id",
+    "sla_policy_version",
+]
+
+
 class TicketAdvancedSearch(BaseModel):
     filter: TicketFilterGroup
-    sort_by: Literal[
-        "updated_at", "created_at", "resolved_at", "priority", "ticket_number"
-    ] = "updated_at"
+    sort_by: TicketListSort = "updated_at"
     sort_direction: Literal["asc", "desc"] = "desc"
     limit: int = Field(default=50, ge=1, le=200)
     offset: int = Field(default=0, ge=0)
@@ -118,6 +168,9 @@ class TicketRead(BaseModel):
     ticket_type_id: int
     client_id: int
     client_name: str | None = None
+    branch_name: str | None = None
+    contract_name: str | None = None
+    contract_number: str | None = None
     branch_id: int | None
     requester_contact_id: int | None
     requester_name: str | None = None
@@ -133,6 +186,7 @@ class TicketRead(BaseModel):
     entitlement_override_reason: str | None
     assigned_user_id: int | None
     assigned_user_name: str | None = None
+    assigned_user_profile_picture_url: str | None = None
     assigned_team: str | None
     is_shared_assignment: bool = False
     routed_department_id: int | None
@@ -340,6 +394,8 @@ class TicketEdit(BaseModel):
 
 class TicketSlaPreviewRequest(BaseModel):
     client_id: int | None = None
+    branch_id: int | None = None
+    requester_contact_id: int | None = None
     contract_id: int | None = None
     priority: Literal["P1", "P2", "P3", "P4"] | None = None
     ticket_type_id: int | None = None
@@ -536,6 +592,7 @@ class TicketShiftHandoverComplete(BaseModel):
 
 class TicketEscalation(BaseModel):
     escalation_assignee_user_id: int | None = None
+    create_child: bool = False
     department_id: int | None = None
     team_id: int | None = None
     escalation_level: Literal["SENIOR_ENGINEER", "TEAM_LEADER", "OTHER_DEPARTMENT"] | None = None
@@ -773,6 +830,7 @@ class TicketStatusUpdate(BaseModel):
 
 
 class RootCauseCreate(BaseModel):
+    is_default: bool = False
     code: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]+$", min_length=2, max_length=50)
     name: str = Field(min_length=2, max_length=150)
     name_ar: str | None = Field(default=None, min_length=2, max_length=150)
@@ -784,6 +842,7 @@ class RootCauseCreate(BaseModel):
 
 
 class RootCauseUpdate(BaseModel):
+    is_default: bool = False
     name: str | None = Field(default=None, min_length=2, max_length=150)
     name_ar: str | None = Field(default=None, min_length=2, max_length=150)
     description: str | None = Field(default=None, max_length=1000)

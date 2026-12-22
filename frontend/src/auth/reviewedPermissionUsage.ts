@@ -423,6 +423,10 @@ export const reviewedPermissionUsage: Record<string, ReviewedPermissionUsage> = 
     ["Clients", "CRM and ticket selectors", "Customer structure APIs"],
     "Some pages and actions check additional permissions.",
   ),
+  "client.branch.create": usage(
+    "Create a branch for a client in your scope.",
+    ["Create ticket → Branch / site"],
+  ),
   "client.manage": usage(
     "Create and edit clients, branches, locations, accounts, and organizations. Also maintain selected CRM catalogs and update customer department policies.",
     ["Clients → Add or Edit client", "CRM Catalogs", "Customer Structure"],
@@ -740,7 +744,7 @@ export const reviewedPermissionUsage: Record<string, ReviewedPermissionUsage> = 
   "support_assistant.pre_ticket.view": usage("Show the pre-ticket workspace entry and shortcut.", ["Support Workspace → Pre-Tickets", "Quick Actions"], "Requires ticket.pre_ticket.queue.view or ticket.pre_ticket.view.own in the workspace."),
   "ticket.create": usage("Open the new-ticket form, check contract options or entitlement, and submit a new ticket.", ["Tickets → Create ticket", "Client Portal → New ticket"], "Existing client, portal scope, and ticket creation rules still apply."),
   "ticket.copy": usage("Show Copy Ticket and load the source ticket to prefill a new ticket.", ["Tickets → Copy ticket", "Support Workspace → Copy ticket", "Create Ticket → Prefilled form"], "Reading the source ticket and creating the new one require their own checks."),
-  "ticket.change.client": ticketField("the client"),
+  "ticket.change.client": ticketField("the client, including clearing the previous client's branch and requester when reassigning"),
   "ticket.change.status": ticket("Change ticket status through the general workflow. Also edit the requester and create or update supported ticket tasks and checklist items.", "Starting progress uses ticket.start.progress. Resolving, closing, reopening, and cancelling have additional checks."),
   "ticket.bulk.status": ticket("Submit a bulk ticket status change.", "The bulk action checks the requested transition and applicable access for the selected tickets."),
   "ticket.close": transition("Close a ticket or request Close after resolve.", "Resolution details may be required by site settings."),

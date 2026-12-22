@@ -659,6 +659,9 @@ export function CrmCatalogsPage() {
       await queryClient.invalidateQueries({
         queryKey: ["crm-catalog", resource.endpoint],
       });
+      if (resource.endpoint === "/root-causes") {
+        await queryClient.invalidateQueries({ queryKey: ["root-causes"] });
+      }
       await queryClient.invalidateQueries({
         queryKey: ["department-organization"],
       });
@@ -666,10 +669,10 @@ export function CrmCatalogsPage() {
   });
   const deleteRootCause = useMutation({
     mutationFn: async (id: number) => api.delete(`/root-causes/${id}`),
-    onSuccess: async () =>
-      queryClient.invalidateQueries({
-        queryKey: ["crm-catalog", "/root-causes"],
-      }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["crm-catalog", "/root-causes"] });
+      await queryClient.invalidateQueries({ queryKey: ["root-causes"] });
+    },
   });
   const deleteTicketFlag = useMutation({
     mutationFn: async (id: number) => api.delete(`/ticket-flags/${id}`),
@@ -879,6 +882,7 @@ export function CrmCatalogsPage() {
         values.is_default_resolution_service === "on";
     }
     if (resource.endpoint === "/root-causes") {
+      payload.is_default = values.is_default === "on";
       payload.requires_resolution_outcome =
         values.requires_resolution_outcome === "on";
       payload.requires_permanent_fix = values.requires_permanent_fix === "on";
@@ -1820,7 +1824,12 @@ export function CrmCatalogsPage() {
                 return (
                   <TableRow key={item.id}>
                     <TableCell sx={{ direction: "ltr" }}>{item.code}</TableCell>
-                    <TableCell>{localizedName}</TableCell>
+                    <TableCell>
+                      {localizedName}
+                      {resource.endpoint === "/root-causes" && item.is_default && (
+                        <Chip size="small" color="primary" sx={{ mx: 1 }} label={t("crmCatalogForm.defaultRootCause")} />
+                      )}
+                    </TableCell>
                     <TableCell>
                       {[
                         "/contract-template-types",
@@ -2921,6 +2930,13 @@ export function CrmCatalogsPage() {
             )}
             {resource.endpoint === "/root-causes" && (
               <Stack>
+                <FormControlLabel
+                  control={<Switch name="is_default" defaultChecked={editingCatalog?.is_default ?? false} />}
+                  label={t("crmCatalogForm.defaultRootCause")}
+                />
+                <Typography variant="caption" color="text.secondary">
+                  {t("crmCatalogForm.defaultRootCauseHint")}
+                </Typography>
                 <FormControlLabel
                   control={
                     <Switch

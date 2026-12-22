@@ -721,10 +721,9 @@ export function App() {
               path="system/email-integration"
               element={<EmailIntegrationPage />}
             />
-            <Route
-              path="ticket-form-settings"
-              element={<TicketFormSettingsPage />}
-            />
+            <Route element={<PermissionRoute anyOf={["configuration.manage"]} />}>
+              <Route path="ticket-form-settings" element={<TicketFormSettingsPage />} />
+            </Route>
             <Route path="audit" element={<AuditLogsPage />} />
             <Route path="access-requests" element={<AccessRequestsPage />} />
             <Route path="saved-views" element={<SavedViewsPage />} />

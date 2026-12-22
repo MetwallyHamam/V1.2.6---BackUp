@@ -1,5 +1,6 @@
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { api, clearSessionEndState, clearStoredTokens, recordSessionEnd } from "../api/client";
 import { AuthProvider } from "../auth/AuthContext";
 import { LoginPage, implementationLoginDestination, loginDestination, supportAssistantLoginDestination } from "../pages/LoginPage";
 import "../i18n/config";
@@ -19,15 +20,48 @@ test("renders login page", () => {
   expect(screen.queryByText("Unified platform")).not.toBeInTheDocument();
 });
 
-test("manual logout sends the next account to its own default page", () => {
-  expect(
-    loginDestination(
-      { require_password_change: false, default_page: "dashboard" },
-      { manualLogout: true, from: { pathname: "/tickets/42" } },
-      "/clients/7/profile",
-    ),
-  ).toBe("/dashboard");
+test("the profile landing takes precedence over the last chosen workspace", () => {
+  expect(loginDestination(
+    { require_password_change: false, default_page: "dashboard" },
+    "/support-workspace",
+  )).toBe("/dashboard");
 });
+
+test.each(["manual_logout", "expired", "signed_out_elsewhere", null])(
+  "uses the login landing page for session marker %s even with an old route in browser history",
+  async (reason) => {
+    clearStoredTokens();
+    clearSessionEndState();
+    if (reason) recordSessionEnd(reason);
+    const post = vi.spyOn(api, "post").mockResolvedValue({ data: { access_token: "access", refresh_token: "refresh" } });
+    const get = vi.spyOn(api, "get").mockResolvedValue({
+      data: { id: 42, default_page: "dashboard", permissions: [], require_password_change: false, user_type: "EMPLOYEE" },
+    });
+    try {
+      render(
+        <MemoryRouter initialEntries={[{ pathname: "/login", state: { from: { pathname: "/tickets/42" } } }]}>
+          <AuthProvider>
+            <Routes>
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/dashboard" element={<h1>Configured landing</h1>} />
+              <Route path="/tickets/42" element={<h1>Old ticket</h1>} />
+            </Routes>
+          </AuthProvider>
+        </MemoryRouter>,
+      );
+      fireEvent.change(screen.getByLabelText(/username or email/i), { target: { value: "agent" } });
+      fireEvent.change(screen.getByLabelText(/password/i), { target: { value: "password123" } });
+      fireEvent.click(screen.getByRole("button", { name: /sign in/i }));
+      expect(await screen.findByRole("heading", { name: "Configured landing" })).toBeVisible();
+      expect(screen.queryByRole("heading", { name: "Old ticket" })).not.toBeInTheDocument();
+    } finally {
+      post.mockRestore();
+      get.mockRestore();
+      clearStoredTokens();
+      clearSessionEndState();
+    }
+  },
+);
 
 test("uses the configured Create Ticket landing in MIHUB and the dedicated Assistant landing in the app", () => {
   const agent = {
@@ -36,16 +70,8 @@ test("uses the configured Create Ticket landing in MIHUB and the dedicated Assis
     user_type: "EMPLOYEE" as const,
     permissions: ["support_assistant.call_center.access", "ticket.create"],
   };
-  expect(loginDestination(agent, { from: { pathname: "/" } }, "/tickets/42", "/support-workspace")).toBe("/tickets/create");
-  expect(loginDestination(agent, { manualLogout: true }, null, "/support-workspace")).toBe("/tickets/create");
-  expect(loginDestination(agent, { from: { pathname: "/tickets/42" } }, null)).toBe("/tickets/42");
-  expect(loginDestination(agent, { from: { pathname: "/support-workspace", search: "?tab=mine" } }, null)).toBe("/support-workspace?tab=mine");
-  expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app" } }))
-    .toBe("/support-assistant-app");
-  expect(supportAssistantLoginDestination(agent, { from: { pathname: "/support-assistant-app/tickets/42" } }))
-    .toBe("/support-assistant-app/tickets/42");
-  expect(supportAssistantLoginDestination({ ...agent, permissions: ["support_assistant.call_center.access"] }, null))
-    .toBe("/support-assistant-app");
+  expect(loginDestination(agent, "/support-workspace")).toBe("/tickets/create");
+  expect(supportAssistantLoginDestination(agent)).toBe("/support-assistant-app");
 });
 
 test("client portal login never restores an employee page", () => {
@@ -56,8 +82,6 @@ test("client portal login never restores an employee page", () => {
         default_page: "dashboard",
         user_type: "CLIENT_PORTAL",
       },
-      { from: { pathname: "/system", search: "?tab=general" } },
-      "/tickets/42",
     ),
   ).toBe("/portal");
 });
@@ -70,19 +94,15 @@ test("renders the Implementation sign-in page with a link to the MIHUB sign-in",
 
 test("keeps Implementation login inside its authorized entry and password flow", () => {
   const user = { user_type: "EMPLOYEE", require_password_change: false, permissions: ["workspace.implementation.access"] };
-  expect(implementationLoginDestination(user, { from: { pathname: "/tickets/42" } })).toBe("/implementation");
-  expect(implementationLoginDestination(user, { from: { pathname: "/implementation-workspace", search: "?view=capacity" } }))
-    .toBe("/implementation-workspace?view=capacity");
-  expect(implementationLoginDestination({ ...user, require_password_change: true }, null)).toBe("/implementation/change-password");
-  expect(implementationLoginDestination({ ...user, permissions: [] }, null)).toBe("/unauthorized");
-  expect(implementationLoginDestination({ ...user, user_type: "CLIENT_PORTAL" }, null)).toBe("/portal");
+  expect(implementationLoginDestination(user)).toBe("/implementation");
+  expect(implementationLoginDestination({ ...user, require_password_change: true })).toBe("/implementation/change-password");
+  expect(implementationLoginDestination({ ...user, permissions: [] })).toBe("/unauthorized");
+  expect(implementationLoginDestination({ ...user, user_type: "CLIENT_PORTAL" })).toBe("/portal");
 });
 
 test("keeps the Assistant entry independent of global default pages and normalizes saved IIS URLs", () => {
   const engineer = { user_type: "EMPLOYEE", require_password_change: false, default_page: "dashboard" };
-  expect(supportAssistantLoginDestination(engineer, null)).toBe("/support-assistant-app");
-  expect(supportAssistantLoginDestination(engineer, { from: { pathname: "/support-assistant-app", search: "?tab=mine" } }))
-    .toBe("/support-assistant-app?tab=mine");
+  expect(supportAssistantLoginDestination(engineer)).toBe("/support-assistant-app");
   const saved = appReturnPath("/MILLENSYS/MIHUB/support-assistant-app?tab=mine", "/MILLENSYS/MIHUB/");
   expect(saved).toBe("/support-assistant-app?tab=mine");
   expect(appReturnPath("/MILLENSYS/MIHUB//other.example", "/MILLENSYS/MIHUB/")).toBeNull();
@@ -123,8 +143,7 @@ test("keeps the Assistant login compact and independent of a global sign-in redi
   expect(assistantLoginContext("/login", "support-assistant", "/home")).toBe(true);
   expect(assistantLoginContext("/login", "", "/support-assistant-app")).toBe(true);
   expect(assistantLoginContext("/login", "support-hub", "/home")).toBe(false);
-  expect(supportAssistantLoginDestination({ require_password_change: false, default_page: "home" }, { from: { pathname: "/home" } })).toBe("/support-assistant-app");
-  expect(supportAssistantLoginDestination({ require_password_change: false, default_page: "home" }, { from: { pathname: "/support-assistant-app/login" } })).toBe("/support-assistant-app");
+  expect(supportAssistantLoginDestination({ require_password_change: false })).toBe("/support-assistant-app");
   render(<MemoryRouter initialEntries={["/support-assistant-app/login"]}><AuthProvider><LoginPage /></AuthProvider></MemoryRouter>);
   expect(screen.getByRole("heading", { name: "Support Assistant sign-in" })).toBeVisible();
   expect(screen.getByRole("img", { name: "MIHUB Support Assistant" })).toBeVisible();

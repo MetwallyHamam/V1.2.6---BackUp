@@ -30,6 +30,8 @@ class Settings(BaseSettings):
     database_backup_path: str = "../backups"
     maintenance_backup_path: str = "../backups/application"
     maintenance_application_paths: str = ".,../frontend"
+    maintenance_backup_source_roots: str = ""
+    maintenance_backup_destination_roots: str = ""
     maintenance_scheduler_enabled: bool = True
     maintenance_scheduler_interval_seconds: int = Field(default=60, ge=15, le=3600)
     error_log_enabled: bool = True

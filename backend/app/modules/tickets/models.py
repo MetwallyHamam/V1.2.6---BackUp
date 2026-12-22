@@ -103,6 +103,12 @@ class SupportAssistantPreference(Base):
 
 class RootCause(Base):
     __tablename__ = "root_causes"
+    __table_args__ = (
+        Index("uq_root_cause_default", "is_default", unique=True,
+              sqlite_where=text("is_default = 1"), mssql_where=text("is_default = 1"),
+              postgresql_where=text("is_default")),
+    )
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
 
     id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
     code: Mapped[str] = mapped_column(String(50), unique=True)

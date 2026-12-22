@@ -4,26 +4,53 @@ type CallerSearchOption = {
   whatsapp_username?: string | null;
   email?: string | null;
   job_title?: string | null;
+  code?: string | null;
 };
+
+function normalizeSearchText(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}|\u0640/gu, "")
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) - 0x06f0))
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+}
 
 export function filterCallerOptions<Option extends CallerSearchOption>(
   options: Option[],
   { inputValue }: { inputValue: string },
 ): Option[] {
-  const term = inputValue.trim().toLowerCase();
-  if (term.length < 2) return [];
+  const term = normalizeSearchText(inputValue);
+  if (!term) return options;
 
+  const tokens = term.split(" ");
   const digits = term.replace(/\D/g, "");
   const searchByPhone = digits.length >= 2 && /^[+\d(). -]+$/.test(term);
-  return options.filter((caller) => {
+  const prefixes: Option[] = [];
+  const otherMatches: Option[] = [];
+  for (const caller of options) {
+    const name = normalizeSearchText(caller.full_name);
+    if (name.startsWith(term)) {
+      prefixes.push(caller);
+      continue;
+    }
+    const phone = normalizeSearchText(caller.phone_number ?? "");
     const fields = [
-      caller.full_name,
-      caller.phone_number,
-      caller.email,
-      caller.job_title,
-      caller.whatsapp_username && `@${caller.whatsapp_username}`,
+      name,
+      phone,
+      normalizeSearchText(caller.email ?? ""),
+      normalizeSearchText(caller.job_title ?? ""),
+      normalizeSearchText(caller.whatsapp_username ? `@${caller.whatsapp_username}` : ""),
+      normalizeSearchText(caller.code ?? ""),
     ];
-    return fields.some((field) => field?.toLowerCase().includes(term))
-      || (searchByPhone && (caller.phone_number ?? "").replace(/\D/g, "").includes(digits));
-  });
+    if (
+      (searchByPhone && phone.replace(/\D/g, "").includes(digits)) ||
+      tokens.every((token) => fields.some((field) => field.includes(token)))
+    ) {
+      otherMatches.push(caller);
+    }
+  }
+  return [...prefixes, ...otherMatches];
 }

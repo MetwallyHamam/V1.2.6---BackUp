@@ -1,22 +1,31 @@
-import { Button, MenuItem, Paper, Stack, Tab, Tabs, TextField, Typography } from '@mui/material'
+import { Alert, Button, MenuItem, Paper, Stack, TextField, Typography } from '@mui/material'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useDeferredValue, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 import { MobileMultiAutocomplete } from '../components/MobileMultiAutocomplete'
 import { useAuth } from '../auth/AuthContext'
 import { VisitBulkPanel } from './VisitBulkPanel'
 import { VisitPlannerPanel } from './VisitPlannerPanel'
+import { VisitCreationWizard } from './VisitCreationWizard'
 import { serverDateInput } from '../utils/serverTime'
 
 type Client = { id: number; code: string; name: string; ticket_count: number }
 type Summary = { visits: number; scheduled: number; completed: number; pending: number; entitled: number; remaining: number }
 
-export function VisitOperationsPage() {
+export function VisitOperationsPage({ mode = 'QUARTER' }: { mode?: 'QUARTER' | 'NORMAL' | 'BULK' }) {
+  return mode === 'BULK' ? <Paper sx={{ p: 2 }}><VisitBulkPanel /></Paper> : <VisitList mode={mode} />
+}
+
+function VisitList({ mode }: { mode: 'QUARTER' | 'NORMAL' }) {
   const { hasPermission } = useAuth()
   const { t, i18n } = useTranslation()
+  const [params, setParams] = useSearchParams()
+  const canCreate = hasPermission('visit.schedule') && hasPermission('visit.assign')
+  const wizardOpen = canCreate && mode === 'NORMAL' && params.get('create') === 'visit'
+  const [created, setCreated] = useState(false)
   const today = new Date()
-  const [tab, setTab] = useState<'QUARTER' | 'NORMAL'>('QUARTER')
   const [year, setYear] = useState(today.getFullYear())
   const [quarter, setQuarter] = useState(Math.floor(today.getMonth() / 3) + 1)
   const [month, setMonth] = useState(0)
@@ -27,7 +36,7 @@ export function VisitOperationsPage() {
     const startMonth = month ? month - 1 : (quarter - 1) * 3
     return { start: new Date(year, startMonth, 1), end: new Date(year, month ? month : startMonth + 3, 0, 23, 59, 59) }
   }, [year, quarter, month])
-  const sourceType = tab === 'QUARTER' ? 'CONTRACT_RECURRING' : 'AD_HOC,INTERNAL_OPERATION'
+  const sourceType = mode === 'QUARTER' ? 'CONTRACT_RECURRING' : 'AD_HOC,INTERNAL_OPERATION'
   const clientIds = selectedClients.map(client => client.id)
   const clientIdsParam = clientIds.join(',') || undefined
   const clients = useInfiniteQuery({
@@ -39,16 +48,41 @@ export function VisitOperationsPage() {
     getNextPageParam: (page, _, offset) => page.length === 20 ? offset + page.length : undefined,
   })
   const summary = useQuery({
-    queryKey: ['visit-summary', tab, year, quarter, month, clientIdsParam],
+    queryKey: ['visit-summary', mode, year, quarter, month, clientIdsParam],
     queryFn: async () => (await api.get<Summary>('/visits/summary-cards', { params: { date_from: serverDateInput(range.start), date_to: serverDateInput(range.end), client_ids: clientIdsParam, include_subclients: false, source_type: sourceType } })).data,
   })
   const options = [...selectedClients, ...(clients.data?.pages.flat() ?? [])].filter((client, index, rows) => rows.findIndex(row => row.id === client.id) === index)
 
+  function closeWizard() {
+    const next = new URLSearchParams(params)
+    next.delete('create')
+    setParams(next, { replace: true })
+  }
+  function showCreated(date: string, clientId: number) {
+    const [visitYear, visitMonth] = date.split('-').map(Number)
+    setYear(visitYear)
+    setQuarter(Math.ceil(visitMonth / 3))
+    setMonth(visitMonth)
+    setSelectedClients(current => current.some(item => item.id === clientId) ? current : [])
+    setCreated(true)
+    closeWizard()
+  }
   return <Stack spacing={2}>
+    {created && <Alert severity="success" onClose={() => setCreated(false)}>{t('operationsWizard.visitCreated')}</Alert>}
     <Paper sx={{ p: 2 }}>
-      <Typography variant="h4" fontWeight={900}>{t('visitOperations.title')}</Typography>
-      <Typography color="text.secondary">{t('visitOperations.subtitle')}</Typography>
-      <Tabs value={tab} onChange={(_, value) => setTab(value)}><Tab value="QUARTER" label={t('visitOperations.quarterVisits')} /><Tab value="NORMAL" label={t('visitOperations.normalVisits')} /></Tabs>
+      <Stack direction={{ xs: 'column', sm: 'row' }} gap={1} justifyContent="space-between" alignItems={{ sm: 'center' }}>
+        <Typography component="h2" variant="h6" fontWeight={800}>
+          {t(mode === 'QUARTER' ? 'visitOperations.quarterVisits' : 'visitOperations.normalVisits')}
+        </Typography>
+        {canCreate && <Button variant="contained" onClick={() => {
+          const next = new URLSearchParams(params)
+          next.set('section', 'visits')
+          next.set('view', 'normal')
+          next.set('create', 'visit')
+          next.delete('job')
+          setParams(next)
+        }}>{t('operationsWizard.createVisit')}</Button>}
+      </Stack>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={1} mt={2} alignItems={{ md: 'center' }}>
         <MobileMultiAutocomplete
           filterOptions={values => values} options={options} value={selectedClients} inputValue={clientSearch}
@@ -66,7 +100,7 @@ export function VisitOperationsPage() {
       </Stack>
     </Paper>
     <Stack direction={{ xs: 'column', md: 'row' }} gap={1}>{Object.entries(summary.data ?? {}).map(([key, value]) => <Paper key={key} variant="outlined" sx={{ p: 2, flex: 1 }}><Typography variant="overline">{t(`visitOperations.summary.${key}`)}</Typography><Typography variant="h4">{value.toLocaleString(i18n.resolvedLanguage === 'ar' ? 'ar-EG' : 'en-US')}</Typography></Paper>)}</Stack>
-    {tab === 'NORMAL' && hasPermission('visit.schedule') && hasPermission('visit.assign') && <Paper sx={{ p: 2 }}><VisitBulkPanel /></Paper>}
+    {wizardOpen && <VisitCreationWizard onClose={closeWizard} onCreated={showCreated} />}
     <VisitPlannerPanel rangeStart={range.start} rangeEnd={range.end} sourceType={sourceType} clientIds={clientIds.length ? clientIds : undefined}
       canSchedule={hasPermission('visit.schedule')} canAssign={hasPermission('visit.assign')}
       canTransferShift={hasPermission('shift.assign_employee') || hasPermission('shift.manage')}

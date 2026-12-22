@@ -2,6 +2,7 @@ import logging
 import re
 import shutil
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from re import Match
@@ -17,6 +18,7 @@ from app.core.config import Settings
 from app.core.exceptions import AppError, ConflictError
 from app.modules.escalations.models import EscalationWorkItem
 from app.modules.escalations.scheduler import scheduler_state
+from app.modules.maintenance.backup_settings import database_backup_settings
 
 logger = logging.getLogger(__name__)
 
@@ -138,7 +140,9 @@ def list_backups(settings: Settings) -> list[dict[str, object]]:
     ]
 
 
-def create_verified_backup(engine: Engine, settings: Settings) -> dict[str, object]:
+def create_verified_backup(
+    engine: Engine, settings: Settings, on_target: Callable[[Path], None] | None = None,
+) -> dict[str, object]:
     if engine.dialect.name != "mssql":
         raise ConflictError(
             "BACKUP_NOT_SUPPORTED",
@@ -149,11 +153,14 @@ def create_verified_backup(engine: Engine, settings: Settings) -> dict[str, obje
         database = str(connection.scalar(text("SELECT DB_NAME()")))
     safe_database = database.replace("]", "]]" )
     safe_filename = "".join(character for character in database if character.isalnum() or character in "-_")
-    timestamp = server_now().strftime("%Y%m%d-%H%M%S")
+    timestamp = server_now().strftime("%Y%m%d-%H%M%S-%f")
     target = (root / f"{safe_filename}-{timestamp}.bak").resolve()
     if root not in target.parents:
         raise AppError("BACKUP_PATH_INVALID", "The backup path is invalid.", 500)
-    safe_target = str(target).replace("'", "''")
+    if on_target is not None:
+        on_target(target)
+    pending = target.with_suffix(".bak.partial")
+    safe_target = str(pending).replace("'", "''")
     raw_connection = engine.raw_connection()
     try:
         dbapi_connection = raw_connection.driver_connection
@@ -185,7 +192,7 @@ def create_verified_backup(engine: Engine, settings: Settings) -> dict[str, obje
             database,
             target,
         )
-        target.unlink(missing_ok=True)
+        pending.unlink(missing_ok=True)
         raise AppError(
             "DATABASE_BACKUP_FAILED",
             "SQL Server could not create and verify the backup.",
@@ -193,6 +200,11 @@ def create_verified_backup(engine: Engine, settings: Settings) -> dict[str, obje
         ) from exc
     finally:
         raw_connection.close()
+    try:
+        pending.rename(target)
+    except OSError:
+        pending.unlink(missing_ok=True)
+        raise
     details = target.stat()
     return {
         "filename": target.name,
@@ -251,5 +263,5 @@ def system_status(db: Session, engine: Engine, settings: Settings) -> dict[str, 
             "size_bytes": sum(item.stat().st_size for item in attachment_files),
             "free_bytes": disk.free,
         },
-        "backups": {"count": len(list_backups(settings))},
+        "backups": {"count": len(list_backups(database_backup_settings(db, settings)))},
     }

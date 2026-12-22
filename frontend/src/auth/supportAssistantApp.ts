@@ -28,10 +28,9 @@ export function initializeAppWindow(pathname: string) {
   }
 }
 
-export function assistantLoginContext(pathname: string, windowName: string, fromPath?: string, savedPath?: string | null) {
+export function assistantLoginContext(pathname: string, windowName: string, fromPath?: string) {
   return isSupportAssistantAppPath(pathname) || isSupportAssistantWindow(windowName) ||
-    Boolean(fromPath && isSupportAssistantAppPath(fromPath)) ||
-    Boolean(!fromPath && savedPath && isSupportAssistantAppPath(savedPath.split(/[?#]/)[0]));
+    Boolean(fromPath && isSupportAssistantAppPath(fromPath));
 }
 
 export function appReturnPath(path: string | null | undefined, base = import.meta.env.BASE_URL) {

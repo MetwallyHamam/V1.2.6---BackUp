@@ -133,6 +133,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     },
     "internal_operations": {"client_id", "generation_batch_id"},
     "root_causes": {
+        "is_default",
         "requires_resolution_outcome",
         "requires_permanent_fix",
         "name_ar",
@@ -157,7 +158,7 @@ FUTURE_COLUMNS: dict[str, set[str]] = {
     },
     "dashboards": {"base_dashboard_id", "base_dashboard_version"},
     "shifts": {"status", "updated_at", "generation_batch_id"},
-    "shift_types": {"enforce_employee_eligibility", "name_ar", "description_ar"},
+    "shift_types": {"enforce_employee_eligibility", "name_ar", "description_ar", "icon_key"},
     "shift_patterns": {"default_week_numbers_json", "default_weekdays_json", "week_start_day"},
     "shift_roster_templates": set(),
     "shift_roster_rows": set(),

@@ -221,7 +221,7 @@ def coverage_slots_read(db:Session,slots:list[ShiftCoverageSlot])->list[ShiftCov
             if shift_type and shift_type.enforce_employee_eligibility and configured.get((user.id,slot.shift_type_id)) is not True:continue
             assigned_users[user.id]=user
         assigned=len(assigned_users);status_value="UNASSIGNED" if assigned==0 else "UNDERSTAFFED" if assigned<slot.required_headcount else "FULL" if assigned==slot.required_headcount else "OVERSTAFFED"
-        result.append(ShiftCoverageSlotRead(id=slot.id,shift_type_id=slot.shift_type_id,shift_type_name=shift_type.name if shift_type else "Unknown Shift Type",department_id=slot.department_id,team=slot.team,starts_at=slot.starts_at,ends_at=slot.ends_at,timezone=slot.timezone,required_headcount=slot.required_headcount,notes=slot.notes,assigned_headcount=assigned,coverage_percent=round(min(assigned,slot.required_headcount)*100/slot.required_headcount,2),coverage_status=status_value,assigned_user_ids=sorted(assigned_users),assigned_user_names=[assigned_users[user_id].full_name for user_id in sorted(assigned_users)]))
+        result.append(ShiftCoverageSlotRead(id=slot.id,shift_type_id=slot.shift_type_id,shift_type_name=shift_type.name if shift_type else "Unknown Shift Type",shift_icon=shift_type.icon_key if shift_type else None,department_id=slot.department_id,team=slot.team,starts_at=slot.starts_at,ends_at=slot.ends_at,timezone=slot.timezone,required_headcount=slot.required_headcount,notes=slot.notes,assigned_headcount=assigned,coverage_percent=round(min(assigned,slot.required_headcount)*100/slot.required_headcount,2),coverage_status=status_value,assigned_user_ids=sorted(assigned_users),assigned_user_names=[assigned_users[user_id].full_name for user_id in sorted(assigned_users)]))
     return result
 
 
@@ -857,7 +857,7 @@ def shift_calendar(
     active_cutoff = now - timedelta(minutes=2)
     idle_cutoff = now - timedelta(minutes=15)
     visible_ids = visible_shifts(db, actor).with_only_columns(Shift.id)
-    statement = select(Shift, User.full_name, ShiftType.name, ShiftType.color, User.last_seen_at).join(User, User.id == Shift.user_id).join(ShiftType, ShiftType.id == Shift.shift_type_id).where(Shift.id.in_(visible_ids))
+    statement = select(Shift, User.full_name, ShiftType.name, ShiftType.color, ShiftType.icon_key, User.last_seen_at).join(User, User.id == Shift.user_id).join(ShiftType, ShiftType.id == Shift.shift_type_id).where(Shift.id.in_(visible_ids))
     if starts_before:
         statement = statement.where(Shift.starts_at < starts_before)
     if ends_after:
@@ -865,7 +865,7 @@ def shift_calendar(
     if user_id:
         statement = statement.where(Shift.user_id == user_id)
     result: list[ShiftCalendarRead] = []
-    for shift, employee, shift_name, color, last_seen_at in db.execute(statement.order_by(Shift.starts_at)):
+    for shift, employee, shift_name, color, icon_key, last_seen_at in db.execute(statement.order_by(Shift.starts_at)):
         presence_status = None
         visible_last_seen = None
         if can_view_presence:
@@ -881,6 +881,7 @@ def shift_calendar(
             employee_name=employee,
             shift_name=shift_name,
             shift_color=color,
+            shift_icon=icon_key,
             presence_status=presence_status,
             last_seen_at=visible_last_seen,
         ))

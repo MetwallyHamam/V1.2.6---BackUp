@@ -1,0 +1,513 @@
+﻿group_size,client_id,client_name,contact_name,contact_id,branch_id,primary_contact,escalation_contact,has_phone,has_email,has_whatsapp,linked_records,references_by_table
+59,350,Techno Scan,Ahmed Rabea,4560,,False,False,False,False,False,2,tickets: 2
+59,350,Techno Scan,Ahmed Rabea,3695,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3699,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3738,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3739,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3756,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3772,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3781,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3786,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3793,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3794,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3799,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3800,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3811,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3822,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3828,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3836,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3844,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3845,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3852,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3887,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3899,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3910,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3949,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3969,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3988,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,3999,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4006,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4024,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4027,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4028,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4034,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4036,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4065,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4075,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4082,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4256,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4258,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4261,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4299,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4301,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4327,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4336,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4345,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4347,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4356,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4377,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4380,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4383,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4398,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4399,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4405,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4422,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4456,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4462,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4483,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4484,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4509,,False,False,False,False,False,1,tickets: 1
+59,350,Techno Scan,Ahmed Rabea,4516,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3702,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3703,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3704,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3705,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3854,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3892,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3918,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3919,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3920,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3921,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3922,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3938,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,3939,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4007,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4008,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4009,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4010,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4013,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4015,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4016,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4021,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4051,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4061,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4089,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4244,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4245,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4273,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4373,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4376,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4385,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4414,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4421,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4438,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4439,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4464,,False,False,False,False,False,1,tickets: 1
+36,20,GDR (Teleradiology Project),Mohamed Saad,4465,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4270,,False,False,False,False,False,3,tickets: 3
+26,20,GDR (Teleradiology Project),Ahmed .,3715,,False,False,False,False,False,2,tickets: 2
+26,20,GDR (Teleradiology Project),Ahmed .,3697,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3716,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3758,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3792,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3840,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3906,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3927,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3932,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3933,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3952,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3954,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3956,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,3957,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4005,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4037,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4295,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4296,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4393,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4445,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4532,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4533,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4534,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4535,,False,False,False,False,False,1,tickets: 1
+26,20,GDR (Teleradiology Project),Ahmed .,4581,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4243,,False,False,False,False,False,4,tickets: 4
+22,350,Techno Scan,Eng : Hossam,3709,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3710,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3711,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3712,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3713,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3723,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3732,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3734,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3759,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3826,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3942,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,3958,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4002,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4025,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4039,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4053,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4076,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4084,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4248,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4249,,False,False,False,False,False,1,tickets: 1
+22,350,Techno Scan,Eng : Hossam,4257,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,3936,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,3937,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4003,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4040,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4057,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4085,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4086,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4307,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4308,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4364,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4382,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4400,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4488,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4489,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4538,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4539,,False,False,False,False,False,1,tickets: 1
+17,20,GDR (Teleradiology Project),Fatma *,4540,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4477,,False,False,False,False,False,3,tickets: 3
+16,335,Al Bohy Scan,samah .,3766,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,3774,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,3775,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,3810,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4020,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4290,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4357,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4372,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4420,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4454,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4480,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4512,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4557,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4574,,False,False,False,False,False,1,tickets: 1
+16,335,Al Bohy Scan,samah .,4585,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,3824,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,3925,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,3961,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4265,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4319,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4435,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4437,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4450,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4472,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4511,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4582,,False,False,False,False,False,1,tickets: 1
+12,20,GDR (Teleradiology Project),Ahmed Hussien,4583,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,3785,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,3974,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4254,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4287,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4297,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4302,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4346,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4384,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4387,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4448,,False,False,False,False,False,1,tickets: 1
+11,350,Techno Scan,mostafa helal,4507,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4266,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4272,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4300,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4323,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4341,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4342,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4470,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4515,,False,False,False,False,False,1,tickets: 1
+9,440,AL Fodailia Hospital,Ahmed Alsalihi,4569,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4514,,False,False,False,False,False,3,tickets: 3
+9,193,Cairo Scan,Mohamed Khaled,3789,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,3790,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,3973,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4067,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4322,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4326,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4403,,False,False,False,False,False,1,tickets: 1
+9,193,Cairo Scan,Mohamed Khaled,4408,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,3837,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,3878,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,3972,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4072,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4303,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4504,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4548,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4559,,False,False,False,False,False,1,tickets: 1
+9,28,El-Eman Scan,Mohamed Abd almola,4564,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,3862,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,3978,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4041,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4048,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4050,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4069,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4363,,False,False,False,False,False,1,tickets: 1
+8,223,Dar Elashaa Alex.,abd elmonem,4551,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4311,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4313,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4314,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4334,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4335,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4350,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4358,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Eng/Mohamed Barakat,4419,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,4263,,False,False,False,False,False,2,tickets: 2
+8,350,Techno Scan,Mohamed Khaled,3788,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,3797,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,3990,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,3991,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,4312,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,4324,,False,False,False,False,False,1,tickets: 1
+8,350,Techno Scan,Mohamed Khaled,4344,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3770,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3814,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3879,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3946,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3965,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3967,,False,False,False,False,False,1,tickets: 1
+7,235,Algomhoria Scan,Mr. Mahmoud,3989,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3726,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3727,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3728,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3730,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3863,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3865,,False,False,False,False,False,1,tickets: 1
+7,20,GDR (Teleradiology Project),Dr/ Fatma,3866,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,4568,,False,False,False,False,False,2,tickets: 2
+7,32,Shorouk scan,Mohamed Zaki,3912,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,3979,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,4285,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,4321,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,4491,,False,False,False,False,False,1,tickets: 1
+7,32,Shorouk scan,Mohamed Zaki,4580,,False,False,False,False,False,1,tickets: 1
+6,193,Cairo Scan,Mr/ Hossam,3696,,False,False,True,False,False,43,tickets: 43
+6,193,Cairo Scan,Mr/ Hossam,4541,,False,False,False,False,False,2,tickets: 2
+6,193,Cairo Scan,Mr/ Hossam,4545,,False,False,False,False,False,1,tickets: 1
+6,193,Cairo Scan,Mr/ Hossam,4549,,False,False,False,False,False,1,tickets: 1
+6,193,Cairo Scan,Mr/ Hossam,4550,,False,False,False,False,False,1,tickets: 1
+6,193,Cairo Scan,Mr/ Hossam,4552,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,3791,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,3855,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,4032,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,4033,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,4409,,False,False,False,False,False,1,tickets: 1
+6,315,South America - Venezuela,Josmar .,4410,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,3842,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,3873,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,3891,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,3985,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,3998,,False,False,False,False,False,1,tickets: 1
+6,48,Tabarak Hospital,Mr. Moataz Saad,4074,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,3860,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,3875,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,3945,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,3959,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,4252,,False,False,False,False,False,1,tickets: 1
+6,179,UHIA South Sinai,ELTANTAWY_FIGHTER .,4286,,False,False,False,False,False,1,tickets: 1
+6,176,UHIA Suez,Madaali .,4251,,False,False,False,False,False,4,tickets: 4
+6,176,UHIA Suez,Madaali .,3833,,False,False,False,False,False,1,tickets: 1
+6,176,UHIA Suez,Madaali .,3980,,False,False,False,False,False,1,tickets: 1
+6,176,UHIA Suez,Madaali .,4079,,False,False,False,False,False,1,tickets: 1
+6,176,UHIA Suez,Madaali .,4379,,False,False,False,False,False,1,tickets: 1
+6,176,UHIA Suez,Madaali .,4446,,False,False,False,False,False,1,tickets: 1
+5,195,Andalusia Hospital,Ahmed Mostafa IT,3975,,False,False,False,False,False,1,tickets: 1
+5,195,Andalusia Hospital,Ahmed Mostafa IT,4031,,False,False,False,False,False,1,tickets: 1
+5,195,Andalusia Hospital,Ahmed Mostafa IT,4045,,False,False,False,False,False,1,tickets: 1
+5,195,Andalusia Hospital,Ahmed Mostafa IT,4087,,False,False,False,False,False,1,tickets: 1
+5,195,Andalusia Hospital,Ahmed Mostafa IT,4570,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hamza .,4536,,False,False,False,False,False,2,tickets: 2
+5,442,Digital Scan - Syria,Hamza .,4330,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hamza .,4365,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hamza .,4366,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hamza .,4433,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hussien .,4374,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hussien .,4388,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hussien .,4402,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hussien .,4469,,False,False,False,False,False,1,tickets: 1
+5,442,Digital Scan - Syria,Hussien .,4478,,False,False,False,False,False,1,tickets: 1
+5,259,New Capital Governmental Hospital,Mohamed Awad,3901,,False,False,False,False,False,1,tickets: 1
+5,259,New Capital Governmental Hospital,Mohamed Awad,3948,,False,False,False,False,False,1,tickets: 1
+5,259,New Capital Governmental Hospital,Mohamed Awad,4012,,False,False,False,False,False,1,tickets: 1
+5,259,New Capital Governmental Hospital,Mohamed Awad,4289,,False,False,False,False,False,1,tickets: 1
+5,259,New Capital Governmental Hospital,Mohamed Awad,4292,,False,False,False,False,False,1,tickets: 1
+5,366,Seha Scan,Abdalrahman Gamal,3147,,False,False,True,False,False,6,tickets: 6
+5,366,Seha Scan,Abdalrahman Gamal,4014,,False,False,False,False,False,1,tickets: 1
+5,366,Seha Scan,Abdalrahman Gamal,4017,,False,False,False,False,False,1,tickets: 1
+5,366,Seha Scan,Abdalrahman Gamal,4047,,False,False,False,False,False,1,tickets: 1
+5,366,Seha Scan,Abdalrahman Gamal,4371,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mo Nasser,3834,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mo Nasser,3877,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mo Nasser,4078,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mo Nasser,4370,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mo Nasser,4375,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mr. Wael,3832,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mr. Wael,3870,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mr. Wael,3976,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mr. Wael,4416,,False,False,False,False,False,1,tickets: 1
+5,350,Techno Scan,Mr. Wael,4510,,False,False,False,False,False,1,tickets: 1
+5,178,UHIA Aswan,Amr Saied,3725,,False,False,False,False,False,1,tickets: 1
+5,178,UHIA Aswan,Amr Saied,3733,,False,False,False,False,False,1,tickets: 1
+5,178,UHIA Aswan,Amr Saied,4264,,False,False,False,False,False,1,tickets: 1
+5,178,UHIA Aswan,Amr Saied,4479,,False,False,False,False,False,1,tickets: 1
+5,178,UHIA Aswan,Amr Saied,4543,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Dr. Marwa,3752,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Dr. Marwa,3755,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Dr. Marwa,4367,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Dr. Marwa,4390,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mohamed Hassan,3951,,False,False,False,False,False,3,tickets: 3
+4,195,Andalusia Hospital,Mohamed Hassan,3720,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mohamed Hassan,3729,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mohamed Hassan,3953,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mostafa Samer,3911,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mostafa Samer,4042,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mostafa Samer,4352,,False,False,False,False,False,1,tickets: 1
+4,195,Andalusia Hospital,Mostafa Samer,4455,,False,False,False,False,False,1,tickets: 1
+4,268,Bentria,Eng/ Mohamed,3880,,False,False,False,False,False,1,tickets: 1
+4,268,Bentria,Eng/ Mohamed,3882,,False,False,False,False,False,1,tickets: 1
+4,268,Bentria,Eng/ Mohamed,3924,,False,False,False,False,False,1,tickets: 1
+4,268,Bentria,Eng/ Mohamed,4267,,False,False,False,False,False,1,tickets: 1
+4,246,Capital Scan,Karim .,3881,,False,False,False,False,False,1,tickets: 1
+4,246,Capital Scan,Karim .,3903,,False,False,False,False,False,1,tickets: 1
+4,246,Capital Scan,Karim .,4284,,False,False,False,False,False,1,tickets: 1
+4,246,Capital Scan,Karim .,4304,,False,False,False,False,False,1,tickets: 1
+4,37,Egypt Air Hospital,Egypt Air Agent,4026,,False,False,False,False,False,1,tickets: 1
+4,37,Egypt Air Hospital,Egypt Air Agent,4044,,False,False,False,False,False,1,tickets: 1
+4,37,Egypt Air Hospital,Egypt Air Agent,4056,,False,False,False,False,False,1,tickets: 1
+4,37,Egypt Air Hospital,Egypt Air Agent,4096,,False,False,False,False,False,1,tickets: 1
+4,25,Gamma Scan Wasta,Heba .,3825,,False,False,False,False,False,1,tickets: 1
+4,25,Gamma Scan Wasta,heba .,3943,,False,False,False,False,False,1,tickets: 1
+4,25,Gamma Scan Wasta,heba .,4487,,False,False,False,False,False,1,tickets: 1
+4,25,Gamma Scan Wasta,heba .,4566,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed el Sayed,4418,,False,False,False,False,False,2,tickets: 2
+4,20,GDR (Teleradiology Project),Ahmed el Sayed,3815,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed el Sayed,3900,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed el Sayed,4427,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed Mansour,3856,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed Mansour,3883,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed Mansour,3897,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Ahmed Mansour,4424,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Dr Shimaa Glal,3812,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Dr Shimaa Glal,3817,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Dr Shimaa Glal,3955,,False,False,False,False,False,1,tickets: 1
+4,20,GDR (Teleradiology Project),Dr Shimaa Glal,4429,,False,False,False,False,False,1,tickets: 1
+4,53,Master Scan,Mohamed Ezzat,3724,,False,False,False,False,False,1,tickets: 1
+4,53,Master Scan,Mohamed Ezzat,3731,,False,False,False,False,False,1,tickets: 1
+4,53,Master Scan,Mohamed Ezzat,3940,,False,False,False,False,False,1,tickets: 1
+4,53,Master Scan,Mohamed Ezzat,3997,,False,False,False,False,False,1,tickets: 1
+4,446,MiMMAR,ahmed amer,4486,,False,False,False,False,False,1,tickets: 1
+4,446,MiMMAR,ahmed amer,4492,,False,False,False,False,False,1,tickets: 1
+4,446,MiMMAR,ahmed amer,4493,,False,False,False,False,False,1,tickets: 1
+4,446,MiMMAR,ahmed amer,4496,,False,False,False,False,False,1,tickets: 1
+4,63,Nafadi R. Center,Mr/ Sayed,3769,,False,False,False,False,False,1,tickets: 1
+4,63,Nafadi R. Center,Mr/ Sayed,3835,,False,False,False,False,False,1,tickets: 1
+4,63,Nafadi R. Center,Mr/ Sayed,4338,,False,False,False,False,False,1,tickets: 1
+4,63,Nafadi R. Center,Mr/ Sayed,4417,,False,False,False,False,False,1,tickets: 1
+4,441,SOH - Shifa Al Orman,Mohammed Yassin,4305,,False,False,False,False,False,1,tickets: 1
+4,441,SOH - Shifa Al Orman,Mohammed Yassin,4361,,False,False,False,False,False,1,tickets: 1
+4,441,SOH - Shifa Al Orman,Mohammed Yassin,4485,,False,False,False,False,False,1,tickets: 1
+4,441,SOH - Shifa Al Orman,Mohammed Yassin,4495,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Esraa .,3867,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Esraa .,3869,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Esraa .,4293,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Esraa .,4317,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Nada .,3798,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Nada .,3839,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Nada .,3851,,False,False,False,False,False,1,tickets: 1
+4,177,UHIA Luxor,Nada .,3994,,False,False,False,False,False,1,tickets: 1
+3,336,Al Barq Scan,Mr. Beshoy,3802,,False,False,False,False,False,1,tickets: 1
+3,336,Al Barq Scan,Mr. Beshoy,3803,,False,False,False,False,False,1,tickets: 1
+3,336,Al Barq Scan,Mr. Beshoy,3804,,False,False,False,False,False,1,tickets: 1
+3,335,Al Bohy Scan,Shimaa .,3926,,False,False,False,False,False,1,tickets: 1
+3,335,Al Bohy Scan,Shimaa .,4094,,False,False,False,False,False,1,tickets: 1
+3,335,Al Bohy Scan,shimaa .,4497,,False,False,False,False,False,1,tickets: 1
+3,398,CareMid,Khaled .,3735,,False,False,False,False,False,1,tickets: 1
+3,398,CareMid,Khaled .,3742,,False,False,False,False,False,1,tickets: 1
+3,398,CareMid,Khaled .,3743,,False,False,False,False,False,1,tickets: 1
+3,23,Dar Al-Ashe3a  Ashmoon,Eman .,3857,,False,False,False,False,False,1,tickets: 1
+3,23,Dar Al-Ashe3a  Ashmoon,Eman .,3963,,False,False,False,False,False,1,tickets: 1
+3,23,Dar Al-Ashe3a  Ashmoon,Eman .,4449,,False,False,False,False,False,1,tickets: 1
+3,34,Dar ElTeb,Mr Ahmed,3760,,False,False,False,False,False,1,tickets: 1
+3,34,Dar ElTeb,Mr Ahmed,3762,,False,False,False,False,False,1,tickets: 1
+3,34,Dar ElTeb,Mr Ahmed,3763,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Dr/ Hadeel,3782,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Dr/ Hadeel,4049,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Dr/ Hadeel,4058,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Islam shaaban,3849,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Islam shaaban,3853,,False,False,False,False,False,1,tickets: 1
+3,20,GDR (Teleradiology Project),Islam shaaban,4395,,False,False,False,False,False,1,tickets: 1
+3,39,Makkah Scan,Ahmed Youssef,3816,,False,False,False,False,False,1,tickets: 1
+3,39,Makkah Scan,Ahmed Youssef,4093,,False,False,False,False,False,1,tickets: 1
+3,39,Makkah Scan,Ahmed Youssef,4573,,False,False,False,False,False,1,tickets: 1
+3,58,Reaya Scan,Mr Ahmed,4291,,False,False,False,False,False,1,tickets: 1
+3,58,Reaya Scan,Mr Ahmed,4413,,False,False,False,False,False,1,tickets: 1
+3,58,Reaya Scan,Mr Ahmed,4443,,False,False,False,False,False,1,tickets: 1
+3,151,Tiba Scan  Bany sweef,Eng barakat,4494,,False,False,False,False,False,1,tickets: 1
+3,151,Tiba Scan  Bany sweef,Eng barakat,4499,,False,False,False,False,False,1,tickets: 1
+3,151,Tiba Scan  Bany sweef,Eng barakat,4501,,False,False,False,False,False,1,tickets: 1
+3,178,UHIA Aswan,Aba Sohaib,3819,,False,False,False,False,False,1,tickets: 1
+3,178,UHIA Aswan,Aba Sohaib,3827,,False,False,False,False,False,1,tickets: 1
+3,178,UHIA Aswan,Aba Sohaib,4306,,False,False,False,False,False,1,tickets: 1
+3,179,UHIA South Sinai,Mohamed saad,3807,,False,False,False,False,False,1,tickets: 1
+3,179,UHIA South Sinai,Mohamed saad,4052,,False,False,False,False,False,1,tickets: 1
+3,179,UHIA South Sinai,Mohamed saad,4453,,False,False,False,False,False,1,tickets: 1
+3,179,UHIA South Sinai,Omnia .,4279,,False,False,False,False,False,2,tickets: 2
+3,179,UHIA South Sinai,Omnia .,3787,,False,False,False,False,False,1,tickets: 1
+3,179,UHIA South Sinai,Omnia .,3829,,False,False,False,False,False,1,tickets: 1
+2,328,Al Alameen Hospital,Ahmed Osama,4353,,False,False,False,False,False,1,tickets: 1
+2,328,Al Alameen Hospital,Ahmed Osama,4406,,False,False,False,False,False,1,tickets: 1
+2,440,AL Fodailia Hospital,Hussien .,4458,,False,False,False,False,False,1,tickets: 1
+2,440,AL Fodailia Hospital,Hussien .,4459,,False,False,False,False,False,1,tickets: 1
+2,51,Al Masa,Eng amal,4577,,False,False,False,False,False,1,tickets: 1
+2,51,Al Masa,Eng amal,4578,,False,False,False,False,False,1,tickets: 1
+2,66,Al Zohery Hospital,Dr. Ahmed taha,3858,,False,False,False,False,False,1,tickets: 1
+2,66,Al Zohery Hospital,Dr. Ahmed taha,3893,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Dr. Amr esmat,3977,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Dr. Amr esmat,4000,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Dr/ Mona,4333,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Dr/ Mona,4436,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Karim Ahmed,4283,,False,False,False,False,False,1,tickets: 1
+2,195,Andalusia Hospital,Karim Ahmed,4288,,False,False,False,False,False,1,tickets: 1
+2,246,Capital Scan,Ahmed Wahidy,4425,,False,False,False,True,False,1,tickets: 1
+2,246,Capital Scan,Ahmed Wahidy,4434,,False,False,False,True,False,1,tickets: 1
+2,425,Cic (Monofia),Eng/ Waleed,3915,,False,False,False,False,False,1,tickets: 1
+2,425,Cic (Monofia),Eng/ Waleed,3916,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,"Dr , Mostafa Salem",4490,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,"Dr , Mostafa Salem",4517,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,Eng :Hassan Khairy,3768,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,Eng :Hassan Khairy,3902,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,Eng/Mohamed Barakat,4325,,False,False,False,False,False,1,tickets: 1
+2,34,Dar ElTeb,Eng/Mohamed Barakat,4368,,False,False,False,False,False,1,tickets: 1
+2,284,Dar souhag Al Ashaa,Mohamed .,3888,,False,False,False,False,False,1,tickets: 1
+2,284,Dar souhag Al Ashaa,Mohamed .,3992,,False,False,False,False,False,1,tickets: 1
+2,261,Dr Bouguelaa,Eng/ Abdelhamid,3909,,False,False,False,False,False,1,tickets: 1
+2,261,Dr Bouguelaa,Eng/ Abdelhamid,3923,,False,False,False,False,False,1,tickets: 1
+2,289,Egy Scan,Mohamed Khaled,3821,,False,False,False,False,False,1,tickets: 1
+2,289,Egy Scan,Mohamed Khaled,4092,,False,False,False,False,False,1,tickets: 1
+2,27,Gamma Scan,Eng ziad,3784,,False,False,False,False,False,1,tickets: 1
+2,27,Gamma Scan,Eng ziad,3898,,False,False,False,False,False,1,tickets: 1
+2,27,Gamma Scan,ziad Yasser,3913,,False,False,False,False,False,1,tickets: 1
+2,27,Gamma Scan,ziad Yasser,3914,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Dr mohga Khaled,4310,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Dr mohga Khaled,4407,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Mr. Eslam,3907,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Mr. Eslam,3962,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Mr/Ahmed Zaafar,4280,,False,False,False,False,False,1,tickets: 1
+2,20,GDR (Teleradiology Project),Mr/Ahmed Zaafar,4378,,False,False,False,False,False,1,tickets: 1
+2,443,Morocco Millensys Support,Eng/ youssef,4339,,False,False,False,False,False,1,tickets: 1
+2,443,Morocco Millensys Support,Eng/ youssef,4340,,False,False,False,False,False,1,tickets: 1
+2,259,New Capital Governmental Hospital,Nayra Slim,4268,,False,False,False,False,False,1,tickets: 1
+2,259,New Capital Governmental Hospital,Nayra Slim,4276,,False,False,False,False,False,1,tickets: 1
+2,353,PMC Suez,"Dr ,Haydi Hany",4561,,False,False,False,False,False,1,tickets: 1
+2,353,PMC Suez,"Dr ,Haydi Hany",4587,,False,False,False,False,False,1,tickets: 1
+2,65,Rab3a Center,Mohamed Hyani,4389,,False,False,False,False,False,1,tickets: 1
+2,65,Rab3a Center,Mohamed Hyani,4391,,False,False,False,False,False,1,tickets: 1
+2,146,Sant Mary Hospital,Razaz .,4542,,False,False,False,False,False,1,tickets: 1
+2,146,Sant Mary Hospital,Razaz .,4556,,False,False,False,False,False,1,tickets: 1
+2,366,Seha Scan,Mohamed .,4461,,False,False,False,False,False,1,tickets: 1
+2,366,Seha Scan,Mohamed .,4467,,False,False,False,False,False,1,tickets: 1
+2,366,Seha Scan,Mr Zuheer,3156,,False,False,True,False,False,43,tickets: 43
+2,366,Seha Scan,Mr Zuheer,3838,,False,False,False,False,False,1,tickets: 1
+2,262,Smart Scan,Ahmed IT,3931,,False,False,False,False,False,1,tickets: 1
+2,262,Smart Scan,Ahmed IT,3935,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,Eng : Refaiey,4262,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,Eng : Refaiey,4309,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,Eng:Ahmed Hussien,4090,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,Eng:Ahmed Hussien,4091,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,walaa hammam,3928,,False,False,False,False,False,1,tickets: 1
+2,422,UHIA,walaa hammam,3929,,False,False,False,False,False,1,tickets: 1
+2,177,UHIA Luxor,Reem .,4354,,False,False,False,False,False,1,tickets: 1
+2,177,UHIA Luxor,Reem .,4457,,False,False,False,False,False,1,tickets: 1
+2,173,UHIA PortSaid,Doaa el Harby,3944,,False,False,False,False,False,1,tickets: 1
+2,173,UHIA PortSaid,Doaa el Harby,4043,,False,False,False,False,False,1,tickets: 1
+2,406,Zohairy hospital,Dr. Ibrahim,4035,,False,False,False,False,False,1,tickets: 1
+2,406,Zohairy hospital,Dr. Ibrahim,4063,,False,False,False,False,False,1,tickets: 1

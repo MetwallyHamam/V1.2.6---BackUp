@@ -1,3 +1,4 @@
+import { ticketAiStatus } from "../api/ticketAi";
 import { getAllOptionPages } from "../api/optionPages";
 import {
   Alert,
@@ -312,6 +313,15 @@ export function SystemOperationsPage() {
         queryClient.invalidateQueries({ queryKey: ["system-status"] }),
         queryClient.invalidateQueries({ queryKey: ["contract-notification-deliveries"] }),
       ]);
+    },
+  });
+  const aiIntegration = useQuery({ ...ticketAiStatus, enabled: integrationTab === "local-ai" });
+  const setAiIntegration = useMutation({
+    mutationFn: async (enabled: boolean) =>
+      (await api.put<{ enabled: boolean }>("/system/configuration/local-ai/integration", { enabled })).data,
+    onSuccess: async (status) => {
+      await queryClient.cancelQueries({ queryKey: ticketAiStatus.queryKey });
+      queryClient.setQueryData(ticketAiStatus.queryKey, status);
     },
   });
   const saveLocalAi = useMutation({
@@ -1336,6 +1346,19 @@ export function SystemOperationsPage() {
               Switch between local Ollama and the OpenAI API while keeping the
               same Support Hub workflow.
             </Typography>
+            <FormControlLabel
+              control={<Switch
+                checked={aiIntegration.data?.enabled === true}
+                disabled={!aiIntegration.isSuccess || setAiIntegration.isPending}
+                onChange={(_, enabled) => setAiIntegration.mutate(enabled)}
+              />}
+              label={t("systemOperations.enableTicketAiIntegration", { defaultValue: "Enable AI integration for tickets" })}
+            />
+            {(aiIntegration.isError || setAiIntegration.isError) && (
+              <Alert severity="error" sx={{ mb: 1 }}>
+                {t("systemOperations.ticketAiIntegrationFailed", { defaultValue: "The ticket AI integration setting could not be loaded or saved." })}
+              </Alert>
+            )}
             {saveLocalAi.isSuccess && (
               <Alert severity="warning" sx={{ mb: 1 }}>
                 Configuration saved. Restart the AI gateway to apply provider,

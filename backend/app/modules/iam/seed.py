@@ -201,6 +201,7 @@ PERMISSIONS = [
     "client.view",
     "client.profile.view",
     "client.manage",
+    "client.branch.create",
     "customer_structure.access",
     "customer_structure.policy.view",
     "work_assignment.access",
@@ -394,6 +395,7 @@ PROFILE_MAP = {
         "ticket.satisfaction.send",
         "ticket.change.status",
         "ticket.edit.own",
+        "ticket.change.client",
         "ticket.edit.subject",
         "ticket.edit.description",
         "ticket.resolve",
@@ -401,6 +403,7 @@ PROFILE_MAP = {
         "ticket.cancel",
         "ticket.auto_close_on_resolve",
         "client.view",
+        "client.branch.create",
         "contact.manage",
         "contract.view",
         "dashboard.agent",
@@ -990,6 +993,8 @@ def seed(db: Session) -> None:
         # Migration preserves existing export access once. A routine reseed
         # must not restore a report action an administrator later removes.
         grant_codes = codes - TICKET_REPORT_ACTIONS.keys() - NON_GRANTABLE.keys() - {"visit.assign"}
+        if code == "CALL_CENTER" and not new_profile:
+            grant_codes = grant_codes - {"ticket.change.client", "client.branch.create"}
         if new_profile and "report.export" in grant_codes:
             grant_codes = grant_codes | TICKET_REPORT_ACTIONS.keys()
         if new_profile and "visit.schedule" in grant_codes:

@@ -380,20 +380,24 @@ def report_pdf_font() -> str:
 
 
 def pdf_report(data: dict, detailed: bool) -> BytesIO:
+    return sections_pdf(f"{data['organization']['name']} Organization Profile", report_sections(data, detailed))
+
+
+def sections_pdf(title: str, sections) -> BytesIO:
     output = BytesIO()
     styles = getSampleStyleSheet()
     for style in ("Title", "Heading2", "BodyText"):
         styles[style].fontName = report_pdf_font()
     document = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=32, rightMargin=32)
-    story = [Paragraph(escape(data["organization"]["name"]) + " Organization Profile", styles["Title"])]
-    for heading, headers, rows in report_sections(data, detailed):
+    story = [Paragraph(escape(title), styles["Title"])]
+    for heading, headers, rows in sections:
         story.append(Paragraph(escape(heading), styles["Heading2"]))
         if not rows:
             story.append(Paragraph("No records", styles["BodyText"]))
             continue
         cells = [[Paragraph(escape(str(value)) if value is not None else "—", styles["BodyText"])
                   for value in row] for row in [headers, *rows]]
-        grid = LongTable(cells, colWidths=[document.width / len(headers)] * len(headers), repeatRows=1)
+        grid = LongTable(cells, colWidths=[document.width / len(headers)] * len(headers), repeatRows=1, splitInRow=1)
         grid.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#DCEAF2")),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F2F7FA")]),
