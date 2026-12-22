@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.clock import server_now
 from app.modules.clients.models import ClientStatus
 from app.modules.contracts.models import SlaPolicy, SlaPolicyVersion, SlaTarget, SlaTargetVersion
-from app.modules.iam.models import User
+from app.modules.iam.models import AuditLog, User
 from app.modules.tickets.models import Ticket, TicketSatisfaction, TicketType, TicketWorklog
 
 
@@ -91,7 +91,7 @@ def test_historical_draft_is_visible_separately_from_approved_hours(
     assert "pending_historical_worklogs" not in result
 
 
-def test_ticket_resolution_submits_tracked_time_and_owner_can_edit_before_approval(
+def test_ticket_resolution_automatically_approves_tracked_time(
     client: TestClient, admin_headers: dict[str, str], database: Session, monkeypatch,
 ) -> None:
     first_id = _ticket(client, admin_headers, database)
@@ -134,28 +134,21 @@ def test_ticket_resolution_submits_tracked_time_and_owner_can_edit_before_approv
     assert resolved.status_code == 200, resolved.text
     logs = client.get(f"/api/v1/tickets/{first_id}/worklogs", headers=admin_headers).json()
     automatic = [row for row in logs if row["is_automatic"]]
-    assert [(row["status"], row["duration_minutes"]) for row in automatic] == [("SUBMITTED", 10), ("SUBMITTED", 10)]
+    assert [(row["status"], row["duration_minutes"]) for row in automatic] == [("APPROVED", 10), ("APPROVED", 10)]
+    assert all(row["approved_at"] is not None for row in automatic)
+    assert next(row for row in logs if not row["is_automatic"])["status"] == "DRAFT"
     row = automatic[0]
     path = f"/api/v1/tickets/{first_id}/worklogs/{row['id']}"
-    edited = client.patch(path, headers=admin_headers, json={
-        "version": row["version"], "notes": "Verified effort on the recovered service.",
-    })
-    assert edited.status_code == 200, edited.text
-    assert edited.json()["status"] == "SUBMITTED"
-    stale = client.post(f"{path}/decision", headers=admin_headers, json={"version": row["version"], "approved": True})
-    assert stale.status_code == 409
-    approved = client.post(f"{path}/decision", headers=admin_headers, json={
-        "version": edited.json()["version"], "approved": True,
-    })
-    assert approved.status_code == 200, approved.text
+    decision = client.post(f"{path}/decision", headers=admin_headers, json={"version": row["version"], "approved": True})
+    assert decision.status_code == 409
     hours = client.get(
         f"/api/v1/clients/{first.client_id}/working-hours", headers=admin_headers,
         params={"date_from": base.date().isoformat(), "date_to": now.date().isoformat()},
     )
     assert hours.status_code == 200, hours.text
-    assert hours.json()["total_minutes"] == 10
+    assert hours.json()["total_minutes"] == 20
     locked = client.patch(path, headers=admin_headers, json={
-        "version": approved.json()["version"], "notes": "Attempts to update approved time.",
+        "version": row["version"], "notes": "Attempts to update approved time.",
     })
     assert locked.status_code == 403
     assert client.get(f"/api/v1/tickets/{second_id}/worklogs", headers=admin_headers).json() == []
@@ -175,6 +168,44 @@ def test_ticket_resolution_submits_tracked_time_and_owner_can_edit_before_approv
     assert completed.status_code == 200, completed.text
     second_logs = client.get(f"/api/v1/tickets/{second_id}/worklogs", headers=admin_headers).json()
     assert [row["duration_minutes"] for row in second_logs] == [120]
+
+
+def test_worklog_migration_approves_only_untouched_automatic_submissions(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    from alembic.config import Config
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from alembic.script import ScriptDirectory
+
+    ticket_id = _ticket(client, admin_headers, database)
+    user_id = database.scalar(select(User.id).where(User.username == "admin"))
+    start = server_now() - timedelta(hours=2)
+    logs = [
+        TicketWorklog(
+            ticket_id=ticket_id, user_id=user_id, started_at=start + timedelta(minutes=index * 10),
+            ended_at=start + timedelta(minutes=(index + 1) * 10), duration_minutes=10,
+            notes="Old worklog", status=status, is_automatic=automatic, version=version,
+        )
+        for index, (status, automatic, version) in enumerate([
+            ("SUBMITTED", True, 1), ("SUBMITTED", False, 1),
+            ("SUBMITTED", True, 2), ("REJECTED", True, 1),
+        ])
+    ]
+    database.add_all(logs)
+    database.flush()
+    migration = ScriptDirectory.from_config(Config("alembic.ini")).get_revision(
+        "0330_auto_approve_worklogs"
+    ).module
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.upgrade()
+    database.expire_all()
+
+    assert [log.status for log in logs] == ["APPROVED", "SUBMITTED", "SUBMITTED", "REJECTED"]
+    assert logs[0].approved_at is not None and logs[0].version == 2
+    audit = select(AuditLog.entity_id).where(AuditLog.action == "ticket.worklog.auto_approved")
+    assert list(database.scalars(audit)) == [str(logs[0].id)]
 
 
 def test_feedback_metrics_enforce_source_and_minimum_sample(client: TestClient, admin_headers: dict[str, str], database: Session) -> None:

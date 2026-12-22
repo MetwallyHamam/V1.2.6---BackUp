@@ -382,7 +382,9 @@ export function CreateTicketPage(props: CreateTicketProps = {}) {
   });
   if (policy.isLoading) return <CircularProgress size={24} />;
   const draftScope = "mihub:ticket-draft:" + user?.id + ":";
-  const draftKey = draftScope + [searchParams.get("copy_from"), searchParams.get("work_assignment_id")].join(":");
+  const planId = searchParams.get("work_plan");
+  const draftKey = draftScope + [searchParams.get("copy_from"), searchParams.get("work_assignment_id")].join(":") +
+    (planId ? ":work-plan:" + planId : "");
   return <CreateTicketForm
     key={draftKey}
     {...props}
@@ -410,7 +412,12 @@ function CreateTicketForm({
   const copyFromId = Number(searchParams.get("copy_from")) || null;
   const workAssignmentId =
     Number(searchParams.get("work_assignment_id")) || null;
-  const requestedReturn = (location.state as { returnTo?: string } | null)?.returnTo;
+  const navigation = location.state as {
+    returnTo?: string;
+    workPlan?: { id: number; version: number; clientId: number; ticketTypeId: number; subject: string; description: string };
+  } | null;
+  const workPlan = navigation?.workPlan?.id === Number(searchParams.get("work_plan")) ? navigation?.workPlan : undefined;
+  const requestedReturn = navigation?.returnTo;
   const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const goBack = () => (returnTo ? navigate(returnTo) : navigate(-1));
   const queryClient = useQueryClient();
@@ -423,11 +430,15 @@ function CreateTicketForm({
       return null;
     }
   });
-  const [fields, setFields] = useState<Record<string, string>>(initialDraft?.fields ?? {});
+  const [fields, setFields] = useState<Record<string, string>>(initialDraft?.fields ?? (workPlan ? {
+    subject: workPlan.subject,
+    description: workPlan.description,
+    ticket_type_id: String(workPlan.ticketTypeId),
+  } : {}));
   const completedCreationKey = useRef<string | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [selectedClientId, setSelectedClientId] = useState<number | null>(initialDraft?.clientId ?? null);
+  const [selectedClientId, setSelectedClientId] = useState<number | null>(workPlan?.clientId ?? initialDraft?.clientId ?? null);
   const [productChoice, setSelectedProductId] = useState<number | null | undefined>(initialDraft?.productId);
   const [selectedModuleId, setSelectedModuleId] = useState<number | null>(initialDraft?.moduleId ?? null);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(
@@ -1113,6 +1124,7 @@ function CreateTicketForm({
           )
         : await api.post("/tickets", ticketPayload);
       completedCreationKey.current = creationIdempotencyKey.current;
+      if (workPlan) void queryClient.invalidateQueries({ queryKey: ["client-workspace", workPlan.clientId] });
       writeDraftStorage(draftKey, null);
       if (reusedFromTicket && hasPermission("ticket.relate")) {
         try {
@@ -1245,6 +1257,8 @@ function CreateTicketForm({
     const values = Object.fromEntries(new FormData(event.currentTarget));
     const payload = {
       ...values,
+      work_plan_item_id: workPlan?.id,
+      work_plan_item_version: workPlan?.version,
       subject: String(values.subject).trim().replace(/\*$/, "").trim(),
       ticket_type_id: Number(values.ticket_type_id),
       client_id: Number(values.client_id),

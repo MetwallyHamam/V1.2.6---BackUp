@@ -19,6 +19,7 @@ class OperationCreate(BaseModel):
     description: str | None = Field(default=None, max_length=5000)
     assignee_user_ids: list[int] = Field(min_length=1, max_length=100)
     template_id: int | None = None
+    include_client_agenda: bool = False
     status: Literal["PLANNED", "SCHEDULED"] = "SCHEDULED"
     planned_window_start: datetime | None = None
     planned_window_end: datetime | None = None
@@ -82,7 +83,17 @@ class DocumentRead(BaseModel):
     created_at: datetime
 
 
+class MeetingAgendaTopic(BaseModel):
+    id: int
+    title: str
+    section: str
+    next_step: str
+    owner: str
+    status: str
+
+
 class OperationRead(BaseModel):
+    meeting_agenda: list[MeetingAgendaTopic] = Field(default_factory=list)
     id: int
     title: str
     operation_type: str

@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   put: vi.fn(),
+  patch: vi.fn(),
 }));
 vi.mock("../auth/AuthContext", () => ({
   useAuth: () => ({
@@ -18,7 +19,7 @@ vi.mock("../auth/AuthContext", () => ({
   }),
 }));
 vi.mock("../api/client", () => ({
-  api: { get: state.get, post: state.post, put: state.put },
+  api: { get: state.get, post: state.post, put: state.put, patch: state.patch },
   apiErrorMessage: () => "Could not save",
 }));
 
@@ -30,6 +31,7 @@ beforeEach(() => {
   state.get.mockReset();
   state.post.mockReset();
   state.put.mockReset();
+  state.patch.mockReset();
 });
 
 function authMe() {
@@ -57,6 +59,161 @@ function renderWorkspace(path = "/support-workspace") {
     </QueryClientProvider>,
   );
 }
+
+test("saves Ops as the default and restores it on a fresh launch", async () => {
+  state.permissions = new Set([
+    "support_assistant.queue.view",
+    "support_assistant.ops.view",
+    "internal_operation.view",
+  ]);
+  let defaultTab = "queue";
+  state.get.mockImplementation(async (url: string) => ({
+    data: url === "/tickets/support-assistant/preferences"
+      ? { default_tab: defaultTab, pinned_ticket_ids: [], custom_tabs: [] }
+      : [],
+    headers: { "x-total-count": "0" },
+  }));
+  state.put.mockImplementation(async (_url, data) => {
+    defaultTab = data.default_tab;
+    return { data };
+  });
+
+  const workspace = renderWorkspace("/support-assistant-app");
+  fireEvent.contextMenu(screen.getByRole("tab", { name: "Ops" }));
+  const setDefault = screen.getByRole("menuitem", { name: "Set as default tab" });
+  await waitFor(() => expect(setDefault).not.toHaveClass("Mui-disabled"));
+  fireEvent.click(setDefault);
+  await waitFor(() => expect(state.put).toHaveBeenCalledWith(
+    "/tickets/support-assistant/preferences",
+    expect.objectContaining({ default_tab: "ops" }),
+  ));
+  workspace.unmount();
+
+  const reopened = renderWorkspace("/support-assistant-app");
+  await waitFor(() => expect(screen.getByRole("tab", { name: "Ops" })).toHaveAttribute("aria-selected", "true"));
+  reopened.unmount();
+
+  renderWorkspace("/support-assistant-app?tab=queue");
+  await screen.findByRole("tab", { name: /Queue/, selected: true });
+  expect(screen.getByRole("tab", { name: "Ops" })).toHaveAttribute("aria-selected", "false");
+});
+
+test.each([true, false])("closes a resolved ticket in place with existing details: %s", async (hasDetails) => {
+  state.permissions = new Set([
+    "support_assistant.mine.view",
+    "ticket.change.status",
+    "ticket.close",
+  ]);
+  const ticket = {
+    id: 21,
+    ticket_number: "INC-000021",
+    subject: "Report did not load",
+    priority: "P2",
+    status_id: 4,
+    assigned_user_id: 41,
+    version: 3,
+    created_at: "2026-09-07T09:00:00Z",
+    updated_at: "2026-09-07T10:00:00Z",
+    resolution_summary: hasDetails ? "Restored the report." : null,
+    root_cause_summary: hasDetails ? "A stale configuration." : null,
+  };
+  state.get.mockImplementation(async (url: string) => ({
+    data: url === "/ticket-statuses"
+      ? [{ id: 4, code: "RESOLVED", name: "Resolved" }]
+      : url === "/tickets/support-assistant/preferences"
+        ? { default_tab: "resolved", pinned_ticket_ids: [], custom_tabs: [] }
+        : url === "/tickets"
+          ? [ticket]
+          : url === "/root-causes"
+            ? [{ id: 11, name: "Configuration" }]
+            : [],
+    headers: { "x-total-count": "1" },
+  }));
+  state.post.mockResolvedValue({ data: { ...ticket, status_id: 5 } });
+  renderWorkspace("/support-assistant-app?tab=resolved");
+  fireEvent.click(await screen.findByRole("button", { name: "Close ticket" }));
+
+  if (!hasDetails) {
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(state.post).not.toHaveBeenCalled();
+    expect(dialog.getByRole("combobox", { name: /root causes/i })).toBeInTheDocument();
+    expect(dialog.queryByRole("textbox", { name: /root cause/i })).not.toBeInTheDocument();
+    fireEvent.click(await dialog.findByRole("button", { name: "Enter a custom root cause" }));
+    expect(dialog.queryByRole("combobox", { name: /root causes/i })).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByRole("textbox", { name: /resolution/i }), {
+      target: { value: "Restored the report." },
+    });
+    fireEvent.change(dialog.getByRole("textbox", { name: /root cause/i }), {
+      target: { value: "A stale configuration." },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Close ticket" }));
+  }
+
+  await waitFor(() => expect(state.post).toHaveBeenCalledWith(
+    "/tickets/21/transition",
+    expect.objectContaining({
+      to_status_code: "CLOSED",
+      version: 3,
+      resolution_summary: "Restored the report.",
+      root_cause_summary: "A stale configuration.",
+    }),
+  ));
+  expect(screen.getByLabelText("Current path")).toHaveTextContent(/^\/support-assistant-app$/);
+});
+
+test.each([true, false])("requires Edit resolution independently of Resolve ticket: %s", async (allowed) => {
+  state.permissions = new Set([
+    "support_assistant.mine.view",
+    allowed ? "ticket.resolution.edit" : "ticket.resolve",
+  ]);
+  const ticket = {
+    id: 24,
+    ticket_number: "INC-000024",
+    subject: "Report restored",
+    assigned_user_id: 41,
+    priority: "P2",
+    status_id: 4,
+    version: 2,
+    created_at: "2026-09-07T09:00:00Z",
+    updated_at: "2026-09-07T10:00:00Z",
+    resolution_summary: "Restarted the service.",
+    root_cause_summary: "Connection timeout.",
+  };
+  state.get.mockImplementation(async (url: string) => ({
+    data: url === "/ticket-statuses"
+      ? [{ id: 4, code: "RESOLVED", name: "Resolved" }]
+      : url === "/tickets/support-assistant/preferences"
+        ? { default_tab: "resolved", pinned_ticket_ids: [], custom_tabs: [] }
+        : url === "/tickets"
+          ? [ticket]
+          : [],
+    headers: { "x-total-count": "1" },
+  }));
+  state.patch.mockResolvedValue({ data: { ...ticket, resolution_summary: "Reconfigured the service." } });
+  renderWorkspace("/support-assistant-app?tab=resolved");
+  await screen.findByText("INC-000024");
+
+  if (!allowed) {
+    expect(screen.queryByRole("button", { name: "Edit resolution" })).not.toBeInTheDocument();
+    return;
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "Edit resolution" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const summary = dialog.getByRole("textbox", { name: /resolution/i });
+  expect(summary).toHaveValue("Restarted the service.");
+  fireEvent.change(summary, { target: { value: "Reconfigured the service." } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(state.patch).toHaveBeenCalledWith(
+    "/tickets/24/resolution",
+    expect.objectContaining({
+      version: 2,
+      resolution_summary: "Reconfigured the service.",
+      root_cause_summary: "Connection timeout.",
+    }),
+  ));
+  expect(state.post).not.toHaveBeenCalled();
+});
 
 test("Call Center opens the intake queue without the engineer workspace", async () => {
   state.permissions = new Set([
@@ -759,6 +916,7 @@ test("resolved queue prioritizes oldest closure and exposes the close action", a
   state.permissions = new Set([
     "support_assistant.mine.view",
     "ticket.change.status",
+    "ticket.close",
   ]);
   state.get.mockImplementation(
     (url: string, config?: { params?: Record<string, unknown> }) =>

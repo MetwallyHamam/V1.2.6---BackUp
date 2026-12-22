@@ -1107,6 +1107,48 @@ def test_dashboard_large_period_stays_below_sql_server_parameter_limit(
     assert response.json()["total_tickets"] == 2101
 
 
+def test_support_agent_kpi_cursor_pages_without_mixing_departments(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    admin = database.scalar(select(User).where(User.username == "admin"))
+    departments = {"alpha-kpi": "Support", "beta-kpi": " support ", "finance-kpi": "Finance"}
+    agents = [
+        User(
+            full_name="KPI Agent", username=username, username_normalized=username,
+            email=f"{username}@example.com", email_normalized=f"{username}@example.com",
+            department=department, user_type="EMPLOYEE", password_hash=admin.password_hash,
+            is_active=True,
+        )
+        for username, department in departments.items()
+    ]
+    database.add_all(agents)
+    database.commit()
+
+    seen = []
+    cursor = None
+    while True:
+        params = {"limit": 1}
+        if cursor is not None:
+            params["cursor"] = cursor
+        response = client.get("/api/v1/dashboards/agent-kpis", headers=admin_headers, params=params)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert len(page["items"]) <= 1
+        for row in page["items"]:
+            assert row["department"].strip().lower() == "support"
+            assert row["user_id"] not in seen
+            seen.append(row["user_id"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert {agents[0].id, agents[1].id} <= set(seen)
+    assert agents[2].id not in seen
+    filtered = client.get("/api/v1/dashboards/agent-kpis", headers=admin_headers, params={"agent_id": agents[1].id})
+    assert filtered.status_code == 200, filtered.text
+    assert [row["user_id"] for row in filtered.json()["items"]] == [agents[1].id]
+
+
 def test_dashboard_and_saved_view(
     client: TestClient,
     admin_headers: dict[str, str],

@@ -34,6 +34,11 @@ class AgentKpi(BaseModel):
     dedicated_client_tickets: int
 
 
+class AgentKpiPage(BaseModel):
+    items: list[AgentKpi]
+    next_cursor: int | None
+
+
 class TopSupportAgent(BaseModel):
     user_id: int
     agent: str

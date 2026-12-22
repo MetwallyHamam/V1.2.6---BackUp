@@ -750,6 +750,7 @@ export const reviewedPermissionUsage: Record<string, ReviewedPermissionUsage> = 
   "ticket.close": transition("Close a ticket or request Close after resolve.", "Resolution details may be required by site settings."),
   "ticket.cancel": transition("Move a ticket to Cancelled.", "Cancellation requires a reason."),
   "ticket.reopen": transition("Reopen a ticket from a permitted workflow status.", "Reopening requires a reason."),
+  "ticket.resolution.edit": ticket("Edit resolution details.", "Requires assignment to the ticket. Saving records an audit entry and preserves the ticket status."),
   "ticket.resolve": transition("Resolve an eligible ticket.", "Resolution evidence and readiness checks apply. The actor usually must be the assignee."),
   "ticket.resolve.any": ticket("Pass the assigned-engineer check when resolving a visible ticket assigned to someone else.", "The normal resolve permission and workflow, record access, and readiness checks still apply."),
   "ticket.resolve.override_readiness": ticket("Override ticket resolution readiness blockers with a recorded reason.", "The user still needs the relevant resolution or closure permissions and access to the ticket. The override is audited."),

@@ -14,7 +14,7 @@ from app.core.clock import server_clock_settings, server_timezone
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
-from app.modules.clients.models import Client
+from app.modules.clients.models import Client, ClientMeetingAgendaItem, ClientWorkPlanItem
 from app.modules.contracts.models import Contract, ContractClientLink
 from app.modules.iam.models import AuditLog, Department, Profile, User, UserProfile
 from app.modules.iam.service import effective_permissions
@@ -171,7 +171,16 @@ def serialize_operation(db: Session, operation: InternalOperation, *, detail: bo
     users = employee_map(db, user_ids)
     creator = users[operation.created_by_user_id]
     client = db.get(Client, operation.client_id) if operation.client_id else None
+    agenda = list(db.scalars(
+        select(ClientWorkPlanItem).join(ClientMeetingAgendaItem, ClientMeetingAgendaItem.item_id == ClientWorkPlanItem.id)
+        .where(ClientMeetingAgendaItem.meeting_id == operation.id, ClientWorkPlanItem.client_id == operation.client_id)
+        .order_by(ClientWorkPlanItem.position, ClientWorkPlanItem.id)
+    )) if detail and operation.operation_type == "MEETING" else []
     return OperationRead(
+        meeting_agenda=[{
+            "id": item.id, "title": item.title, "section": item.section, "next_step": item.next_step,
+            "owner": item.owner, "status": item.status,
+        } for item in agenda],
         id=operation.id, title=operation.title, operation_type=operation.operation_type, status=operation.status,
         starts_at=operation.starts_at, ends_at=operation.ends_at, location=operation.location,
         client_id=operation.client_id, client_code=client.code if client else None,
@@ -446,13 +455,24 @@ def create_operation(data: OperationCreate, db: Session = Depends(get_db), actor
         template = db.get(InternalOperationTemplate, data.template_id)
         if not template or not template.is_active or template.operation_type != data.operation_type:
             raise ConflictError("INVALID_INTERNAL_OPERATION_TEMPLATE", "The template is unavailable or does not match the operation type.")
-    values = data.model_dump(exclude={"assignee_user_ids"})
+    values = data.model_dump(exclude={"assignee_user_ids", "include_client_agenda"})
     # Visits are the sole operation type governed by an approval gate.
     values["status"] = "PENDING_APPROVAL" if data.operation_type == "OUTDOOR_VISIT" else data.status
     operation = InternalOperation(**values, created_by_user_id=actor.id)
     db.add(operation)
     db.flush()
     db.add_all(InternalOperationAssignee(operation_id=operation.id, user_id=user_id) for user_id in data.assignee_user_ids)
+    if data.include_client_agenda:
+        if data.operation_type != "MEETING" or not data.client_id:
+            raise ConflictError("INVALID_MEETING_AGENDA", "Select Meeting and a client to include a Work Plan agenda.")
+        from app.modules.clients.workspace import workspace_client
+
+        workspace_client(db, actor, data.client_id)
+        topic_ids = db.scalars(select(ClientWorkPlanItem.id).where(
+            ClientWorkPlanItem.client_id == data.client_id, ClientWorkPlanItem.archived_at.is_(None),
+            ClientWorkPlanItem.agenda.in_([True]), ClientWorkPlanItem.status != "COMPLETED",
+        ))
+        db.add_all(ClientMeetingAgendaItem(meeting_id=operation.id, item_id=topic_id) for topic_id in topic_ids)
     if data.operation_type == "OUTDOOR_VISIT" and data.client_id:
         entitlement = resolve_visit_entitlement(db, data.client_id, data.operation_type, data.starts_at.date(), data.ends_at.date())
         if not entitlement:
@@ -482,6 +502,15 @@ def update_operation(operation_id: int, data: OperationUpdate, db: Session = Dep
     if not operation:
         raise NotFoundError()
     ensure_access(db, actor, operation)
+    if (
+        "client_id" in data.model_fields_set and data.client_id != operation.client_id
+        and operation.operation_type == "MEETING"
+        and db.scalar(select(ClientMeetingAgendaItem.item_id).where(
+            ClientMeetingAgendaItem.meeting_id == operation.id
+        ).limit(1)) is not None
+    ):
+        raise ConflictError("MEETING_AGENDA_CLIENT_LOCKED", "A meeting with a linked Work Plan agenda cannot change clients.")
+
     changes = data.model_dump(exclude_unset=True)
     for field in ("starts_at", "ends_at"):
         if changes.get(field) is not None:

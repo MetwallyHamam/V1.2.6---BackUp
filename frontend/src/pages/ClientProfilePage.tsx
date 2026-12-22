@@ -35,6 +35,7 @@ import { api } from "../api/client";
 import { useClientCustomerStructure } from "../components/useClientCustomerStructure";
 import { useAuth } from "../auth/AuthContext";
 import { ClientFinanceStatementPanel } from "./ClientFinanceStatementPanel";
+import { ClientWorkspace } from "./ClientWorkspace";
 
 type Impact = {
   area: string;
@@ -493,6 +494,7 @@ export function ClientProfilePage() {
           )}
         </Stack>
       </Paper>
+      {id && hasPermission("client.view") && <ClientWorkspace key={id} clientId={Number(id)} />}
       <ClientLifecycleOverview lifecycle={p.lifecycle} />
       <ClientTicketActivity key={id} clientId={Number(id)} from={from} to={to} canExport={hasPermission("report.export")} />
       <ClientWorkingHours key={id} clientId={Number(id)} dateFrom={from} dateTo={to} canRecord={hasPermission("client.manage")} />

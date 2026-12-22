@@ -575,7 +575,8 @@ def test_guided_change_development_optional_uat_and_live_update(
     assert move("UAT_APPROVAL", **options) == ("UAT_APPROVAL" if create_uat else "WAITING_FOR_DEPLOYMENT")
     development_log = database.scalars(select(TicketWorklog).where(TicketWorklog.ticket_id == child_id)).one()
     assert development_log.user_id == engineer.id
-    assert development_log.status == "SUBMITTED" and development_log.work_category == "DEVELOPMENT"
+    assert development_log.status == "APPROVED" and development_log.work_category == "DEVELOPMENT"
+    assert development_log.approved_at is not None
     assert development_log.duration_minutes == 20
     if create_uat:
         cycle_id = state()["uat_cycle_id"]
@@ -610,7 +611,8 @@ def test_guided_change_development_optional_uat_and_live_update(
     database.commit()
     assert move("CLOSED", reason="Deployment verified in production.") == "CLOSED"
     deployment_log = database.scalars(select(TicketWorklog).where(TicketWorklog.ticket_id == ticket_id)).one()
-    assert deployment_log.status == "SUBMITTED" and deployment_log.work_category == "IMPLEMENTATION"
+    assert deployment_log.status == "APPROVED" and deployment_log.work_category == "IMPLEMENTATION"
+    assert deployment_log.approved_at is not None
     assert deployment_log.duration_minutes == 10
     link = client.post(f"/api/v1/tickets/{ticket_id}/live-update-link", headers=admin_headers)
     assert link.status_code == 200, link.text

@@ -410,6 +410,9 @@ const ReportsCenterPage = lazy(() =>
     default: module.ReportsCenterPage,
   })),
 );
+const PublicClientOverviewPage = lazy(() =>
+  import("./pages/ClientWorkspace").then((module) => ({ default: module.PublicClientOverviewPage })),
+);
 const PublicTicketReportPage = lazy(() =>
   import("./pages/PublicTicketReportPage").then((module) => ({
     default: module.PublicTicketReportPage,
@@ -458,6 +461,7 @@ export function App() {
           path="/shared/checklists/:token"
           element={<PublicChecklistEventPage />}
         />
+        <Route path="/shared/client-overview/:token" element={<PublicClientOverviewPage />} />
         <Route path="/uat-share/:token" element={<PublicUatTrackingPage />} />
         <Route path="/deployment-live/:token" element={<PublicDeploymentTrackingPage />} />
         <Route path="/work-assignment-live/:token" element={<PublicWorkAssignmentPage />} />

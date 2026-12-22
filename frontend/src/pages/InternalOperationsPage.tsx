@@ -9,6 +9,8 @@ import {
   Alert,
   Box,
   Button,
+  FormControlLabel,
+  Checkbox,
   Card,
   CardActionArea,
   Chip,
@@ -68,6 +70,7 @@ type Operation = {
   ends_at: string;
   location?: string;
   client_id?: number;
+  meeting_agenda?: Array<{ id: number; title: string; section: string; next_step: string; owner: string; status: string }>;
   client_code?: string;
   client_name?: string;
   description?: string;
@@ -158,8 +161,9 @@ export function InternalOperationsPage({
   const [workspace, setWorkspace] = useState<"OPERATIONS" | "TEMPLATES">(
     "OPERATIONS",
   );
-  const [operationType, setOperationType] = useState("OUTDOOR_VISIT"),
-    [operationTitle, setOperationTitle] = useState(typeLabels.OUTDOOR_VISIT);
+  const [operationType, setOperationType] = useState("OUTDOOR_VISIT");
+  const [operationTitle, setOperationTitle] = useState(typeLabels.OUTDOOR_VISIT);
+  const [meetingClientId, setMeetingClientId] = useState(() => searchParams.get("client_id") ?? "");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState(
     () => searchParams.get("status") ?? "",
@@ -173,6 +177,14 @@ export function InternalOperationsPage({
   const [commentType, setCommentType] = useState("COMMENT");
   const [commentBody, setCommentBody] = useState("");
   const clientFilter = searchParams.get("client_id") ?? "";
+  const meetingAgenda = useQuery({
+    queryKey: ["client-meeting-agenda", meetingClientId],
+    enabled: createOpen && operationType === "MEETING" && Boolean(meetingClientId) && hasPermission("client.view"),
+    retry: false,
+    queryFn: async () => (await api.get<NonNullable<Operation["meeting_agenda"]>>(
+      "/clients/" + meetingClientId + "/workspace/meeting-agenda",
+    )).data,
+  });
   const requestedDate = initialCreateDate ?? searchParams.get("date");
   const requestedStart = requestedDate
     ? new Date(`${requestedDate}T09:00:00`)
@@ -276,6 +288,8 @@ export function InternalOperationsPage({
       location: form.get("location") || null,
       client_id: form.get("client_id") ? Number(form.get("client_id")) : null,
       description: form.get("description") || null,
+      include_client_agenda: operationType === "MEETING" && Boolean(meetingClientId) &&
+        form.get("include_client_agenda") === "on",
       assignee_user_ids: form.getAll("assignee_user_ids").map(Number),
     });
   };
@@ -406,7 +420,8 @@ export function InternalOperationsPage({
             select
             name="client_id"
             label={t("internalOperations.linkedClient")}
-            defaultValue=""
+            value={meetingClientId}
+            onChange={(event) => setMeetingClientId(event.target.value)}
             fullWidth
             margin="normal"
           >
@@ -417,6 +432,18 @@ export function InternalOperationsPage({
               </MenuItem>
             ))}
           </TextField>
+          {operationType === "MEETING" && !!meetingAgenda.data?.length && (
+            <Stack>
+              <FormControlLabel
+                key={meetingClientId}
+                control={<Checkbox name="include_client_agenda" defaultChecked />}
+                label="Include topics from the client's Work Plan agenda"
+              />
+              <Typography variant="body2" color="text.secondary">
+                {meetingAgenda.data.map((item) => item.title).join(" ? ")}
+              </Typography>
+            </Stack>
+          )}
           <TextField
             name="location"
             label={t("internalOperations.locationField")}
@@ -703,6 +730,20 @@ export function InternalOperationsPage({
                   <b>{t("internalOperations.assignedEngineers")}:</b>{" "}
                   {row.assignees.map((x) => x.full_name).join(", ")}
                 </Typography>
+                {!!row.meeting_agenda?.length && (
+                  <Paper variant="outlined" sx={{ p: 2 }}>
+                    <Typography variant="h6">Linked meeting agenda</Typography>
+                    {row.meeting_agenda.map((item) => (
+                      <Stack key={item.id} gap={0.25} py={1}>
+                        <Typography fontWeight={700}>{item.title}</Typography>
+                        {(item.section || item.owner) && (
+                          <Typography variant="body2" color="text.secondary">{[item.section, item.owner].filter(Boolean).join(" ? ")}</Typography>
+                        )}
+                        {item.next_step && <Typography variant="body2">{item.next_step}</Typography>}
+                      </Stack>
+                    ))}
+                  </Paper>
+                )}
                 {row.description && (
                   <Typography sx={{ whiteSpace: "pre-wrap" }}>
                     {row.description}

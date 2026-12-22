@@ -135,10 +135,34 @@ def test_call_center_branch_migration_creates_only_the_scoped_grant(database) ->
     assert list(grants) == ["CALL_CENTER"]
 
 
+def test_resolution_edit_permission_migration_starts_with_admin_only(database) -> None:
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    migration = scripts.get_revision("0329_edit_ticket_resolution").module
+    permission = select(Permission).where(Permission.code == migration.PERMISSION)
+    permission_ids = permission.with_only_columns(Permission.id)
+    database.execute(delete(ProfilePermission).where(ProfilePermission.permission_id.in_(permission_ids)))
+    database.execute(delete(Permission).where(Permission.code == migration.PERMISSION))
+    database.flush()
+
+    with Operations.context(MigrationContext.configure(database.connection())):
+        migration.upgrade()
+        migration.downgrade()
+        migration.upgrade()
+
+    added = database.scalar(permission)
+    assert added is not None and added.is_active
+    grants = database.scalars(
+        select(Profile.code)
+        .join(ProfilePermission, ProfilePermission.profile_id == Profile.id)
+        .where(ProfilePermission.permission_id == added.id)
+    )
+    assert list(grants) == ["ADMINISTRATOR"]
+
+
 def test_release_compatibility_matches_current_migration_head() -> None:
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
     assert scripts.get_current_head() == EXPECTED_DATABASE_REVISION
-    assert EXPECTED_DATABASE_REVISION == "0328_root_cause_default"
+    assert EXPECTED_DATABASE_REVISION == "0331_client_workspace"
     assert "icon_key" in REQUIRED_COLUMNS["shift_types"]
     assert "whatsapp_username" in REQUIRED_COLUMNS["contacts"]
     assert "status" in REQUIRED_COLUMNS["delivery_coverage_requests"]

@@ -45,7 +45,7 @@ from app.api.dependencies import (
 )
 from app.core.clock import as_server_time, server_now, server_timezone, server_today
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
+from app.core.exceptions import AppError, AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.contact_access import contact_belongs_to_client
 from app.modules.clients.models import (
@@ -147,6 +147,7 @@ from app.modules.tickets.schemas import (
     TicketClaim,
     TicketCommentCreate,
     TicketCommentRead,
+    EmployeeTicketCreate,
     TicketCreate,
     TicketDeletionDecision,
     TicketDeletionRequestRead,
@@ -176,6 +177,7 @@ from app.modules.tickets.schemas import (
     TicketTemplateRead,
     TicketTemplateUpdate,
     TicketTimelineRead,
+    TicketResolutionEdit,
     TicketTransition,
     TicketTypeCreate,
     TicketTypeUpdate,
@@ -193,6 +195,7 @@ from app.modules.tickets.service import (
     create_ticket,
     derive_priority,
     ensure_assignment_eligibility,
+    edit_ticket_resolution,
     ensure_ticket_access,
     preview_ticket_sla,
     queue_ticket_workflow_transition,
@@ -262,11 +265,12 @@ def update_support_assistant_preferences(
     for ticket_id in requested_ids:
         ticket = db.get(Ticket, ticket_id)
         if not ticket:
-            # Pins are preferences, not business records. A ticket may have
-            # been removed since the preference was last loaded, so discard
-            # stale IDs rather than blocking unrelated preference changes.
             continue
-        ensure_ticket_access(db, user, ticket)
+        try:
+            ensure_ticket_access(db, user, ticket)
+        except AuthorizationError:
+            # A ticket can leave the user's scope after it was pinned.
+            continue
         ordered_ids.append(ticket_id)
     preference = db.scalar(
         select(SupportAssistantPreference).where(SupportAssistantPreference.user_id == user.id)
@@ -1571,7 +1575,7 @@ def ticket_filter_options(
 
 @router.post("", response_model=TicketRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(current_employee)])
 def create_ticket_endpoint(
-    data: TicketCreate,
+    data: EmployeeTicketCreate,
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("ticket.create")),
 ) -> Ticket:
@@ -1579,7 +1583,38 @@ def create_ticket_endpoint(
         raise ConflictError(
             "INVALID_TICKET_ORIGIN", "Client Portal origin is assigned only by the portal."
         )
-    return create_ticket(db, data, actor)
+    ticket_data = TicketCreate.model_validate(data.model_dump(exclude={"work_plan_item_id", "work_plan_item_version"}))
+    if data.work_plan_item_id is None:
+        return create_ticket(db, ticket_data, actor)
+    if "client.manage" not in effective_permissions(db, actor).permissions:
+        raise AuthorizationError()
+    from app.modules.clients.workspace import lock_plan_item, workspace_client
+
+    workspace_client(db, actor, data.client_id)
+    plan = lock_plan_item(db, data.client_id, data.work_plan_item_id)
+    if plan.linked_ticket_id is not None:
+        linked = db.get(Ticket, plan.linked_ticket_id)
+        if (
+            linked is not None and linked.created_by_user_id == actor.id
+            and ticket_data.creation_idempotency_key
+            and linked.creation_idempotency_key == ticket_data.creation_idempotency_key
+        ):
+            return create_ticket(db, ticket_data, actor, commit=False)
+        raise ConflictError("WORK_PLAN_CHANGED", "Refresh the Work Plan. This item was already converted.")
+    if plan.version != data.work_plan_item_version:
+        raise ConflictError("WORK_PLAN_CHANGED", "Refresh the Work Plan. This item changed before conversion.")
+    ticket = create_ticket(db, ticket_data, actor, commit=False)
+    if ticket.client_id != plan.client_id:
+        raise ConflictError("WORK_PLAN_CLIENT_MISMATCH", "The created record must belong to the same client as the Work Plan item.")
+    plan.linked_ticket_id = ticket.id
+    plan.version += 1
+    db.add(AuditLog(
+        actor_user_id=actor.id, entity_type="ClientWorkPlanItem", entity_id=str(plan.id),
+        action="client.work_plan.converted", new_values_json=json.dumps({"ticket_id": ticket.id}),
+    ))
+    db.commit()
+    db.refresh(ticket)
+    return ticket
 
 
 def ticket_list_sort_expression(key: TicketListSort):
@@ -1809,32 +1844,52 @@ def bulk_change_ticket_status(
     request: Request,
     db: Session = Depends(get_db),
     actor: User = Depends(require_permission("ticket.bulk.status")),
-) -> dict[str, int]:
-    expected_versions = {item.ticket_id: item.expected_version for item in data.items}
-    if len(expected_versions) != len(data.items):
+) -> dict[str, object]:
+    items = {item.ticket_id: item for item in data.items}
+    if len(items) != len(data.items):
         raise ConflictError(
             "DUPLICATE_BULK_TICKET", "A ticket may only be included once in a bulk action."
         )
-    ticket_ids = set(expected_versions)
-    tickets = list(db.scalars(select(Ticket).where(Ticket.id.in_(ticket_ids))))
-    if len(tickets) != len(ticket_ids):
-        raise NotFoundError("One or more tickets do not exist.")
+    per_ticket_resolution = any(item.resolution is not None for item in data.items)
+    if per_ticket_resolution and (
+        data.to_status_code not in {"RESOLVED", "CLOSED"}
+        or any(item.resolution is None for item in data.items)
+    ):
+        raise ConflictError(
+            "INVALID_BULK_RESOLUTION",
+            "Provide resolution details for every ticket and choose Resolve or Close.",
+        )
     target = db.scalar(select(TicketStatus).where(TicketStatus.code == data.to_status_code))
     if not target:
         raise NotFoundError("Ticket status does not exist.")
     permissions = set(effective_permissions(db, actor).permissions)
-    for ticket in tickets:
-        if ticket.version != expected_versions[ticket.id]:
+
+    def apply_status(ticket_id: int) -> None:
+        item = items[ticket_id]
+        lock_ticket_work(db, ticket_id)
+        ticket = db.get(Ticket, ticket_id, populate_existing=True)
+        if not ticket:
+            raise NotFoundError("The ticket no longer exists.")
+        ensure_ticket_access(db, actor, ticket)
+        if ticket.version != item.expected_version:
             raise ConflictError(
                 "CONCURRENT_UPDATE",
                 f"{ticket.ticket_number} was updated by another user. Refresh and try again.",
             )
-        ensure_ticket_access(db, actor, ticket)
         authorize_transition_actor(
             target_code=data.to_status_code,
             assigned_user_id=ticket.assigned_user_id,
             actor_user_id=actor.id,
             permissions=permissions,
+        )
+        resolution = (
+            item.resolution.model_dump()
+            if item.resolution is not None
+            else {
+                "resolution_summary": data.resolution_summary,
+                "root_cause_summary": data.root_cause_summary,
+                "root_cause_ids": data.root_cause_ids,
+            }
         )
         transition_ticket(
             db,
@@ -1842,12 +1897,11 @@ def bulk_change_ticket_status(
             TicketTransition(
                 to_status_code=data.to_status_code,
                 reason=f"Bulk status: {data.reason}" if data.reason else None,
-                resolution_summary=data.resolution_summary,
-                root_cause_summary=data.root_cause_summary,
                 pending_owner_user_id=data.pending_owner_user_id,
                 pending_follow_up_at=data.pending_follow_up_at,
                 pending_responsible_party=data.pending_responsible_party,
-                version=expected_versions[ticket.id],
+                version=item.expected_version,
+                **resolution,
             ),
             actor,
             commit=False,
@@ -1867,8 +1921,24 @@ def bulk_change_ticket_status(
                 new_values_json=json.dumps({"status_code": target.code}),
             )
         )
+
+    updated_ids: list[int] = []
+    failures: list[dict[str, object]] = []
+    for ticket_id in sorted(items):
+        if per_ticket_resolution:
+            try:
+                with db.begin_nested():
+                    apply_status(ticket_id)
+            except AppError as error:
+                failures.append({"ticket_id": ticket_id, "code": error.code, "message": error.message})
+                continue
+        else:
+            apply_status(ticket_id)
+        updated_ids.append(ticket_id)
     db.commit()
-    return {"updated": len(tickets)}
+    if per_ticket_resolution:
+        return {"updated": len(updated_ids), "updated_ids": updated_ids, "failures": failures}
+    return {"updated": len(updated_ids)}
 
 
 @router.get("/trash", response_model=list[TicketRead], dependencies=[Depends(current_employee)])
@@ -3005,6 +3075,19 @@ def transition(
         db.commit()
         db.refresh(result)
     return result
+
+
+@router.patch("/{ticket_id}/resolution", response_model=TicketRead, dependencies=[Depends(current_employee)])
+def update_ticket_resolution(
+    ticket_id: int,
+    data: TicketResolutionEdit,
+    db: Session = Depends(get_db),
+    actor: User = Depends(current_user),
+) -> Ticket:
+    ticket = db.get(Ticket, ticket_id)
+    if not ticket:
+        raise NotFoundError()
+    return edit_ticket_resolution(db, ticket, actor, data)
 
 
 @router.patch("/{ticket_id}/requester", response_model=TicketRead, dependencies=[Depends(current_employee)])

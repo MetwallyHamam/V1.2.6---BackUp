@@ -34,6 +34,7 @@ from app.modules.clients.models import (
 from app.modules.contracts.models import Contract
 from app.modules.dashboards.models import AgentActivity
 from app.modules.dashboards.routes import summary as dashboard_summary
+from app.modules.dashboards.routes import support_agent_kpis
 from app.modules.iam.models import Department, User
 from app.modules.iam.organization import department_descendant_ids
 from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
@@ -112,6 +113,8 @@ def export_agent_kpis(
     date_from: date | None = None,
     date_to: date | None = None,
     date_basis: Literal["CREATION", "RESOLUTION", "ASSIGNMENT"] = "CREATION",
+    support_only: bool = False,
+    agent_id: int | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(require_permission("report.export")),
 ) -> StreamingResponse:
@@ -128,6 +131,10 @@ def export_agent_kpis(
         db=db,
         user=user,
     )
+    if support_only:
+        report.agent_kpis = support_agent_kpis(report.agent_kpis)
+    if agent_id is not None:
+        report.agent_kpis = [row for row in report.agent_kpis if row.user_id == agent_id]
     period_start, period_end, period_label = report_bounds(kpi_month, kpi_quarter, date_from, date_to)
     workbook = Workbook()
     overview = workbook.active

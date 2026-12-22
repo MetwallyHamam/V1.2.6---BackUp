@@ -100,22 +100,23 @@ def submit_ticket_work(
             minutes = int((finished - began).total_seconds() // 60)
             if minutes < 1:
                 continue
-            notes = "Automatically submitted from a tracked ticket work session. Review the recorded time."
+            notes = "Automatically approved from a tracked ticket work session."
             if stage:
-                notes = f"Automatically submitted from tracked Change Request work: {stage}. Review the recorded time."
+                notes = f"Automatically approved from tracked Change Request work: {stage}."
             if end - start >= SESSION_LIMIT:
                 notes += " This session reached the two-hour limit."
             worklog = TicketWorklog(
                 ticket_id=ticket_id, user_id=session.user_id,
                 started_at=as_server_time(began), ended_at=as_server_time(finished),
-                duration_minutes=minutes, status="SUBMITTED", is_automatic=True, work_category=work_category,
+                duration_minutes=minutes, status="APPROVED", is_automatic=True,
+                approved_at=now, work_category=work_category,
                 notes=notes,
             )
             db.add(worklog)
             db.flush()
             db.add(AuditLog(
                 actor_user_id=actor_id, entity_type="TicketWorklog", entity_id=str(worklog.id),
-                action="ticket.worklog.auto_submitted",
+                action="ticket.worklog.auto_approved",
                 new_values_json=json.dumps({
                     "ticket_id": ticket_id, "user_id": session.user_id,
                     "started_at": worklog.started_at.isoformat(), "ended_at": worklog.ended_at.isoformat(),

@@ -5,8 +5,11 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0328_root_cause_default"
+EXPECTED_DATABASE_REVISION = "0331_client_workspace"
 REQUIRED_COLUMNS = {
+    "client_work_plan_items": {"id", "client_id", "published", "agenda", "linked_ticket_id", "version"},
+    "client_meeting_agenda_items": {"meeting_id", "item_id"},
+    "client_overview_shares": {"client_id", "token_hash", "snapshot_json", "expires_at", "revoked_at"},
     "integration_sync_connectors": {"id", "key_hash", "actor_user_id", "operations_json", "mappings_json", "is_active"},
     "integration_sync_links": {"connector_id", "entity", "external_id", "record_id"},
     "integration_sync_events": {"connector_id", "event_id", "fingerprint", "result_json"},

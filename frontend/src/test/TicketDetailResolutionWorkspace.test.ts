@@ -1,3 +1,4 @@
+import { ticketPendingResponsibility } from "../utils/ticketActionAvailability";
 import { describe, expect, it } from "vitest";
 
 import { showsResolutionWorkspace } from "../pages/TicketDetailPage";
@@ -6,6 +7,15 @@ import {
   defaultResolutionService,
   resolutionSelection,
 } from "../utils/resolutionDefaults";
+
+it.each([
+  ["PENDING_INTERNAL", "MILLENSYS"],
+  ["PENDING_VENDOR", "MILLENSYS"],
+  ["PENDING_CLIENT", "CUSTOMER"],
+  ["IN_PROGRESS", null],
+] as const)("derives waiting responsibility from %s", (status, responsibility) => {
+  expect(ticketPendingResponsibility(status)).toBe(responsibility);
+});
 
 describe("ticket resolution workspace visibility", () => {
   it("always shows the complete workspace for an explicit close", () => {

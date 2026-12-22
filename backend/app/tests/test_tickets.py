@@ -3265,10 +3265,66 @@ def test_admin_can_choose_ticket_priority(
     assert response.json()["priority"] == "P1"
 
 
+def test_bulk_resolution_saves_per_ticket_details_and_keeps_failures_retryable(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    client_id = create_test_client(client, admin_headers, database)
+    ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    admin_id = database.scalar(select(User.id).where(User.username == "admin"))
+    usual = RootCause(code="BULK-CONFIG", name="Configuration issue")
+    network = RootCause(code="BULK-NETWORK", name="Network issue")
+    restricted = RootCause(code="BULK-OUTCOME", name="Needs outcome", requires_resolution_outcome=True)
+    database.add_all([usual, network, restricted])
+    database.commit()
+
+    tickets = []
+    for index in range(3):
+        created = client.post("/api/v1/tickets", headers=admin_headers, json={
+            "ticket_type_id": ticket_type_id, "client_id": client_id, "assigned_user_id": admin_id,
+            "impact": "MEDIUM", "urgency": "MEDIUM", "subject": f"Bulk resolution example {index}",
+            "description": "The ticket is assigned and eligible for the resolution test.",
+        })
+        assert created.status_code == 201, created.text
+        tickets.append(created.json())
+
+    url = "/api/v1/tickets/bulk-status"
+    items = [{
+        "ticket_id": ticket["id"], "expected_version": ticket["version"],
+        "resolution": {
+            "resolution_summary": f"Restored service on ticket {index}.",
+            "root_cause_ids": [cause.id],
+        },
+    } for index, (ticket, cause) in enumerate(zip(tickets, [usual, restricted, network], strict=True))]
+    response = client.post(url, headers=admin_headers, json={"to_status_code": "RESOLVED", "items": items})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["updated_ids"] == [tickets[0]["id"], tickets[2]["id"]]
+    assert result["failures"][0]["ticket_id"] == tickets[1]["id"]
+    assert result["failures"][0]["code"] == "RESOLUTION_OUTCOME_REQUIRED"
+    database.expire_all()
+    failed = database.get(Ticket, tickets[1]["id"])
+    assert failed.status_id == tickets[1]["status_id"]
+    assert failed.version == tickets[1]["version"]
+    assert not failed.root_cause_ids
+
+    items[1]["resolution"]["root_cause_ids"] = [usual.id]
+    retry = client.post(url, headers=admin_headers, json={"to_status_code": "RESOLVED", "items": [items[1]]})
+    assert retry.status_code == 200, retry.text
+    assert retry.json()["updated_ids"] == [tickets[1]["id"]]
+    assert retry.json()["failures"] == []
+    database.expire_all()
+    for item in items:
+        saved = database.get(Ticket, item["ticket_id"])
+        assert saved.root_cause_ids == item["resolution"]["root_cause_ids"]
+        assert saved.resolution_summary == item["resolution"]["resolution_summary"]
+
+
+@pytest.mark.parametrize("add_details_on_close", [False, True])
 def test_resolve_requires_root_cause_and_can_then_close(
     client: TestClient,
     admin_headers: dict[str, str],
     database: Session,
+    add_details_on_close: bool,
 ) -> None:
     client_id = create_test_client(client, admin_headers, database)
     ticket_type_id = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
@@ -3340,6 +3396,16 @@ def test_resolve_requires_root_cause_and_can_then_close(
         )
         is None
     )
+    close_details = {}
+    if add_details_on_close:
+        ticket = database.get(Ticket, created["id"])
+        ticket.resolution_summary = None
+        ticket.root_cause_summary = None
+        database.commit()
+        close_details = {
+            "resolution_summary": "Restarted the failed application service.",
+            "root_cause_summary": "A stale service credential prevented startup.",
+        }
     closed = client.post(
         f"/api/v1/tickets/{created['id']}/transition",
         headers=admin_headers,
@@ -3347,13 +3413,58 @@ def test_resolve_requires_root_cause_and_can_then_close(
             "to_status_code": "CLOSED",
             "version": resolved.json()["version"],
             "resolution_service_ids": [provided_service.id, additional_service.id],
+            **close_details,
         },
     )
     assert closed.status_code == 200, closed.text
+    assert closed.json()["resolution_summary"] == "Restarted the failed application service."
+    assert closed.json()["root_cause_summary"] == "A stale service credential prevented startup."
     assert closed.json()["resolution_service_ids"] == [
         provided_service.id,
         additional_service.id,
     ]
+
+    if not add_details_on_close:
+        return
+    resolution_edit = {
+        "version": closed.json()["version"],
+        "resolution_summary": "Reconfigured the failed application service.",
+        "root_cause_summary": "The credential had an outdated access policy.",
+        "resolution_service_ids": [provided_service.id, additional_service.id],
+    }
+    url = f"/api/v1/tickets/{created['id']}/resolution"
+    edit_permission = database.scalar(select(Permission).where(Permission.code == "ticket.resolution.edit"))
+    resolve_permission = database.scalar(select(Permission).where(Permission.code == "ticket.resolve"))
+    edit_permission.is_active = False
+    database.commit()
+    assert client.patch(url, headers=admin_headers, json=resolution_edit).status_code == 403
+    edit_permission.is_active = True
+    resolve_permission.is_active = False
+    database.commit()
+    edited = client.patch(url, headers=admin_headers, json=resolution_edit)
+    assert edited.status_code == 200, edited.text
+    for key in ("status_id", "resolved_at", "closed_at", "resolution_service_ids"):
+        assert edited.json()[key] == closed.json()[key]
+    assert edited.json()["version"] == closed.json()["version"] + 1
+    assert edited.json()["resolution_summary"] == resolution_edit["resolution_summary"]
+    assert edited.json()["root_cause_summary"] == resolution_edit["root_cause_summary"]
+    assert client.patch(url, headers=admin_headers, json=resolution_edit).status_code == 409
+
+    database.expire_all()
+    audit = database.scalar(
+        select(AuditLog).where(
+            AuditLog.entity_id == str(created["id"]),
+            AuditLog.action == "ticket.resolution.edited",
+        )
+    )
+    assert audit is not None
+    assert json.loads(audit.old_values_json)["resolution_summary"] == closed.json()["resolution_summary"]
+
+    ticket = database.get(Ticket, created["id"])
+    ticket.assigned_user_id = None
+    database.commit()
+    resolution_edit["version"] = edited.json()["version"]
+    assert client.patch(url, headers=admin_headers, json=resolution_edit).status_code == 403
 
 
 def test_site_setting_defers_resolution_details_to_close_and_exposes_missing_queue(

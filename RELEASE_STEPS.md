@@ -1,5 +1,13 @@
 # Release Steps and Development Recovery Log
 
+## 1.66.193 - 2026-12-22
+
+Live IIS deployment completed. The Executive Dashboard Agent KPI report pages through Support agents, ticket cards and previews show engineer names and photos, and the resolution dialog displays one root-cause input at a time. Timer-generated worklogs are approved automatically. Database revision `0330_auto_approve_worklogs` verified. See [release details](docs/RELEASE-1.66.193.md).
+
+## 1.66.192 - 2026-12-22
+
+Live IIS deployment completed. Support Assistant restores the default tab, closes tickets in place, and exposes the separate Edit resolution permission. Ticket status dialogs fill waiting responsibility automatically. Database revision `0329_edit_ticket_resolution` verified. See [release details](docs/RELEASE-1.66.192.md).
+
 ## 1.66.191 - 2026-12-21
 
 Live IIS deployment completed. Manual and scheduled backups now use a persistent queue with configurable retries and interrupted-run recovery. Database revision `0327_maintenance_backup_retry` verified. See [release details](docs/RELEASE-1.66.191.md).

@@ -148,6 +148,11 @@ class TicketCreate(BaseModel):
     follower_user_ids: list[int] = Field(default_factory=list)
 
 
+class EmployeeTicketCreate(TicketCreate):
+    work_plan_item_id: int | None = Field(default=None, gt=0)
+    work_plan_item_version: int | None = Field(default=None, ge=1)
+
+
 class PortalTicketCreate(TicketCreate):
     priority: Literal["P1", "P2", "P3", "P4"]
     creation_method: Literal["PORTAL", "MOSAIC"] = "PORTAL"
@@ -299,14 +304,14 @@ class SupportAssistantCustomTab(BaseModel):
 
 class SupportAssistantPreferenceRead(BaseModel):
     pinned_ticket_ids: list[int] = Field(default_factory=list)
-    default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|custom:[a-zA-Z0-9_-]+)$")
+    default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|ops|custom:[a-zA-Z0-9_-]+)$")
     workspace_state: SupportAssistantWorkspaceState = Field(default_factory=lambda: SupportAssistantWorkspaceState())
     custom_tabs: list[SupportAssistantCustomTab] = Field(default_factory=list)
 
 
 class SupportAssistantPreferenceUpdate(BaseModel):
     pinned_ticket_ids: list[int] = Field(default_factory=list, max_length=100)
-    default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|custom:[a-zA-Z0-9_-]+)$")
+    default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|ops|custom:[a-zA-Z0-9_-]+)$")
     workspace_state: SupportAssistantWorkspaceState = Field(default_factory=lambda: SupportAssistantWorkspaceState())
     custom_tabs: list[SupportAssistantCustomTab] = Field(default_factory=list, max_length=12)
 
@@ -531,20 +536,28 @@ class TicketResolutionHistoryRead(BaseModel):
     archived_at: datetime
 
 
-class TicketTransition(BaseModel):
-    to_status_code: str
-    service_id: int | None = None
+class TicketResolutionFields(BaseModel):
     resolution_service_ids: list[int] = Field(default_factory=list, max_length=50)
-    reason: str | None = Field(default=None, max_length=500)
     resolution_summary: str | None = Field(default=None, min_length=5, max_length=10000)
     root_cause_summary: str | None = Field(default=None, min_length=5, max_length=10000)
     root_cause_ids: list[int] = Field(default_factory=list, max_length=20)
     resolution_outcome_id: int | None = None
     permanent_fix_summary: str | None = Field(default=None, min_length=5, max_length=10000)
-    permanent_fix_status: Literal["NOT_REQUIRED", "PLANNED", "IMPLEMENTED", "VERIFIED"] | None = (
-        None
-    )
+    permanent_fix_status: Literal["NOT_REQUIRED", "PLANNED", "IMPLEMENTED", "VERIFIED"] | None = None
+
+
+class TicketResolutionInput(TicketResolutionFields):
     version: int
+
+
+class TicketResolutionEdit(TicketResolutionInput):
+    resolution_summary: str = Field(min_length=5, max_length=10000)
+
+
+class TicketTransition(TicketResolutionInput):
+    to_status_code: str
+    service_id: int | None = None
+    reason: str | None = Field(default=None, max_length=500)
     close_after_resolve: bool = False
     create_knowledge_article: bool = False
     readiness_override_reason: str | None = Field(default=None, min_length=5, max_length=500)
@@ -627,8 +640,12 @@ class TicketBulkAssignment(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class TicketBulkStatusItem(TicketBulkItem):
+    resolution: TicketResolutionFields | None = None
+
+
 class TicketBulkStatus(BaseModel):
-    items: list[TicketBulkItem] = Field(min_length=1, max_length=100)
+    items: list[TicketBulkStatusItem] = Field(min_length=1, max_length=100)
     to_status_code: str = Field(min_length=2, max_length=50)
     reason: str | None = Field(default=None, max_length=500)
     resolution_summary: str | None = Field(default=None, min_length=5, max_length=10000)

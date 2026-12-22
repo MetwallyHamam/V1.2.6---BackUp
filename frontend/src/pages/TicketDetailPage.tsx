@@ -1,6 +1,6 @@
 import { filterCallerOptions } from "../utils/callerSearch";
 import { AddChildTicketDialog } from "../components/AddChildTicketDialog";
-import { canChangeTicketStatus, childTicketUnavailableKey, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
+import { canChangeTicketStatus, childTicketUnavailableKey, ticketPendingResponsibility, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
 import { ticketAiStatus } from "../api/ticketAi";
 import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
@@ -436,6 +436,7 @@ export function TicketDetailPage() {
   const [childDialog, setChildDialog] = useState(false);
   const [childCreated, setChildCreated] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
+  const pendingParty = ticketPendingResponsibility(targetStatus);
   const [resolutionServiceDraft, setResolutionServiceIds] = useState<number[] | null>(null);
   const [resolutionAttachments, setResolutionAttachments] = useState<File[]>(
     [],
@@ -1460,9 +1461,7 @@ export function TicketDetailPage() {
         pending_follow_up_at: targetStatus.startsWith("PENDING_")
           ? new Date(String(values.pending_follow_up_at)).toISOString()
           : null,
-        pending_responsible_party: targetStatus.startsWith("PENDING_")
-          ? String(values.pending_responsible_party)
-          : null,
+        pending_responsible_party: pendingParty,
       });
       if (["RESOLVED", "CLOSED"].includes(targetStatus)) {
         setStatusDialog(false);
@@ -3482,20 +3481,13 @@ export function TicketDetailPage() {
             {targetStatus.startsWith("PENDING_") && (
               <>
                 <TextField
-                  select
-                  required
-                  name="pending_responsible_party"
                   label={t("ticketDetail.waitingResponsibility")}
-                  defaultValue="CUSTOMER"
+                  value={pendingParty === "CUSTOMER" ? t("ticketDetail.customerClient") : "Millensys"}
+                  InputProps={{ readOnly: true }}
                   fullWidth
                   margin="normal"
                   helperText={t("ticketDetail.waitingSlaHelp")}
-                >
-                  <MenuItem value="CUSTOMER">
-                    {t("ticketDetail.customerClient")}
-                  </MenuItem>
-                  <MenuItem value="MILLENSYS">Millensys</MenuItem>
-                </TextField>
+                />
                 {hasPermission("ticket.assign.team") ? (
                   <TextField
                     select

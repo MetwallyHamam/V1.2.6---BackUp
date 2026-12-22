@@ -1,4 +1,8 @@
-import { canChangeTicketStatus, childTicketUnavailableKey } from "../utils/ticketActionAvailability";
+import {
+  BulkTicketResolutionGrid, bulkResolutionIssues, type BulkResolutionFailure,
+} from "../components/BulkTicketResolutionGrid";
+import type { TicketResolutionFields } from "../components/SupportTicketResolutionDialog";
+import { canChangeTicketStatus, childTicketUnavailableKey, ticketPendingResponsibility } from "../utils/ticketActionAvailability";
 import { manualTicketOrigins, portalTicketOrigin } from "../utils/ticketOrigins";
 import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
@@ -89,7 +93,7 @@ import {
 } from "./ClientContextDialogs";
 import { serverDateInput } from "../utils/serverTime";
 
-type Ticket = {
+type Ticket = TicketResolutionFields & {
   id: number;
   ticket_number: string;
   subject: string;
@@ -1101,13 +1105,15 @@ export function TicketsPage() {
   const [bulkUser, setBulkUser] = useState("");
   const [bulkReason, setBulkReason] = useState("");
   const [statusOpen, setStatusOpen] = useState(false);
+  const [bulkResolutionTickets, setBulkResolutionTickets] = useState<Ticket[]>([]);
+  const [bulkResolutionDrafts, setBulkResolutionDrafts] = useState<Record<number, TicketResolutionFields>>({});
+  const [bulkResolutionFailures, setBulkResolutionFailures] = useState<Record<number, BulkResolutionFailure>>({});
+  const [bulkResolvedCount, setBulkResolvedCount] = useState(0);
   const [bulkStatus, setBulkStatus] = useState("");
   const [choosePendingStatus, setChoosePendingStatus] = useState(false);
   const [bulkPendingOwner, setBulkPendingOwner] = useState("");
   const [bulkPendingFollowUp, setBulkPendingFollowUp] = useState("");
-  const [bulkPendingParty, setBulkPendingParty] = useState<
-    "CUSTOMER" | "MILLENSYS"
-  >("CUSTOMER");
+  const bulkPendingParty = ticketPendingResponsibility(bulkStatus);
   const [cardTransitionTicket, setCardTransitionTicket] =
     useState<Ticket | null>(null);
   const [cardResolutionServiceDraft, setCardResolutionServiceIds] = useState<number[] | null>(null);
@@ -1741,6 +1747,52 @@ export function TicketsPage() {
       cardWillCloseAfterResolve,
     ),
   );
+  const bulkResolutionActive = !cardTransitionTicket && (
+    bulkStatus === "RESOLVED" || (bulkStatus === "CLOSED" && resolutionDetailsRequiredOnClose)
+  );
+  const bulkRequiresDetails = bulkStatus === "CLOSED"
+    ? resolutionDetailsRequiredOnClose
+    : !resolutionDetailsRequiredOnClose;
+  const isBulkChangeRequest = (ticket: { ticket_type_id?: number }) =>
+    types.data?.find((type) => type.id === ticket.ticket_type_id)?.code === "CHANGE_REQUEST";
+  const bulkIssues = Object.fromEntries(bulkResolutionTickets.map((ticket) => {
+    const draft = bulkResolutionDrafts[ticket.id] ?? ticket;
+    const changeRequest = isBulkChangeRequest(ticket);
+    const issues = bulkResolutionIssues(draft, {
+      causes: rootCauses.data ?? [],
+      outcomes: resolutionOutcomes.data ?? [],
+      requireDetails: bulkRequiresDetails,
+      changeRequest,
+    });
+    if (
+      bulkStatus === "CLOSED" && bulkRequiresDetails && !changeRequest &&
+      !draft.resolution_service_ids?.length &&
+      !services.data?.some((service) => service.is_default_resolution_service)
+    ) issues.push("ticketDetail.serviceProvided");
+    return [ticket.id, issues];
+  }));
+  const bulkResolutionBlocked =
+    !bulkResolutionTickets.length ||
+    Object.values(bulkIssues).some((issues) => issues.length > 0) ||
+    Object.values(bulkResolutionFailures).some((failure) => failure.code === "CONCURRENT_UPDATE");
+  const updateBulkResolution = (ticketId: number, draft: TicketResolutionFields) => {
+    setBulkResolutionDrafts((current) => ({ ...current, [ticketId]: draft }));
+  };
+  const refreshBulkResolutionTicket = useMutation({
+    mutationFn: async (ticketId: number) => (await api.get<Ticket>(`/tickets/${ticketId}`)).data,
+    onSuccess: (ticket) => {
+      setBulkResolutionTickets((current) => current.map((item) => item.id === ticket.id ? ticket : item));
+      setBulkResolutionFailures((current) => {
+        const next = { ...current };
+        delete next[ticket.id];
+        return next;
+      });
+    },
+    onError: (error, ticketId) => setBulkResolutionFailures((current) => ({
+      ...current,
+      [ticketId]: { ticket_id: ticketId, code: "CONCURRENT_UPDATE", message: apiErrorMessage(error) },
+    })),
+  });
   useEffect(() => {
     if (
       !cardTransitionTicket ||
@@ -2304,23 +2356,34 @@ export function TicketsPage() {
             bulkStatus.startsWith("PENDING_") && bulkPendingFollowUp
               ? new Date(bulkPendingFollowUp).toISOString()
               : null,
-          pending_responsible_party: bulkStatus.startsWith("PENDING_")
-            ? bulkPendingParty
-            : null,
+          pending_responsible_party: bulkPendingParty,
         });
       }
-      return api.post("/tickets/bulk-status", {
-        items: selectedItems(),
+      return api.post<{
+        updated: number;
+        updated_ids?: number[];
+        failures?: BulkResolutionFailure[];
+      }>("/tickets/bulk-status", {
+        items: bulkResolutionActive ? bulkResolutionTickets.map((ticket) => {
+          const draft = bulkResolutionDrafts[ticket.id] ?? ticket;
+          const changeRequest = isBulkChangeRequest(ticket);
+          const rootSummary = draft.root_cause_summary?.trim();
+          return {
+            ticket_id: ticket.id,
+            expected_version: ticket.version,
+            resolution: {
+              resolution_summary: draft.resolution_summary?.trim() || null,
+              root_cause_ids: changeRequest ? [] : draft.root_cause_ids ?? [],
+              root_cause_summary: !changeRequest && rootSummary && rootSummary.length >= 5 ? rootSummary : null,
+              resolution_service_ids: changeRequest ? [] : draft.resolution_service_ids ?? [],
+              resolution_outcome_id: changeRequest ? null : draft.resolution_outcome_id,
+              permanent_fix_status: changeRequest ? null : draft.permanent_fix_status,
+              permanent_fix_summary: changeRequest ? null : draft.permanent_fix_summary?.trim() || null,
+            },
+          };
+        }) : selectedItems(),
         to_status_code: bulkStatus,
         reason: bulkReason.trim() || null,
-        resolution_summary:
-          bulkStatus === "RESOLVED" && bulkReason.trim()
-            ? bulkReason.trim()
-            : null,
-        root_cause_summary:
-          bulkStatus === "RESOLVED" && bulkReason.trim()
-            ? bulkReason.trim()
-            : null,
         pending_owner_user_id: bulkStatus.startsWith("PENDING_")
           ? Number(bulkPendingOwner || user?.id)
           : null,
@@ -2328,12 +2391,21 @@ export function TicketsPage() {
           bulkStatus.startsWith("PENDING_") && bulkPendingFollowUp
             ? new Date(bulkPendingFollowUp).toISOString()
             : null,
-        pending_responsible_party: bulkStatus.startsWith("PENDING_")
-          ? bulkPendingParty
-          : null,
+        pending_responsible_party: bulkPendingParty,
       });
     },
-    onSuccess: async () => {
+    onSuccess: async ({ data }) => {
+      if (data.failures?.length) {
+        const failures = Object.fromEntries(
+          (data.failures as BulkResolutionFailure[]).map((failure) => [failure.ticket_id, failure]),
+        );
+        setBulkResolutionFailures(failures);
+        setBulkResolvedCount((current) => current + data.updated);
+        setSelectedIds((current) => current.filter((id) => Boolean(failures[id])));
+        setBulkResolutionTickets((current) => current.filter((ticket) => Boolean(failures[ticket.id])));
+        await queryClient.invalidateQueries({ queryKey: ["tickets"] });
+        return;
+      }
       setSelectedIds([]);
       setStatusOpen(false);
       setChoosePendingStatus(false);
@@ -2341,7 +2413,6 @@ export function TicketsPage() {
       setBulkReason("");
       setBulkPendingOwner("");
       setBulkPendingFollowUp("");
-      setBulkPendingParty("CUSTOMER");
       setCardTransitionTicket(null);
       setCardResolutionServiceIds(null);
       setCardResolutionAttachments([]);
@@ -2987,6 +3058,36 @@ export function TicketsPage() {
     value
       ? new Date(value).toLocaleString(language === "ar" ? "ar-EG" : "en-GB")
       : "—";
+  const renderAssignedEngineer = (ticket: Ticket) => {
+    if (ticket.is_shared_assignment) return t("ticketsList.unassigned");
+    const name = ticket.assigned_user_name?.trim() ||
+      assignees.data?.find((item) => item.id === ticket.assigned_user_id)?.full_name;
+    if (!name) return "—";
+    const initials = name.split(/\s+/).slice(0, 2)
+      .map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
+    return (
+      <Stack
+        component="span"
+        direction="row"
+        alignItems="center"
+        gap={0.75}
+        sx={{ display: "inline-flex", maxWidth: "100%", minWidth: 0, verticalAlign: "middle" }}
+      >
+        <Avatar
+          component="span"
+          src={ticket.assigned_user_profile_picture_url || undefined}
+          aria-hidden="true"
+          sx={{ width: 24, height: 24, fontSize: "0.65rem", flexShrink: 0 }}
+        >
+          {initials}
+        </Avatar>
+        <Box component="span" title={name} sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {name}
+        </Box>
+      </Stack>
+    );
+  };
+
   const ticketValue = (ticket: Ticket, column: string) => {
     switch (column) {
       case "ticket_number":
@@ -3107,26 +3208,8 @@ export function TicketsPage() {
         );
       case "contract":
         return [ticket.contract_name, ticket.contract_number].filter(Boolean).join(" · ") || "—";
-      case "assigned_engineer": {
-        if (ticket.is_shared_assignment) return t("ticketsList.unassigned");
-        const name = ticket.assigned_user_name?.trim() ||
-          assignees.data?.find((item) => item.id === ticket.assigned_user_id)?.full_name;
-        if (!name) return "—";
-        const initials = name.split(/\s+/).slice(0, 2)
-          .map((part) => Array.from(part)[0]).join("").toLocaleUpperCase();
-        return (
-          <Stack direction="row" alignItems="center" gap={1}>
-            <Avatar
-              src={ticket.assigned_user_profile_picture_url || undefined}
-              aria-hidden="true"
-              sx={{ width: 26, height: 26, fontSize: "0.7rem" }}
-            >
-              {initials}
-            </Avatar>
-            <span>{name}</span>
-          </Stack>
-        );
-      }
+      case "assigned_engineer":
+        return renderAssignedEngineer(ticket);
       case "escalation_engineer":
         return (
           assignees.data?.find(
@@ -3436,7 +3519,6 @@ export function TicketsPage() {
         ? new Date(Date.now() + 24 * 60 * 60_000).toISOString().slice(0, 16)
         : "",
     );
-    setBulkPendingParty(statusCode === "PENDING_CLIENT" ? "CUSTOMER" : "MILLENSYS");
     setCardResolutionServiceIds(null);
     setCardResolutionAttachments([]);
     setCardKnowledgeSearch(ticket.subject);
@@ -4690,7 +4772,13 @@ export function TicketsPage() {
                       title={selectionIncludesUnownedTickets ? t("ticketDetail.onlyAssignedChangeStatus") : undefined}
                       onClick={() => {
                         setBulkReason("");
+                        setBulkStatus("");
                         setChoosePendingStatus(false);
+                        bulkStatusChange.reset();
+                        setBulkResolutionTickets((tickets.data?.items ?? []).filter((ticket) => selectedIds.includes(ticket.id)));
+                        setBulkResolutionDrafts({});
+                        setBulkResolutionFailures({});
+                        setBulkResolvedCount(0);
                         setStatusOpen(true);
                       }}
                     >
@@ -5570,12 +5658,7 @@ export function TicketsPage() {
                                         color="text.secondary"
                                         noWrap
                                       >
-                                        {String(
-                                          ticketValue(
-                                            ticket,
-                                            "assigned_engineer",
-                                          ),
-                                        )}
+                                        {renderAssignedEngineer(ticket)}
                                       </Typography>
                                     )}
                                     <Stack
@@ -5781,8 +5864,10 @@ export function TicketsPage() {
                           display="block"
                         >
                           {ticket.client_name ??
-                            catalogName(clients.data, ticket.client_id)}{" "}
-                          · {String(ticketValue(ticket, "assigned_engineer"))}
+                            catalogName(clients.data, ticket.client_id)}
+                        </Typography>
+                        <Typography component="div" variant="caption" color="text.secondary" noWrap>
+                          {renderAssignedEngineer(ticket)}
                         </Typography>
                         <Stack
                           direction="row"
@@ -7227,7 +7312,7 @@ export function TicketsPage() {
               </Typography>
               <Typography>
                 <b>{columnLabel("assigned_engineer", "Assigned engineer")}:</b>{" "}
-                {String(ticketValue(previewTicket, "assigned_engineer"))}
+                {renderAssignedEngineer(previewTicket)}
               </Typography>
               <Typography>
                 <b>{columnLabel("updated_at", "Updated")}:</b>{" "}
@@ -7717,6 +7802,7 @@ export function TicketsPage() {
       <Dialog
         open={statusOpen}
         onClose={() => {
+          if (bulkStatusChange.isPending) return;
           setStatusOpen(false);
           setChoosePendingStatus(false);
           setCardTransitionTicket(null);
@@ -7725,29 +7811,24 @@ export function TicketsPage() {
           setCardKnowledgeError("");
         }}
         fullWidth
-        maxWidth="sm"
+        maxWidth={bulkResolutionActive ? "lg" : "sm"}
       >
         <DialogTitle>
           {cardTransitionTicket
             ? `${t("ticketsList.changeStatus")} · ${cardTransitionTicket.ticket_number}`
             : bulkStatus === "RESOLVED"
-              ? t("ticketsList.resolveTicket", {
-                  defaultValue: "Resolve ticket",
-                })
+              ? t("ticketsList.bulkResolveTitle", { count: bulkResolutionTickets.length })
               : t("ticketsList.statusTitle", { count: selectedIds.length })}
         </DialogTitle>
         <DialogContent>
-          {!cardTransitionTicket && (
+          {!cardTransitionTicket && !bulkResolutionActive && (
             <Alert severity="warning" sx={{ mb: 2 }}>
               {t("ticketsList.statusAtomic")}
             </Alert>
           )}
           {bulkStatusChange.isError && (
             <Alert severity="error" sx={{ mb: 2 }}>
-              {t("ticketsList.statusChangeFailed", {
-                defaultValue:
-                  "The ticket status could not be changed. Review the required fields and try again.",
-              })}
+              {apiErrorMessage(bulkStatusChange.error, t("ticketsList.statusChangeFailed"))}
             </Alert>
           )}
           {choosePendingStatus && (
@@ -7764,15 +7845,8 @@ export function TicketsPage() {
             fullWidth
             label={t("ticketsList.newStatus")}
             value={bulkStatus}
-            disabled={Boolean(cardTransitionTicket) && !choosePendingStatus}
-            onChange={(event) => {
-              const nextStatus = event.target.value;
-              setBulkStatus(nextStatus);
-              if (choosePendingStatus)
-                setBulkPendingParty(
-                  nextStatus === "PENDING_CLIENT" ? "CUSTOMER" : "MILLENSYS",
-                );
-            }}
+            disabled={bulkStatusChange.isPending || bulkResolvedCount > 0 || (Boolean(cardTransitionTicket) && !choosePendingStatus)}
+            onChange={(event) => setBulkStatus(event.target.value)}
           >
             {statuses.data
               ?.filter(
@@ -7785,50 +7859,65 @@ export function TicketsPage() {
                 </MenuItem>
               ))}
           </TextField>
-          <TextField
-            required={
-              bulkStatus.startsWith("PENDING_") ||
-              bulkStatus === "CANCELLED" ||
-              bulkStatus === "REOPENED" ||
-              (Boolean(cardTransitionTicket) && cardRequiresResolution)
-            }
-            fullWidth
-            multiline
-            rows={3}
-            margin="normal"
-            label={
-              (
-                cardTransitionTicket
-                  ? cardRequiresResolution
-                  : bulkStatus === "RESOLVED"
-              )
-                ? t("ticketsList.resolutionCause")
-                : t("ticketsList.changeReason")
-            }
-            value={bulkReason}
-            onChange={(event) => setBulkReason(event.target.value)}
-          />
+          {bulkResolutionActive ? (
+            <>
+              {bulkResolvedCount > 0 && (
+                <Alert severity="success" sx={{ mt: 2 }}>
+                  {t("ticketsList.bulkResolutionProgress", { count: bulkResolvedCount })}
+                </Alert>
+              )}
+              <BulkTicketResolutionGrid
+                tickets={bulkResolutionTickets}
+                drafts={bulkResolutionDrafts}
+                causes={rootCauses.data ?? []}
+                issues={bulkIssues}
+                failures={bulkResolutionFailures}
+                changeRequest={isBulkChangeRequest}
+                onUpdate={updateBulkResolution}
+                onApplyCause={(causeIds) => setBulkResolutionDrafts((current) => {
+                  const next = { ...current };
+                  for (const ticket of bulkResolutionTickets) {
+                    if (!isBulkChangeRequest(ticket)) {
+                      next[ticket.id] = {
+                        ...(current[ticket.id] ?? ticket),
+                        root_cause_ids: causeIds,
+                        root_cause_summary: null,
+                      };
+                    }
+                  }
+                  return next;
+                })}
+                onRefresh={(ticket) => refreshBulkResolutionTicket.mutate(ticket.id)}
+                pending={bulkStatusChange.isPending || refreshBulkResolutionTicket.isPending}
+              />
+            </>
+          ) : (
+            <TextField
+              required={
+                bulkStatus.startsWith("PENDING_") ||
+                bulkStatus === "CANCELLED" ||
+                bulkStatus === "REOPENED" ||
+                (Boolean(cardTransitionTicket) && cardRequiresResolution)
+              }
+              fullWidth
+              multiline
+              rows={3}
+              margin="normal"
+              label={t(cardRequiresResolution ? "ticketsList.resolutionCause" : "ticketsList.changeReason")}
+              value={bulkReason}
+              onChange={(event) => setBulkReason(event.target.value)}
+            />
+          )}
           {bulkStatus.startsWith("PENDING_") && (
             <>
               <TextField
-                select
-                required
                 fullWidth
                 margin="normal"
                 label={t("ticketDetail.waitingResponsibility")}
-                value={bulkPendingParty}
-                onChange={(event) =>
-                  setBulkPendingParty(
-                    event.target.value as "CUSTOMER" | "MILLENSYS",
-                  )
-                }
+                value={bulkPendingParty === "CUSTOMER" ? t("ticketDetail.customerClient") : "Millensys"}
+                InputProps={{ readOnly: true }}
                 helperText={t("ticketDetail.waitingSlaHelp")}
-              >
-                <MenuItem value="CUSTOMER">
-                  {t("ticketDetail.customerClient")}
-                </MenuItem>
-                <MenuItem value="MILLENSYS">Millensys</MenuItem>
-              </TextField>
+              />
               <TextField
                 select
                 required
@@ -8148,6 +8237,7 @@ export function TicketsPage() {
         </DialogContent>
         <DialogActions>
           <Button
+            disabled={bulkStatusChange.isPending}
             onClick={() => {
               setStatusOpen(false);
               setChoosePendingStatus(false);
@@ -8163,6 +8253,7 @@ export function TicketsPage() {
             variant="contained"
             disabled={
               !bulkStatus ||
+              (bulkResolutionActive && (bulkResolutionBlocked || refreshBulkResolutionTicket.isPending)) ||
               ((bulkStatus.startsWith("PENDING_") ||
                 bulkStatus === "CANCELLED" ||
                 bulkStatus === "REOPENED" ||

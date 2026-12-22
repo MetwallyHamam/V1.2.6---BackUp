@@ -136,6 +136,7 @@ PERMISSIONS = [
     "ticket.edit.due_date",
     "ticket.resolve",
     "ticket.resolve.any",
+    "ticket.resolution.edit",
     "ticket.resolve.override_readiness",
     "ticket.close",
     "ticket.auto_close_on_resolve",
@@ -958,7 +959,10 @@ def seed(db: Session) -> None:
             permission = Permission(
                 code=code,
                 module=code.split(".")[0],
-                description=TICKET_REPORT_ACTIONS.get(code, code.replace(".", " ").title()),
+                description=(
+                    "Edit resolution details for assigned tickets." if code == "ticket.resolution.edit"
+                    else TICKET_REPORT_ACTIONS.get(code, code.replace(".", " ").title())
+                ),
                 is_high_risk=code in TICKET_REPORT_ACTIONS or code in {"user.manage", "profile.manage", "configuration.manage", "data_migration.manage", "permission.grant.in_context", "project_handover.delete"},
             )
             db.add(permission)
@@ -993,6 +997,8 @@ def seed(db: Session) -> None:
         # Migration preserves existing export access once. A routine reseed
         # must not restore a report action an administrator later removes.
         grant_codes = codes - TICKET_REPORT_ACTIONS.keys() - NON_GRANTABLE.keys() - {"visit.assign"}
+        if not new_profile:
+            grant_codes = grant_codes - {"ticket.resolution.edit"}
         if code == "CALL_CENTER" and not new_profile:
             grant_codes = grant_codes - {"ticket.change.client", "client.branch.create"}
         if new_profile and "report.export" in grant_codes:

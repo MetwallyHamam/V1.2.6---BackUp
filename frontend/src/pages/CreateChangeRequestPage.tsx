@@ -2,7 +2,7 @@ import { Alert, Box, Button, CircularProgress, Divider, MenuItem, Paper, Stack, 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 
@@ -30,12 +30,19 @@ const priorities = { LOW: "P4", MEDIUM: "P3", HIGH: "P2", CRITICAL: "P1" } as co
 
 export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }) {
   const navigate = useNavigate();
+  const { state } = useLocation();
+  const [params] = useSearchParams();
+  const navigation = state as {
+    returnTo?: string;
+    workPlan?: { id: number; version: number; clientId: number; subject: string; description: string };
+  } | null;
+  const workPlan = !portal && navigation?.workPlan?.id === Number(params.get("work_plan")) ? navigation?.workPlan : undefined;
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
   const label = (item?: Option) => item ? getLocalizedName(item, i18n.language) : "None selected";
   const [step, setStep] = useState(0);
   const [scope, setScope] = useState({
-    client: "", product: "", module: "", service: null as string | null, estimate: null as string | null,
+    client: workPlan ? String(workPlan.clientId) : "", product: "", module: "", service: null as string | null, estimate: null as string | null,
   });
   const [extraScope, setExtraScope] = useState(emptyScope);
   const [screen, setScreen] = useState("");
@@ -43,11 +50,11 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
   const [files, setFiles] = useState<File[]>([]);
   const [createdTicketId, setCreatedTicketId] = useState<number | null>(null);
   const [details, setDetails] = useState({
-    kind: "UPDATE_EXISTING_FEATURE", subject: "", purpose: "", description: "", impact: "",
+    kind: "UPDATE_EXISTING_FEATURE", subject: workPlan?.subject ?? "", purpose: "", description: workPlan?.description ?? "", impact: "",
     result: "", access: "", priority: "MEDIUM" as keyof typeof priorities,
   });
   const [creationKey] = useState(() => globalThis.crypto?.randomUUID?.() ?? `change-request-${Date.now()}-${Math.random()}`);
-  const backToList = portal ? "/portal/change-requests" : "/tickets";
+  const backToList = portal ? "/portal/change-requests" : navigation?.returnTo ?? "/tickets";
   const clients = useQuery({
     queryKey: ["change-request-client-options", portal],
     queryFn: async () => portal
@@ -119,6 +126,8 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
     mutationFn: async () => {
       const ticket = createdTicketId ? { id: createdTicketId } : (await api.post<{ id: number }>(portal ? "/portal/tickets" : "/tickets", {
         creation_idempotency_key: creationKey,
+        work_plan_item_id: workPlan?.id,
+        work_plan_item_version: workPlan?.version,
         ticket_type_id: types.data?.id,
         client_id: Number(clientId),
         product_id: scope.product ? Number(scope.product) : null,
@@ -151,6 +160,7 @@ export function CreateChangeRequestPage({ portal = false }: { portal?: boolean }
         },
       })).data;
       setCreatedTicketId(ticket.id);
+      if (workPlan) void queryClient.invalidateQueries({ queryKey: ["client-workspace", workPlan.clientId] });
       const failedFiles: File[] = [];
       for (const file of files) {
         const body = new FormData();

@@ -27,6 +27,7 @@ export const permissionRegistry: Record<string, ProtectedCapability> = {
   'action:project-handover-submit': { permission: 'project_handover.submit', capability: 'Submit project handovers for review', module: 'Project delivery', resource: 'action:project_handover.submit' },
   'action:project-handover-review': { permission: 'project_handover.review', capability: 'Review and confirm project delivery', module: 'Project delivery', resource: 'action:project_handover.review' },
   'action:implementation-history': { permission: 'cross_department.history.view', capability: 'View shared implementation history', module: 'Project collaboration', resource: 'action:cross_department.history.view' },
+  'action:edit-ticket-resolution': { permission: 'ticket.resolution.edit', capability: 'Edit resolution', module: 'Tickets', resource: 'action:ticket.resolution.edit' },
   'action:assign-team-ticket': { permission: 'ticket.assign.team', capability: 'Assign team tickets', module: 'Tickets', resource: 'action:ticket.assign.team' },
   'action:schedule-visit': { permission: 'visit.schedule', capability: 'Schedule or reschedule field visits', module: 'Visits', resource: 'action:visit.schedule' },
   'action:decide-entitlement': { permission: 'entitlement_approval.decide', capability: 'Approve or deny entitlement requests', module: 'Entitlement approvals', resource: 'action:entitlement_approval.decide' },

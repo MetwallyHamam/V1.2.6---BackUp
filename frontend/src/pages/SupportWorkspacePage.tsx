@@ -71,7 +71,8 @@ import {
   useSearchParams,
   type NavigateOptions,
 } from "react-router-dom";
-import { api } from "../api/client";
+import { api, apiErrorMessage } from "../api/client";
+import { SupportTicketResolutionDialog, type TicketResolutionSnapshot, type TicketResolutionFields } from "../components/SupportTicketResolutionDialog";
 import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { useAuth } from "../auth/AuthContext";
@@ -86,7 +87,7 @@ import { OperationPanels } from "../components/HomeOperations";
 import { TechnicalText } from "../components/TechnicalText";
 import { playNotificationSound } from "../utils/notificationSound";
 
-type TicketCard = TicketActionSnapshot & {
+type TicketCard = TicketActionSnapshot & TicketResolutionSnapshot & {
   id: number;
   ticket_number: string;
   subject: string;
@@ -101,6 +102,7 @@ type TicketCard = TicketActionSnapshot & {
   updated_at: string;
   created_at: string;
   resolved_at?: string;
+  archived_at?: string | null;
   support_follow_up_flag: boolean;
   sla_resolution_target_minutes?: number;
   sla_actual_business_minutes?: number;
@@ -539,8 +541,9 @@ function StandardSupportWorkspace() {
         }>("/notification-preferences/me")
       ).data,
   });
+  const preferencesKey = ["support-assistant-preferences", user?.id];
   const preferences = useQuery({
-    queryKey: ["support-assistant-preferences"],
+    queryKey: preferencesKey,
     queryFn: async () =>
       (
         await api.get<AssistantPreferences>(
@@ -558,7 +561,7 @@ function StandardSupportWorkspace() {
         )
       ).data,
     onSuccess: (data) =>
-      queryClient.setQueryData(["support-assistant-preferences"], data),
+      queryClient.setQueryData(preferencesKey, data),
     onError: () => setActionError(t("supportWorkspace.preferenceFailed")),
   });
   const assistantSettings = useQuery({
@@ -989,6 +992,67 @@ function StandardSupportWorkspace() {
     },
     onError: () => setActionError(t("supportWorkspace.actionFailed")),
   });
+  const [resolutionDialog, setResolutionDialog] = useState<{ ticket: TicketCard; editing: boolean } | null>(null);
+  const canEditResolution = (ticket: TicketCard, status?: string) =>
+    Boolean(user?.id) &&
+    hasPermission("ticket.resolution.edit") &&
+    ticket.assigned_user_id === user?.id &&
+    !ticket.archived_at &&
+    !ticketActionBlocked(ticket) &&
+    ["RESOLVED", "CLIENT_CONFIRMATION", "CLOSED"].includes(status ?? "");
+  const openResolutionEditor = (ticket: TicketCard) => {
+    setMenu(null);
+    setResolutionDialog({ ticket, editing: true });
+  };
+  const saveResolution = useMutation({
+    mutationFn: async ({ ticket, details, editing = false }: { ticket: TicketCard; details?: TicketResolutionFields; editing?: boolean }) => {
+      if (!details && (
+        (ticket.resolution_summary?.trim().length ?? 0) < 5 ||
+        (!ticket.root_cause_ids?.length && (ticket.root_cause_summary?.trim().length ?? 0) < 5)
+      )) {
+        setResolutionDialog({ ticket, editing: false });
+        return;
+      }
+      const resolution = details ?? ticket;
+      const payload = {
+        version: ticket.version,
+        resolution_summary: resolution.resolution_summary?.trim(),
+        root_cause_summary: (resolution.root_cause_summary?.trim().length ?? 0) >= 5
+          ? resolution.root_cause_summary?.trim()
+          : undefined,
+        root_cause_ids: resolution.root_cause_ids,
+        resolution_service_ids: resolution.resolution_service_ids,
+        resolution_outcome_id: resolution.resolution_outcome_id,
+        permanent_fix_status: resolution.permanent_fix_status,
+        permanent_fix_summary: (resolution.permanent_fix_summary?.trim().length ?? 0) >= 5
+          ? resolution.permanent_fix_summary?.trim()
+          : undefined,
+      };
+      return editing
+        ? api.patch<TicketCard>(`/tickets/${ticket.id}/resolution`, payload)
+        : api.post<TicketCard>(`/tickets/${ticket.id}/transition`, { ...payload, to_status_code: "CLOSED" });
+    },
+    onSuccess: (response, { ticket }) => {
+      if (!response) return;
+      setResolutionDialog(null);
+      setSelectedTicket((current) =>
+        current?.id === ticket.id ? { ...current, ...response.data } : current,
+      );
+      return refresh();
+    },
+    onError: (error, { ticket, details }) => {
+      const code = (error as { response?: { data?: { error?: { code?: string } } } })?.response?.data?.error?.code;
+      if (!details && code && [
+        "RESOLUTION_REQUIRED", "ROOT_CAUSE_REQUIRED", "RESOLUTION_SERVICE_REQUIRED",
+        "INVALID_ROOT_CAUSE", "INVALID_RESOLUTION_SERVICE", "RESOLUTION_OUTCOME_REQUIRED",
+        "INVALID_RESOLUTION_OUTCOME", "PERMANENT_FIX_REQUIRED", "PERMANENT_FIX_STATUS_REQUIRED",
+      ].includes(code)) {
+        setResolutionDialog({ ticket, editing: false });
+      } else if (!details) {
+        setActionError(apiErrorMessage(error, t("supportWorkspace.actionFailed")));
+      }
+    },
+  });
   const followUpAction = useMutation({
     mutationFn: async (ticket: TicketCard) =>
       api.put(`/tickets/${ticket.id}/support-follow-up`, {
@@ -1145,19 +1209,26 @@ function StandardSupportWorkspace() {
     requestedCustomTab && tabAccess[requestedCustomTab.source_module],
   );
   const defaultTabApplied = useRef(false);
+  const selectedTabManually = useRef(false);
+  const waitingForResolutionTab =
+    (requestedModule === "missing-resolution" || defaultBuiltInTab === "missing-resolution") &&
+    hasPermission("support_assistant.mine.view") &&
+    resolutionWorkflowSettings.isPending;
   useEffect(() => {
-    if (defaultTabApplied.current || !preferences.data) return;
+    if (defaultTabApplied.current || !preferences.data || waitingForResolutionTab) return;
     defaultTabApplied.current = true;
-    if (requestedCustomTab && requestedCustomAccessible) {
-      setActiveCustomTabId(requestedCustomTab.id);
-      setModule(requestedCustomTab.source_module);
-    } else if (requestedModule && requestedModuleAccessible) {
-      setModule(requestedModule);
-    } else if (defaultCustomTab && canUseDefaultCustomTab) {
-      setActiveCustomTabId(defaultCustomTab.id);
-      setModule(defaultCustomTab.source_module);
-    } else if (defaultBuiltInTab && canUseDefaultTab)
-      setModule(defaultBuiltInTab);
+    if (!selectedTabManually.current) {
+      if (requestedCustomTab && requestedCustomAccessible) {
+        setActiveCustomTabId(requestedCustomTab.id);
+        setModule(requestedCustomTab.source_module);
+      } else if (requestedModule && requestedModuleAccessible) {
+        setModule(requestedModule);
+      } else if (defaultCustomTab && canUseDefaultCustomTab) {
+        setActiveCustomTabId(defaultCustomTab.id);
+        setModule(defaultCustomTab.source_module);
+      } else if (defaultBuiltInTab && canUseDefaultTab)
+        setModule(defaultBuiltInTab);
+    }
     setCompact(workspaceState.compact);
     setWorkspaceWidth(workspaceState.width);
   }, [
@@ -1170,6 +1241,7 @@ function StandardSupportWorkspace() {
     requestedCustomTab,
     requestedModule,
     requestedModuleAccessible,
+    waitingForResolutionTab,
     workspaceState.compact,
     workspaceState.width,
   ]);
@@ -1674,12 +1746,27 @@ function StandardSupportWorkspace() {
           </MenuItem>
         ))}
       </Menu>
+      {resolutionDialog && (
+        <SupportTicketResolutionDialog
+          key={resolutionDialog.ticket.id}
+          ticket={resolutionDialog.ticket}
+          editing={resolutionDialog.editing}
+          pending={saveResolution.isPending}
+          error={saveResolution.error ? apiErrorMessage(saveResolution.error) : undefined}
+          onCancel={() => {
+            saveResolution.reset();
+            setResolutionDialog(null);
+          }}
+          onSubmit={(details) => saveResolution.mutate({ ...resolutionDialog, details })}
+        />
+      )}
       <Menu
         anchorEl={defaultTabMenu?.anchor}
         open={Boolean(defaultTabMenu)}
         onClose={() => setDefaultTabMenu(null)}
       >
         <MenuItem
+          disabled={!preferences.data || savePreferences.isPending}
           onClick={() => defaultTabMenu && setDefaultTab(defaultTabMenu.tab)}
         >
           {t("supportWorkspace.setDefaultTab", {
@@ -1694,6 +1781,7 @@ function StandardSupportWorkspace() {
         onClose={() => setPersonalTabMenu(null)}
       >
         <MenuItem
+          disabled={!preferences.data || savePreferences.isPending}
           onClick={() =>
             personalTabMenu && setDefaultTab(`custom:${personalTabMenu.tab.id}`)
           }
@@ -2347,6 +2435,7 @@ function StandardSupportWorkspace() {
         <Tabs
           value={activeCustomTab ? `custom:${activeCustomTab.id}` : module}
           onChange={(_, value: string) => {
+            selectedTabManually.current = true;
             if (value.startsWith("custom:")) {
               const custom = customTabs.find(
                 (tab) => `custom:${tab.id}` === value,
@@ -2536,7 +2625,17 @@ function StandardSupportWorkspace() {
             />
           )}
           {tabAccess.ops && (
-            <Tab value="ops" icon={<Work />} iconPosition="start" label="Ops" />
+            <Tab
+              value="ops"
+              icon={<Work />}
+              iconPosition="start"
+              label="Ops"
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setDefaultTabMenu({ anchor: event.currentTarget, tab: "ops" });
+              }}
+              onKeyDown={(event) => openDefaultTabMenuFromKeyboard(event, "ops")}
+            />
           )}
           {customTabs
             .filter((tab) => tabAccess[tab.source_module])
@@ -3161,13 +3260,22 @@ function StandardSupportWorkspace() {
                       {t("supportWorkspace.resolve")}
                     </Button>
                   )}
-                  {mineCard && awaitingClosure && canChangeStatus && (
+                  {mineCard && canEditResolution(ticket, statusCode) && (
+                    <Button size="small" disabled={saveResolution.isPending} onClick={() => openResolutionEditor(ticket)}>
+                      {t("supportWorkspace.editResolution")}
+                    </Button>
+                  )}
+                  {mineCard && awaitingClosure && canChangeStatus && hasPermission("ticket.close") && (
                     <Button
                       size="small"
                       variant="contained"
                       color="success"
                       startIcon={<CheckCircle />}
-                      onClick={() => openAction(ticket, "close")}
+                      disabled={saveResolution.isPending || ticketActionBlocked(ticket)}
+                      onClick={() => {
+                        setActionError("");
+                        saveResolution.mutate({ ticket });
+                      }}
                     >
                       {t("supportWorkspace.closeTicket")}
                     </Button>
@@ -3581,6 +3689,11 @@ function StandardSupportWorkspace() {
         >
           Common actions
         </ListSubheader>
+        {menu && canEditResolution(menu.ticket, menuStatusCode) && (
+          <MenuItem disabled={saveResolution.isPending} onClick={() => openResolutionEditor(menu.ticket)}>
+            {t("supportWorkspace.editResolution")}
+          </MenuItem>
+        )}
         {menu && workflowAction && (
           <MenuItem disabled={ticketActionBlocked(menu.ticket) || !canChangeTicketStatus(menu.ticket, user?.id, hasPermission)} onClick={() => openAction(menu.ticket, workflowAction)}>
             {t("ticketsList.workflowMenu")}

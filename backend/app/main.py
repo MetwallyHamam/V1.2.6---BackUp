@@ -23,6 +23,7 @@ from app.modules.audit.routes import router as audit_router
 from app.modules.client_portal.routes import router as client_portal_router
 from app.modules.clients.routes import catalog_router
 from app.modules.clients.routes import router as clients_router
+from app.modules.clients.workspace import router as client_workspace_router
 from app.modules.complaints.routes import public_router as complaint_public_router
 from app.modules.complaints.routes import router as complaints_router
 from app.modules.configuration.feature_routes import router as feature_policy_router
@@ -384,6 +385,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(permissions_router, prefix="/api/v1")
     app.include_router(access_requests_router, prefix="/api/v1")
     app.include_router(clients_router, prefix="/api/v1")
+    app.include_router(client_workspace_router, prefix="/api/v1")
     app.include_router(catalog_router, prefix="/api/v1")
     app.include_router(customer_structure_router, prefix="/api/v1")
     app.include_router(tickets_router, prefix="/api/v1")

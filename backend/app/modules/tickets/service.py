@@ -84,6 +84,8 @@ from app.modules.tickets.schemas import (
     TicketCreate,
     TicketFilterGroup,
     TicketFilterRule,
+    TicketResolutionEdit,
+    TicketResolutionInput,
     TicketTransition,
 )
 from app.modules.tickets.work_sessions import (
@@ -1985,6 +1987,175 @@ def refresh_pending_contract_entitlement(db: Session, ticket: Ticket, actor: Use
     )
 
 
+def apply_resolution_services(
+    db: Session, ticket: Ticket, actor: User, data: TicketResolutionInput, *,
+    is_change_request: bool, require_services: bool, fallback_service_id: int | None = None,
+    use_default_service: bool = True,
+) -> None:
+    provided_service_ids = (
+        [] if is_change_request else list(dict.fromkeys(data.resolution_service_ids))
+    )
+    if not is_change_request and not provided_service_ids and fallback_service_id is not None:
+        provided_service_ids = [fallback_service_id]
+    if not is_change_request and not provided_service_ids and use_default_service:
+        default_resolution_service_id = db.scalar(
+            select(ServiceCatalogItem.id).where(
+                ServiceCatalogItem.is_active.in_([True]),
+                ServiceCatalogItem.is_default_resolution_service.in_([True]),
+            )
+        )
+        if default_resolution_service_id is not None:
+            provided_service_ids = [default_resolution_service_id]
+    if (
+        not is_change_request
+        and require_services
+        and not provided_service_ids
+    ):
+        raise ConflictError(
+            "RESOLUTION_SERVICE_REQUIRED",
+            "Select at least one service provided before completing the resolution.",
+        )
+    provided_services = (
+        list(
+            db.scalars(
+                select(ServiceCatalogItem).where(
+                    ServiceCatalogItem.id.in_(provided_service_ids),
+                    ServiceCatalogItem.is_active.in_([True]),
+                )
+            )
+        )
+        if provided_service_ids
+        else []
+    )
+    if len(provided_services) != len(provided_service_ids):
+        raise ConflictError(
+            "INVALID_RESOLUTION_SERVICE",
+            "One or more selected resolution services are unavailable.",
+        )
+    previous_resolution_service_ids = ticket.resolution_service_ids
+    if previous_resolution_service_ids != provided_service_ids:
+        existing_links = {link.service_id: link for link in ticket.resolution_service_links}
+        ticket.resolution_service_links = [
+            existing_links.get(service_id)
+            or TicketResolutionService(service_id=service_id, created_by_user_id=actor.id)
+            for service_id in provided_service_ids
+        ]
+        db.add(
+            AuditLog(
+                actor_user_id=actor.id,
+                entity_type="Ticket",
+                entity_id=str(ticket.id),
+                action="ticket.resolution_services.changed",
+                old_values_json=json.dumps(
+                    {"resolution_service_ids": previous_resolution_service_ids}
+                ),
+                new_values_json=json.dumps({"resolution_service_ids": provided_service_ids}),
+            )
+        )
+
+
+def apply_resolution_details(
+    db: Session, ticket: Ticket, actor: User, data: TicketResolutionInput, *, is_change_request: bool,
+) -> list[RootCause]:
+    causes = (
+        list(db.scalars(select(RootCause).where(RootCause.id.in_(data.root_cause_ids))))
+        if data.root_cause_ids and not is_change_request
+        else []
+    )
+    if len(causes) != len(set(data.root_cause_ids)) or any(
+        not item.is_active for item in causes
+    ):
+        raise ConflictError(
+            "INVALID_ROOT_CAUSE", "One or more selected root causes are unavailable."
+        )
+    ticket.resolution_summary = data.resolution_summary
+    ticket.root_cause_summary = data.root_cause_summary or ", ".join(
+        sorted(item.name for item in causes)
+    )
+    existing_links = {link.root_cause_id: link for link in ticket.root_cause_links}
+    ticket.root_cause_links = [
+        existing_links.get(item.id)
+        or TicketRootCause(root_cause_id=item.id, created_by_user_id=actor.id)
+        for item in causes
+    ]
+    requires_outcome = any(item.requires_resolution_outcome for item in causes)
+    requires_permanent_fix = any(item.requires_permanent_fix for item in causes)
+    if requires_outcome and data.resolution_outcome_id is None:
+        raise ConflictError(
+            "RESOLUTION_OUTCOME_REQUIRED",
+            "The selected root cause requires a resolution outcome.",
+        )
+    if requires_permanent_fix and (
+        not data.permanent_fix_status or not data.permanent_fix_summary
+    ):
+        raise ConflictError(
+            "PERMANENT_FIX_REQUIRED",
+            "The selected root cause requires permanent-fix status and evidence or plan.",
+        )
+    if data.resolution_outcome_id is not None:
+        outcome = db.get(ResolutionOutcome, data.resolution_outcome_id)
+        if not outcome or not outcome.is_active:
+            raise ConflictError(
+                "INVALID_RESOLUTION_OUTCOME", "The selected resolution outcome is unavailable."
+            )
+        if outcome.requires_permanent_fix and not data.permanent_fix_status:
+            raise ConflictError(
+                "PERMANENT_FIX_STATUS_REQUIRED", "This outcome requires a permanent-fix status."
+            )
+        ticket.resolution_outcome_id = outcome.id
+    ticket.permanent_fix_summary = data.permanent_fix_summary
+    ticket.permanent_fix_status = data.permanent_fix_status
+    return causes
+
+
+def edit_ticket_resolution(db: Session, ticket: Ticket, actor: User, data: TicketResolutionEdit) -> Ticket:
+    ensure_ticket_access(db, actor, ticket)
+    lock_ticket_work(db, ticket.id)
+    db.refresh(ticket)
+    ensure_ticket_access(db, actor, ticket)
+    permissions = set(effective_permissions(db, actor).permissions)
+    if "ticket.resolution.edit" not in permissions or ticket.assigned_user_id != actor.id:
+        raise AuthorizationError("Editing the resolution requires the Edit resolution permission and assignment to this ticket.")
+    ensure_ticket_not_rejected(db, ticket)
+    if ticket.archived_at or ticket.entitlement_status == "PENDING_APPROVAL" or ticket.status.code not in {
+        "RESOLVED", "CLIENT_CONFIRMATION", "CLOSED",
+    }:
+        raise ConflictError("TICKET_RESOLUTION_NOT_EDITABLE", "The resolution cannot be edited in this ticket state.")
+    if ticket.version != data.version:
+        raise ConflictError("CONCURRENT_UPDATE", "The ticket was updated by another user.")
+
+    ticket_type = db.get(TicketType, ticket.ticket_type_id)
+    is_change_request = bool(ticket_type and ticket_type.code == "CHANGE_REQUEST")
+    if not data.resolution_summary.strip() or (
+        not is_change_request and not (data.root_cause_ids or (data.root_cause_summary or "").strip())
+    ):
+        raise ConflictError("RESOLUTION_DETAILS_REQUIRED", "Enter a resolution and root cause before saving.")
+
+    fields = set(TicketResolutionInput.model_fields) - {"version"}
+    old_values = {field: getattr(ticket, field) for field in fields}
+    apply_resolution_services(
+        db, ticket, actor, data, is_change_request=is_change_request,
+        require_services=resolution_details_required_on_close(db), use_default_service=False,
+    )
+    apply_resolution_details(db, ticket, actor, data, is_change_request=is_change_request)
+    ticket.resolution_outcome_id = data.resolution_outcome_id
+    ticket.version += 1
+    ticket.last_activity_at = server_now()
+    db.add(
+        AuditLog(
+            actor_user_id=actor.id,
+            entity_type="Ticket",
+            entity_id=str(ticket.id),
+            action="ticket.resolution.edited",
+            old_values_json=json.dumps(old_values, sort_keys=True),
+            new_values_json=json.dumps({field: getattr(ticket, field) for field in fields}, sort_keys=True),
+        )
+    )
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+
+
 def transition_ticket(
     db: Session,
     ticket: Ticket,
@@ -2031,65 +2202,11 @@ def transition_ticket(
     validate_linked_ticket_transition(db, ticket, effective_target_code, source=source)
     validate_change_request_ticket_transition(db, ticket, effective_target_code)
     if target.code in {"RESOLVED", "CLOSED"}:
-        default_resolution_service_id = db.scalar(
-            select(ServiceCatalogItem.id).where(
-                ServiceCatalogItem.is_active.in_([True]),
-                ServiceCatalogItem.is_default_resolution_service.in_([True]),
-            )
+        apply_resolution_services(
+            db, ticket, actor, data, is_change_request=is_change_request,
+            require_services=require_details_on_close and (target.code == "CLOSED" or data.close_after_resolve),
+            fallback_service_id=data.service_id,
         )
-        provided_service_ids = (
-            [] if is_change_request else list(dict.fromkeys(data.resolution_service_ids))
-        )
-        if not is_change_request and not provided_service_ids and data.service_id is not None:
-            provided_service_ids = [data.service_id]
-        if not is_change_request and not provided_service_ids and default_resolution_service_id is not None:
-            provided_service_ids = [default_resolution_service_id]
-        if (
-            not is_change_request
-            and
-            require_details_on_close
-            and (target.code == "CLOSED" or data.close_after_resolve)
-            and not provided_service_ids
-        ):
-            raise ConflictError(
-                "RESOLUTION_SERVICE_REQUIRED",
-                "Select at least one service provided before completing the resolution.",
-            )
-        provided_services = (
-            list(
-                db.scalars(
-                    select(ServiceCatalogItem).where(
-                        ServiceCatalogItem.id.in_(provided_service_ids),
-                        ServiceCatalogItem.is_active.in_([True]),
-                    )
-                )
-            )
-            if provided_service_ids
-            else []
-        )
-        if len(provided_services) != len(provided_service_ids):
-            raise ConflictError(
-                "INVALID_RESOLUTION_SERVICE",
-                "One or more selected resolution services are unavailable.",
-            )
-        previous_resolution_service_ids = ticket.resolution_service_ids
-        ticket.resolution_service_links = [
-            TicketResolutionService(service_id=service_id, created_by_user_id=actor.id)
-            for service_id in provided_service_ids
-        ]
-        if previous_resolution_service_ids != provided_service_ids:
-            db.add(
-                AuditLog(
-                    actor_user_id=actor.id,
-                    entity_type="Ticket",
-                    entity_id=str(ticket.id),
-                    action="ticket.resolution_services.changed",
-                    old_values_json=json.dumps(
-                        {"resolution_service_ids": previous_resolution_service_ids}
-                    ),
-                    new_values_json=json.dumps({"resolution_service_ids": provided_service_ids}),
-                )
-            )
         blockers = resolution_readiness_blockers(db, ticket)
         if blockers:
             if not data.readiness_override_reason:
@@ -2187,52 +2304,21 @@ def transition_ticket(
         ticket.pending_reason = None
         ticket.pending_owner_user_id = None
         ticket.pending_follow_up_at = None
-    if target.code == "RESOLVED" or (target.code == "CLOSED" and require_details_on_close):
-        causes = (
-            list(db.scalars(select(RootCause).where(RootCause.id.in_(data.root_cause_ids))))
-            if data.root_cause_ids and not is_change_request
-            else []
-        )
-        if len(causes) != len(set(data.root_cause_ids)) or any(
-            not item.is_active for item in causes
-        ):
-            raise ConflictError(
-                "INVALID_ROOT_CAUSE", "One or more selected root causes are unavailable."
-            )
-        ticket.resolution_summary = data.resolution_summary
-        ticket.root_cause_summary = data.root_cause_summary or ", ".join(
-            sorted(item.name for item in causes)
-        )
-        ticket.root_cause_links = [
-            TicketRootCause(root_cause_id=item.id, created_by_user_id=actor.id) for item in causes
-        ]
-        requires_outcome = any(item.requires_resolution_outcome for item in causes)
-        requires_permanent_fix = any(item.requires_permanent_fix for item in causes)
-        if requires_outcome and data.resolution_outcome_id is None:
-            raise ConflictError(
-                "RESOLUTION_OUTCOME_REQUIRED",
-                "The selected root cause requires a resolution outcome.",
-            )
-        if requires_permanent_fix and (
-            not data.permanent_fix_status or not data.permanent_fix_summary
-        ):
-            raise ConflictError(
-                "PERMANENT_FIX_REQUIRED",
-                "The selected root cause requires permanent-fix status and evidence or plan.",
-            )
-        if data.resolution_outcome_id is not None:
-            outcome = db.get(ResolutionOutcome, data.resolution_outcome_id)
-            if not outcome or not outcome.is_active:
-                raise ConflictError(
-                    "INVALID_RESOLUTION_OUTCOME", "The selected resolution outcome is unavailable."
+    if target.code == "RESOLVED" or (
+        target.code == "CLOSED"
+        and (
+            require_details_on_close
+            or (
+                data.resolution_summary
+                and (is_change_request or data.root_cause_ids or data.root_cause_summary)
+                and (
+                    not ticket.resolution_summary
+                    or (not is_change_request and not (ticket.root_cause_ids or ticket.root_cause_summary))
                 )
-            if outcome.requires_permanent_fix and not data.permanent_fix_status:
-                raise ConflictError(
-                    "PERMANENT_FIX_STATUS_REQUIRED", "This outcome requires a permanent-fix status."
-                )
-            ticket.resolution_outcome_id = outcome.id
-        ticket.permanent_fix_summary = data.permanent_fix_summary
-        ticket.permanent_fix_status = data.permanent_fix_status
+            )
+        )
+    ):
+        causes = apply_resolution_details(db, ticket, actor, data, is_change_request=is_change_request)
         if target.code == "RESOLVED":
             ticket.resolved_at = now
         from app.modules.knowledge_base.models import (

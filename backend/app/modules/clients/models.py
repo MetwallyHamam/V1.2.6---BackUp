@@ -658,3 +658,48 @@ class SupportTeamMember(Base):
     )
     user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"), primary_key=True)
     team: Mapped[SupportTeam] = relationship(back_populates="member_links")
+
+class ClientWorkPlanItem(Base):
+    __tablename__ = "client_work_plan_items"
+    __table_args__ = (Index("ix_client_work_plan_client", "client_id", "archived_at", "position"),)
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
+    title: Mapped[str] = mapped_column(Unicode(250))
+    section: Mapped[str] = mapped_column(Unicode(120))
+    details: Mapped[str] = mapped_column(UnicodeText)
+    next_step: Mapped[str] = mapped_column(Unicode(500))
+    owner: Mapped[str] = mapped_column(Unicode(150))
+    status: Mapped[str] = mapped_column(String(30))
+    target_date: Mapped[date | None] = mapped_column(Date)
+    published: Mapped[bool] = mapped_column(Boolean)
+    agenda: Mapped[bool] = mapped_column(Boolean)
+    position: Mapped[int] = mapped_column(Integer)
+    linked_ticket_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("tickets.id", ondelete="SET NULL"))
+    version: Mapped[int] = mapped_column(Integer)
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ClientOverviewShare(Base):
+    __tablename__ = "client_overview_shares"
+    __table_args__ = (Index("ix_client_overview_shares_client", "client_id", "created_at"),)
+
+    id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
+    client_id: Mapped[int] = mapped_column(IdType, ForeignKey("clients.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    label: Mapped[str] = mapped_column(Unicode(150))
+    period: Mapped[str] = mapped_column(String(15))
+    date_from: Mapped[date | None] = mapped_column(Date)
+    date_to: Mapped[date | None] = mapped_column(Date)
+    ticket_ids_json: Mapped[str] = mapped_column(Text)
+    snapshot_json: Mapped[str | None] = mapped_column(UnicodeText)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ClientMeetingAgendaItem(Base):
+    __tablename__ = "client_meeting_agenda_items"
+
+    meeting_id: Mapped[int] = mapped_column(IdType, ForeignKey("internal_operations.id", ondelete="CASCADE"), primary_key=True)
+    item_id: Mapped[int] = mapped_column(IdType, ForeignKey("client_work_plan_items.id"), primary_key=True)

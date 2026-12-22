@@ -1,3 +1,15 @@
+export function ticketPendingResponsibility(status: string): "CUSTOMER" | "MILLENSYS" | null {
+  switch (status) {
+    case "PENDING_CLIENT":
+      return "CUSTOMER";
+    case "PENDING_INTERNAL":
+    case "PENDING_VENDOR":
+      return "MILLENSYS";
+    default:
+      return null;
+  }
+}
+
 export type TicketActionSnapshot = {
   escalation_parent_ticket_id?: number | null;
   entitlement_status?: string | null;

@@ -695,6 +695,7 @@ export function DashboardPage({
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const [agent, setAgent] = useState("ALL");
+  const [agentPage, setAgentPage] = useState<{ scope: string; cursors: number[] }>({ scope: "", cursors: [] });
   const [product, setProduct] = useState("ALL");
   const [dashboardFilters, setDashboardFilters] = useState<
     Record<string, string>
@@ -756,6 +757,24 @@ export function DashboardPage({
     enabled:
       periodMode !== "CUSTOM" ||
       Boolean(dateFrom && dateTo && dateFrom <= dateTo),
+  });
+  const agentReportScope = JSON.stringify([user?.id, user?.default_dashboard_scope, periodParams, dashboardFilters, agent]);
+  const agentCursors = agentPage.scope === agentReportScope ? agentPage.cursors : [];
+  const agentCursor = agentCursors.at(-1);
+  const agentReport = useQuery({
+    queryKey: ["dashboard-support-agent-kpis", agentReportScope, agentCursor],
+    queryFn: async () => (await api.get<{ items: AgentKpi[]; next_cursor: number | null }>("/dashboards/agent-kpis", {
+      timeout: DASHBOARD_ANALYSIS_TIMEOUT_MS,
+      params: {
+        ...periodParams,
+        ...dashboardFilters,
+        dashboard_scope: user?.default_dashboard_scope,
+        agent_id: agent === "ALL" ? undefined : Number(agent),
+        cursor: agentCursor,
+      },
+    })).data,
+    enabled: dashboardSection === "DETAILS" && hasPermission("dashboard.manager") && query.isSuccess,
+    staleTime: 120_000,
   });
   const topAgentsPeriod = currentMonthToDate();
   const periodEnd = (year: number, monthIndex: number) => {
@@ -856,15 +875,14 @@ export function DashboardPage({
   );
   useEffect(() => {
     const section = params.get("report");
-    if (section)
-      window.setTimeout(
-        () =>
-          document
-            .getElementById(`${section}-report`)
-            ?.scrollIntoView({ behavior: "smooth", block: "start" }),
-        50,
-      );
-  }, [params]);
+    if (section === "agents") setDashboardSection("DETAILS");
+    if (!section || !query.isSuccess) return;
+    const timer = window.setTimeout(
+      () => document.getElementById(`${section}-report`)?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      50,
+    );
+    return () => window.clearTimeout(timer);
+  }, [params, query.isSuccess]);
   useEffect(() => {
     const winner = topSupportAgents[0];
     if (!winner || winner.user_id !== user?.id || winner.resolved <= 0) return;
@@ -878,7 +896,7 @@ export function DashboardPage({
   const agentRows = useMemo(
     () =>
       (query.data?.agent_kpis ?? []).filter(
-        (row) => agent === "ALL" || row.agent === agent,
+        (row) => agent === "ALL" || String(row.user_id) === agent,
       ),
     [agent, query.data],
   );
@@ -905,7 +923,11 @@ export function DashboardPage({
     setExportingHr(true);
     try {
       const response = await api.get<Blob>("/reports/agent-kpis.xlsx", {
-        params: periodParams,
+        params: {
+          ...periodParams,
+          support_only: true,
+          agent_id: agent === "ALL" ? undefined : Number(agent),
+        },
         responseType: "blob",
       });
       const url = URL.createObjectURL(response.data);
@@ -2099,7 +2121,7 @@ export function DashboardPage({
                   {t("employeeDashboard.agentKpiReport")}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {t("employeeDashboard.agentKpiHint")}
+                  {t("employeeDashboard.supportAgentKpiHint")}
                 </Typography>
               </Box>
               <FormControl size="small" sx={{ minWidth: 130 }}>
@@ -2214,11 +2236,13 @@ export function DashboardPage({
                   <MenuItem value="ALL">
                     {t("employeeDashboard.allAgents")}
                   </MenuItem>
-                  {(data.agent_kpis ?? []).map((row) => (
-                    <MenuItem key={row.agent} value={row.agent}>
-                      {row.agent}
-                    </MenuItem>
-                  ))}
+                  {(data.agent_kpis ?? [])
+                    .filter((row) => row.user_id != null && row.department?.trim().toLowerCase() === "support")
+                    .map((row) => (
+                      <MenuItem key={row.user_id} value={String(row.user_id)}>
+                        {row.agent}
+                      </MenuItem>
+                    ))}
                 </Select>
               </FormControl>
               {hasPermission("report.export") && (
@@ -2233,6 +2257,20 @@ export function DashboardPage({
                 {t("employeeDashboard.logActivity")}
               </Button>
             </Stack>
+            {agentReport.isError && (
+              <Alert severity="error" action={
+                <Button color="inherit" onClick={() => {
+                  setAgentPage({ scope: agentReportScope, cursors: [] });
+                  if (!agentCursor) void agentReport.refetch();
+                }}>{t("employeeDashboard.firstAgentPage")}</Button>
+              }>
+                {t("employeeDashboard.agentPageFailed")}
+              </Alert>
+            )}
+            {agentReport.isPending && <LinearProgress />}
+            {agentReport.isSuccess && !agentReport.data.items.length && (
+              <Typography color="text.secondary">{t("employeeDashboard.noSupportAgents")}</Typography>
+            )}
             <TableContainer>
               <Table size="small" sx={{ minWidth: 1500 }}>
                 <TableHead>
@@ -2277,8 +2315,8 @@ export function DashboardPage({
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {agentRows.map((row) => (
-                    <TableRow hover key={row.agent}>
+                  {(agentReport.data?.items ?? []).map((row) => (
+                    <TableRow hover key={row.user_id}>
                       <TableCell>
                         <Typography fontWeight={700}>{row.agent}</Typography>
                       </TableCell>
@@ -2339,6 +2377,25 @@ export function DashboardPage({
                 </TableBody>
               </Table>
             </TableContainer>
+            {(agentCursors.length > 0 || agentReport.data?.next_cursor != null) && (
+              <Stack direction="row" justifyContent="flex-end" alignItems="center" gap={1} mt={2}>
+                <Button
+                  disabled={!agentCursors.length || agentReport.isFetching}
+                  onClick={() => setAgentPage({ scope: agentReportScope, cursors: agentCursors.slice(0, -1) })}
+                >
+                  {t("employeeDashboard.previousAgents")}
+                </Button>
+                <Button
+                  disabled={agentReport.data?.next_cursor == null || agentReport.isFetching}
+                  onClick={() => {
+                    const next = agentReport.data?.next_cursor;
+                    if (next != null) setAgentPage({ scope: agentReportScope, cursors: [...agentCursors, next] });
+                  }}
+                >
+                  {t("employeeDashboard.nextAgents")}
+                </Button>
+              </Stack>
+            )}
           </Paper>
           <Paper
             id="products-report"

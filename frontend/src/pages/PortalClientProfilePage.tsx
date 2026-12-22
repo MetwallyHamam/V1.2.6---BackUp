@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { api } from '../api/client'
 import { ClientLifecycleOverview, type ClientLifecycle } from '../components/ClientLifecycleOverview'
 import { ClientWorkingHours } from '../components/ClientWorkingHours'
+import { PortalClientWorkPlan } from './ClientWorkspace'
 
 type ClientSummary = { id:number; code:string; name:string }
 type Profile = {
@@ -27,6 +28,7 @@ export function PortalClientProfilePage() {
     {data&&<>
       {data.clients.length>1&&<FormControl sx={{maxWidth:420}}><InputLabel>Client</InputLabel><Select label="Client" value={clientId||data.client.id} onChange={event=>setClientId(Number(event.target.value))}>{data.clients.map(item=><MenuItem key={item.id} value={item.id}>{item.name} ({item.code})</MenuItem>)}</Select></FormControl>}
       <Paper variant="outlined" sx={{p:3}}><Stack direction={{xs:'column',md:'row'}} justifyContent="space-between" gap={2}><Box><Typography variant="h4">{data.client.name}</Typography><Typography color="text.secondary">{data.client.code}</Typography></Box><Stack direction="row" gap={1} flexWrap="wrap"><Chip color="success" label={data.client.status}/><Chip variant="outlined" label={data.client.contract_service_status.replaceAll('_',' ')}/></Stack></Stack><Grid container spacing={2} mt={1}><Grid size={{xs:12,md:6}}><Stack spacing={1}><Detail icon={<Email color="action"/>} value={data.client.email}/><Detail icon={<Phone color="action"/>} value={data.client.phone_number}/><Detail icon={<LocationOn color="action"/>} value={[data.client.address,data.client.zone,data.client.country].filter(Boolean).join(', ')}/></Stack></Grid><Grid size={{xs:12,md:6}}><Typography><b>Timezone:</b> {data.client.timezone}</Typography>{data.client.support_started_at&&<Typography><b>Support since:</b> {new Date(data.client.support_started_at).toLocaleDateString()}</Typography>}</Grid></Grid></Paper>
+      <PortalClientWorkPlan clientId={data.client.id} />
       <ClientLifecycleOverview lifecycle={data.lifecycle}/>
       <ClientWorkingHours key={data.client.id} clientId={data.client.id} portal />
       <Box><Typography variant="h5" mb={1}>Branches</Typography><Grid container spacing={2}>{data.branches.map(branch=><Grid key={branch.id} size={{xs:12,md:6}}><Paper variant="outlined" sx={{p:2,height:'100%'}}><Typography variant="h6"><Business sx={{verticalAlign:'middle',mr:1}}/>{branch.name}</Typography><Typography color="text.secondary" mb={1}>{branch.code}</Typography><Stack spacing={.75}><Detail icon={<Email fontSize="small"/>} value={branch.email}/><Detail icon={<Phone fontSize="small"/>} value={branch.phone_number}/><Detail icon={<LocationOn fontSize="small"/>} value={[branch.address,branch.zone,branch.country].filter(Boolean).join(', ')}/>{branch.support_hours&&<Typography variant="body2"><b>Support hours:</b> {branch.support_hours}</Typography>}</Stack></Paper></Grid>)}{!data.branches.length&&<Typography color="text.secondary">No active branches.</Typography>}</Grid></Box>

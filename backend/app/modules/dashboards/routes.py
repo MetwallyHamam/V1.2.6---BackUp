@@ -43,6 +43,7 @@ from app.modules.dashboards.schemas import (
     AgentActivityCreate,
     AgentActivityRead,
     AgentKpi,
+    AgentKpiPage,
     AvailableEmployee,
     DashboardAdminPreviewRead,
     DashboardAssignmentCreate,
@@ -2837,7 +2838,7 @@ def summary(
                 ),
             )
         )
-    agent_kpis.sort(key=lambda item: (-item.resolved, item.breached, item.agent))
+    agent_kpis.sort(key=lambda item: (-item.resolved, item.breached, item.agent, item.user_id or 0))
 
     product_groups: dict[tuple[str, str], list[Ticket]] = {}
     for item in tickets:
@@ -3114,6 +3115,35 @@ def summary(
         projects_by_status=project_status_counts,
         projects_by_client=project_client_counts,
     )
+
+
+def support_agent_kpis(rows: list[AgentKpi]) -> list[AgentKpi]:
+    return [row for row in rows if (row.department or "").strip().casefold() == "support"]
+
+
+@router.get("/dashboards/agent-kpis", response_model=AgentKpiPage)
+def agent_kpi_page(
+    limit: int = Query(default=15, ge=1, le=50),
+    cursor: int | None = Query(default=None, gt=0),
+    agent_id: int | None = Query(default=None, gt=0),
+    report: DashboardSummary = Depends(summary),
+) -> AgentKpiPage:
+    rows = [
+        row for row in support_agent_kpis(report.agent_kpis)
+        if row.user_id is not None and (agent_id is None or row.user_id == agent_id)
+    ]
+    start = 0
+    if cursor is not None:
+        for index, row in enumerate(rows):
+            if row.user_id == cursor:
+                start = index + 1
+                break
+        else:
+            raise ConflictError("INVALID_AGENT_KPI_CURSOR", "The agent list changed. Return to the first page.")
+
+    page = rows[start : start + limit]
+    next_cursor = page[-1].user_id if start + limit < len(rows) else None
+    return AgentKpiPage(items=page, next_cursor=next_cursor)
 
 
 @router.get("/agent-activities", response_model=list[AgentActivityRead])
