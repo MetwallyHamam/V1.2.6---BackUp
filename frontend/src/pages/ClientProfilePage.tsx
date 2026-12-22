@@ -422,85 +422,40 @@ export function ClientProfilePage() {
       "completed_checklists",
       "checklists_needing_attention",
     ];
-  return (
-    <Stack spacing={2}>
-      <Paper
-        sx={{
-          p: 3,
-          background: "linear-gradient(120deg,#123b5d,#1677a6)",
-          color: "white",
-        }}
-      >
-        <Stack
-          direction={{ xs: "column", md: "row" }}
-          gap={2}
-          alignItems={{ md: "center" }}
-        >
-          <Box
-            flex={1}
-            onClick={() => navigate(`/clients/${id}/edit`)}
-            sx={{ cursor: "pointer" }}
-          >
-            <Button color="inherit" startIcon={<ArrowBack />}>
-              {t("clientProfile.clientData")}
-            </Button>
-            <Typography variant="h3" fontWeight={900}>
-              {String(c.name)}
-            </Typography>
-            <Typography sx={{ opacity: 0.82 }}>
-              {String(c.code)} ·{" "}
-              {String(c.country ?? t("clientProfile.countryMissing"))} ·{" "}
-              {String(c.city ?? t("clientProfile.cityMissing"))}
-            </Typography>
-            {clientDetails.data && (
-              <Stack direction={{ xs: "column", sm: "row" }} columnGap={2}>
-                <Typography>{t("clients.organizationAccount", { defaultValue: "Account" })} · {customerStructure.account}</Typography>
-                <Typography>{t("clients.organization", { defaultValue: "Organization" })} · {customerStructure.organization}</Typography>
-              </Stack>
-            )}
-          </Box>
-          <TextField
-            size="small"
-            type="date"
-            label={t("clientTicketActivity.dateFrom")}
-            slotProps={{ inputLabel: { shrink: true } }}
-            value={draftFrom}
-            onChange={(event) => setDraftFrom(event.target.value)}
-            sx={{ bgcolor: "white", borderRadius: 1 }}
-          />
-          <TextField
-            size="small"
-            type="date"
-            label={t("clientTicketActivity.dateTo")}
-            slotProps={{ inputLabel: { shrink: true } }}
-            value={draftTo}
-            onChange={(event) => setDraftTo(event.target.value)}
-            sx={{ bgcolor: "white", borderRadius: 1 }}
-          />
-          <Button color="inherit" variant="outlined"
-            disabled={!draftFrom || !draftTo || draftFrom > draftTo || (draftFrom === from && draftTo === to)}
-            onClick={() => { setFrom(draftFrom); setTo(draftTo); }}>
-            {t("clientTicketActivity.applyDates")}
-          </Button>
-          {hasPermission("report.export") && (
-            <Button
-              color="inherit"
-              variant="outlined"
-              startIcon={<Download />}
-              onClick={exportWord}
-            >
-              {t("clientProfile.wordReport")}
-            </Button>
-          )}
-        </Stack>
-      </Paper>
-      {id && hasPermission("client.view") && <ClientWorkspace key={id} clientId={Number(id)} />}
-      <ClientLifecycleOverview lifecycle={p.lifecycle} />
+  const reportingFilters = (
+    <Stack direction={{ xs: "column", sm: "row" }} gap={1.5} flexWrap="wrap">
+      <TextField
+        size="small"
+        type="date"
+        label={t("clientTicketActivity.dateFrom")}
+        slotProps={{ inputLabel: { shrink: true } }}
+        value={draftFrom}
+        onChange={(event) => setDraftFrom(event.target.value)}
+      />
+      <TextField
+        size="small"
+        type="date"
+        label={t("clientTicketActivity.dateTo")}
+        slotProps={{ inputLabel: { shrink: true } }}
+        value={draftTo}
+        onChange={(event) => setDraftTo(event.target.value)}
+      />
+      <Button variant="outlined"
+        disabled={!draftFrom || !draftTo || draftFrom > draftTo || (draftFrom === from && draftTo === to)}
+        onClick={() => { setFrom(draftFrom); setTo(draftTo); }}>
+        {t("clientTicketActivity.applyDates")}
+      </Button>
+    </Stack>
+  );
+  const workingHours = (
+    <ClientWorkingHours key={id} clientId={Number(id)} dateFrom={from} dateTo={to} canRecord={hasPermission("client.manage")} />
+  );
+  const activity = (
+    <Stack gap={2}>
       <ClientTicketActivity key={id} clientId={Number(id)} from={from} to={to} canExport={hasPermission("report.export")} />
-      <ClientWorkingHours key={id} clientId={Number(id)} dateFrom={from} dateTo={to} canRecord={hasPermission("client.manage")} />
       <Typography component="h2" variant="h6" fontWeight={800}>Tickets and SLA performance</Typography>
       <Typography variant="body2" color="text.secondary">
-        {m.sla_evaluated ?? 0} eligible closed tickets contribute to the SLA figures for this date range. Working hours are reported separately above.
+        {m.sla_evaluated ?? 0} eligible closed tickets contribute to the SLA figures for this date range.
       </Typography>
       <Grid container spacing={2}>
         {cardKeys.map((key) => (
@@ -666,6 +621,75 @@ export function ClientProfilePage() {
           </Table>
         )}
       </Paper>
+    </Stack>
+  );
+
+  return (
+    <Stack spacing={2}>
+      <Paper
+        sx={{
+          p: 3,
+          background: "linear-gradient(120deg,#123b5d,#1677a6)",
+          color: "white",
+        }}
+      >
+        <Stack
+          direction={{ xs: "column", md: "row" }}
+          gap={2}
+          alignItems={{ md: "center" }}
+        >
+          <Box
+            flex={1}
+            onClick={() => navigate(`/clients/${id}/edit`)}
+            sx={{ cursor: "pointer" }}
+          >
+            <Button color="inherit" startIcon={<ArrowBack />}>
+              {t("clientProfile.clientData")}
+            </Button>
+            <Typography variant="h3" fontWeight={900}>
+              {String(c.name)}
+            </Typography>
+            <Typography sx={{ opacity: 0.82 }}>
+              {String(c.code)} ·{" "}
+              {String(c.country ?? t("clientProfile.countryMissing"))} ·{" "}
+              {String(c.city ?? t("clientProfile.cityMissing"))}
+            </Typography>
+            {clientDetails.data && (
+              <Stack direction={{ xs: "column", sm: "row" }} columnGap={2}>
+                <Typography>{t("clients.organizationAccount", { defaultValue: "Account" })} · {customerStructure.account}</Typography>
+                <Typography>{t("clients.organization", { defaultValue: "Organization" })} · {customerStructure.organization}</Typography>
+              </Stack>
+            )}
+          </Box>
+          {hasPermission("report.export") && (
+            <Button
+              color="inherit"
+              variant="outlined"
+              startIcon={<Download />}
+              onClick={exportWord}
+            >
+              {t("clientProfile.wordReport")}
+            </Button>
+          )}
+        </Stack>
+      </Paper>
+      {id && hasPermission("client.view") ? (
+        <ClientWorkspace
+          key={id}
+          clientId={Number(id)}
+          lifecycle={<ClientLifecycleOverview lifecycle={p.lifecycle} />}
+          activity={activity}
+          workingHours={workingHours}
+          reportingFilters={reportingFilters}
+        />
+      ) : (
+        <>
+          <ClientLifecycleOverview lifecycle={p.lifecycle} />
+          {reportingFilters}
+          {activity}
+          {workingHours}
+        </>
+      )}
     </Stack>
   );
 }

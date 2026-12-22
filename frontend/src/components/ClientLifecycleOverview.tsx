@@ -22,15 +22,21 @@ export function ClientLifecycleOverview({ lifecycle }: { lifecycle: ClientLifecy
   const title = definitions.find(([key]) => key === selected)?.[1];
   return <>
     <Stack spacing={1.5}>
-      <Typography variant="h5" fontWeight={900}>Service delivery lifecycle</Typography>
-      <Typography color="text.secondary">UAT, deployment, support incidents, controlled changes, and underlying problems for this client.</Typography>
-      <Grid container spacing={2}>
+      <Typography component="h3" variant="h6" fontWeight={800}>Service delivery lifecycle</Typography>
+      <Grid container columns={{ xs: 2, sm: 3, lg: 5 }} spacing={2}>
         {definitions.map(([key, label, icon]) => {
           const area = lifecycle[key];
-          return <Grid key={key} size={{ xs: 12, sm: 6, lg: key === "problems" ? 4 : 2 }}>
+          return <Grid key={key} size={1}>
             <Card variant="outlined" sx={{ height: "100%" }}>
               <CardActionArea sx={{ height: "100%" }} onClick={() => setSelected(key)}>
-                <CardContent>{icon}<Typography variant="h4" fontWeight={900}>{area.count}</Typography><Typography fontWeight={700}>{label}</Typography><Chip size="small" sx={{ mt: 1 }} color={area.active ? "warning" : "success"} label={`${area.active} active`} /></CardContent>
+                <CardContent>
+                  <Stack gap={1} alignItems="flex-start">
+                    {icon}
+                    <Typography fontWeight={700}>{label}</Typography>
+                    <Typography variant="h4" fontWeight={850}>{area.count}</Typography>
+                    <Chip size="small" color={area.active ? "warning" : "default"} label={`${area.active} active`} />
+                  </Stack>
+                </CardContent>
               </CardActionArea>
             </Card>
           </Grid>;
