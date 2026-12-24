@@ -62,3 +62,14 @@ supporthub_local_ai_python/.venv/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Excel files
+*.[xX][lL][sS][xX]
+*.[xX][lL][sS]
+*.[xX][lL][sS][mM]
+
+# CSV files
+*.[cC][sS][vV]
+
+# IIS and ASP.NET configuration files
+[wW][eE][bB].[cC][oO][nN][fF][iI][gG]
