@@ -23,6 +23,7 @@ import {
   FormControlLabel,
   Paper,
   Stack,
+  Switch,
   Tab,
   Table,
   TableBody,
@@ -71,6 +72,7 @@ type Contract = {
   calendar_id: number;
   sla_policy_id?: number;
   has_sla: boolean;
+  allow_after_hours_tickets: boolean;
   ticket_catalog_visibility: "CONTRACT_ONLY" | "ALL_WITH_COVERAGE_STATUS";
   require_product_on_ticket: boolean;
   require_module_on_ticket: boolean;
@@ -93,6 +95,108 @@ type Catalog = {
   product_id?: number;
   is_active?: boolean;
 };
+
+function ContractApprovalGroupField({ initialId, margin }: { initialId?: number; margin?: "normal" }) {
+  const { t } = useTranslation();
+  const { hasPermission } = useAuth();
+  const cache = useQueryClient();
+  const [selectedId, setSelectedId] = useState<number | "">(initialId ?? "");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [members, setMembers] = useState<Catalog[]>([]);
+  const groups = useQuery({
+    queryKey: ["contract-approval-group-options"],
+    queryFn: async () => (await api.get<Catalog[]>("/contracts/options/approval-groups")).data,
+  });
+  const memberOptions = useQuery({
+    queryKey: ["approval-group-member-options"],
+    queryFn: async () => (await api.get<Catalog[]>("/entitlement-approvals/groups/member-options")).data,
+    enabled: createOpen,
+  });
+  const createGroup = useMutation({
+    mutationFn: async (name: string) => (await api.post<Catalog>("/entitlement-approvals/groups", {
+      name,
+      member_user_ids: members.map(({ id }) => id),
+    })).data,
+    onSuccess: (group) => {
+      cache.setQueryData<Catalog[]>(["contract-approval-group-options"], (current = []) => [
+        ...current.filter(({ id }) => id !== group.id),
+        group,
+      ].sort((a, b) => a.name.localeCompare(b.name)));
+      void cache.invalidateQueries({ queryKey: ["entitlement-approval-groups"] });
+      setSelectedId(group.id);
+      setCreateOpen(false);
+    },
+  });
+
+  return (
+    <Stack spacing={0.5}>
+      <TextField
+        select
+        name="approval_group_id"
+        label={t("contractsPage.approvalGroup")}
+        value={selectedId}
+        onChange={(event) => setSelectedId(event.target.value === "" ? "" : Number(event.target.value))}
+        disabled={groups.isPending || groups.isError}
+        size="small"
+        fullWidth
+        margin={margin}
+        slotProps={{ select: { displayEmpty: true }, inputLabel: { shrink: true } }}
+        helperText={groups.isError
+          ? t("contractsPage.groupLoadFailed")
+          : groups.isSuccess && !groups.data.length ? t("contractsPage.noApprovalGroups") : undefined}
+      >
+        <MenuItem value="">{t("contractsPage.supportManagersDefault")}</MenuItem>
+        {selectedId !== "" && !groups.data?.some(({ id }) => id === selectedId) && (
+          <MenuItem value={selectedId} disabled>{t("contractsPage.unavailableApprovalGroup", { id: selectedId })}</MenuItem>
+        )}
+        {groups.data?.map((group) => <MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>)}
+      </TextField>
+      {hasPermission("entitlement_approval.manage") && (
+        <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => {
+          createGroup.reset();
+          setMembers([]);
+          setCreateOpen(true);
+        }}>
+          {t("contractsPage.createApprovalGroup")}
+        </Button>
+      )}
+      {createOpen && (
+        <Dialog open onClose={() => !createGroup.isPending && setCreateOpen(false)} fullWidth maxWidth="xs"
+          aria-labelledby="contract-create-approval-group">
+          <Box component="form" onSubmit={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            const name = String(new FormData(event.currentTarget).get("approval_group_name")).trim();
+            if (name.length >= 2 && members.length && !createGroup.isPending) createGroup.mutate(name);
+          }}>
+            <DialogTitle id="contract-create-approval-group">{t("contractsPage.createApprovalGroup")}</DialogTitle>
+            <DialogContent>
+              <Stack spacing={2} sx={{ pt: 1 }}>
+                <TextField name="approval_group_name" required label={t("contractsPage.approvalGroupName")}
+                  slotProps={{ htmlInput: { minLength: 2, maxLength: 150 } }} />
+                <Autocomplete multiple options={memberOptions.data ?? []} value={members}
+                  onChange={(_, value) => setMembers(value)}
+                  getOptionLabel={(member) => member.name}
+                  isOptionEqualToValue={(option, value) => option.id === value.id}
+                  loading={memberOptions.isPending}
+                  renderInput={(params) => <TextField {...params} label={t("contractsPage.approvalGroupMembers")}
+                    helperText={t("contractsPage.approvalGroupMembersHelp")} />} />
+                {memberOptions.isError && <Alert severity="error">{apiErrorMessage(memberOptions.error)}</Alert>}
+                {createGroup.isError && <Alert severity="error">{apiErrorMessage(createGroup.error)}</Alert>}
+              </Stack>
+            </DialogContent>
+            <DialogActions>
+              <Button disabled={createGroup.isPending} onClick={() => setCreateOpen(false)}>{t("common.actions.cancel")}</Button>
+              <Button type="submit" variant="contained" disabled={!members.length || createGroup.isPending}>
+                {t("contractsPage.createApprovalGroup")}
+              </Button>
+            </DialogActions>
+          </Box>
+        </Dialog>
+      )}
+    </Stack>
+  );
+}
 type Contact = {
   id: number;
   full_name: string;
@@ -316,12 +420,6 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
   const calendars = useQuery({
     queryKey: ["business-calendars"],
     queryFn: async () => (await api.get<Catalog[]>("/business-calendars")).data,
-  });
-  const approvalGroups = useQuery({
-    queryKey: ["contract-approval-group-options"],
-    queryFn: async () =>
-      (await api.get<Catalog[]>("/contracts/options/approval-groups")).data,
-    enabled: hasPermission("contract.manage") && (open || Boolean(selected)),
   });
   const contractTypes = useQuery({
     queryKey: ["contract-types"],
@@ -606,6 +704,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
       require_product_on_ticket: data.require_product_on_ticket === "on",
       require_module_on_ticket: data.require_module_on_ticket === "on",
       require_service_on_ticket: data.require_service_on_ticket === "on",
+      allow_after_hours_tickets: data.allow_after_hours_tickets === "on",
       coverage_validation_level: data.coverage_validation_level || "PRODUCT",
       expiry_grace_days: Number(data.expiry_grace_days || 0),
       approval_group_id: data.approval_group_id ? Number(data.approval_group_id) : null,
@@ -635,6 +734,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
       require_product_on_ticket: data.require_product_on_ticket === "on",
       require_module_on_ticket: data.require_module_on_ticket === "on",
       require_service_on_ticket: data.require_service_on_ticket === "on",
+      allow_after_hours_tickets: data.allow_after_hours_tickets === "on",
       coverage_validation_level: data.coverage_validation_level,
       expiry_grace_days: Number(data.expiry_grace_days || 0),
       approval_group_id: hasPermission("contract.manage") && data.approval_group_id !== undefined
@@ -1203,7 +1303,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                 <MenuItem value="FULL">{t("contractsPage.validationFull")}</MenuItem>
               </TextField>
               <TextField type="number" name="expiry_grace_days" label={t("contractsPage.expiryGraceDays")} defaultValue={0} inputProps={{ min: 0, max: 3650 }} fullWidth margin="normal" />
-              {hasPermission("contract.manage")&&<TextField select name="approval_group_id" disabled={approvalGroups.isLoading || approvalGroups.isError} label={t("contractsPage.approvalGroup")} defaultValue="" fullWidth margin="normal"><MenuItem value="">{t("contractsPage.supportManagersDefault")}</MenuItem>{approvalGroups.data?.map(group=><MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>)}</TextField>}
+              {hasPermission("contract.manage") && <ContractApprovalGroupField margin="normal" />}
             </Stack>
             <Stack direction={{ xs: "column", sm: "row" }}>
               <FormControlLabel
@@ -1221,6 +1321,11 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                 label={t("contractsPage.requireServiceOnTicket")}
               />
             </Stack>
+            <FormControlLabel
+              control={<Checkbox name="allow_after_hours_tickets" defaultChecked />}
+              label={t("contractsPage.allowAfterHoursTickets")}
+            />
+            <Typography variant="body2" color="text.secondary">{t("contractsPage.afterHoursHelp")}</Typography>
             <TextField
               name="support_summary"
               label={t("contractsPage.coverageSummary")}
@@ -1476,13 +1581,16 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                   key={`contract-${selected.id}-${selected.updated_at ?? ""}`}
                   onSubmit={submitContractEdit}
                   variant="outlined"
-                  sx={{ p: 2 }}
+                  sx={{
+                    p: { xs: 2, md: 3 },
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 2,
+                    "& .MuiTextField-root": { mt: 0, mb: 0, minWidth: 0 },
+                  }}
                 >
                   <Typography variant="h6">
                     {t("contractsPage.contractDetails")}
-                  </Typography>
-                  <Typography color="text.secondary">
-                    {t("contractsPage.detailsSubtitle")}
                   </Typography>
                   {updateContract.isError && (
                     <Alert severity="error" sx={{ mt: 1 }}>
@@ -1494,7 +1602,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       {t("contractsPage.saved")}
                     </Alert>
                   )}
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1}>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 2 }}>
                     <TextField
                       required
                       name="name"
@@ -1533,8 +1641,8 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                         </MenuItem>
                       ))}
                     </TextField>
-                  </Stack>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1}>
+                  </Box>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(4, minmax(0, 1fr))" }, gap: 2 }}>
                     <TextField
                       required
                       type="date"
@@ -1556,7 +1664,7 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       slotProps={{ inputLabel: { shrink: true } }}
                     />
                     <TextField type="date" name="delivery_date" label="Delivery date" defaultValue={selected.delivery_date ?? ""} fullWidth margin="normal" slotProps={{ inputLabel: { shrink: true } }} helperText="Starts the client preventive maintenance checklist." />
-                <TextField
+                    <TextField
                       type="date"
                       name="renewal_notice_date"
                       label={t("contractsPage.renewalNotice")}
@@ -1565,8 +1673,8 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                       margin="normal"
                       slotProps={{ inputLabel: { shrink: true } }}
                     />
-                  </Stack>
-                  <Stack direction={{ xs: "column", md: "row" }} spacing={1}>
+                  </Box>
+                  <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, minmax(0, 1fr))" }, gap: 2 }}>
                     <TextField
                       required
                       name="timezone"
@@ -1606,19 +1714,20 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                           </MenuItem>
                         ))}
                     </TextField>
-                  </Stack>
-                  <Paper variant="outlined" sx={{ p: 1.5, mt: 2 }}>
-                    <Typography fontWeight={700}>
-                      {t("contractsPage.ticketSelectionRequirements")}
+                  </Box>
+                  <Divider />
+                  <Stack spacing={1.5} component="section" aria-labelledby="contract-ticket-intake">
+                    <Typography variant="subtitle1" fontWeight={700} id="contract-ticket-intake">
+                      {t("contractsPage.ticketIntake")}
                     </Typography>
-                    <Typography
-                      variant="body2"
-                      color="text.secondary"
-                      sx={{ mb: 1 }}
-                    >
-                      {t("contractsPage.ticketSelectionRequirementsHelp")}
-                    </Typography>
-                    <Stack direction={{ xs: "column", md: "row" }}>
+                    <Box>
+                      <FormControlLabel
+                        control={<Switch name="allow_after_hours_tickets" defaultChecked={selected.allow_after_hours_tickets ?? true} />}
+                        label={t("contractsPage.allowAfterHoursTickets")}
+                      />
+                      <Typography variant="body2" color="text.secondary">{t("contractsPage.afterHoursHelp")}</Typography>
+                    </Box>
+                    <Stack direction={{ xs: "column", md: "row" }} columnGap={2} flexWrap="wrap">
                       <FormControlLabel
                         control={
                           <Checkbox
@@ -1647,19 +1756,28 @@ export function ContractsPage({ embedded = false }: { embedded?: boolean }) {
                         label={t("contractsPage.requireServiceOnTicket")}
                       />
                     </Stack>
-                    <Stack direction={{ xs: "column", md: "row" }} spacing={1} mt={1}>
-                      <TextField select name="coverage_validation_level" label={t("contractsPage.coverageValidationLevel")} defaultValue={selected.coverage_validation_level??"PRODUCT"} fullWidth>
+                    <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
+                      <TextField select size="small" name="coverage_validation_level" label={t("contractsPage.coverageValidationLevel")} defaultValue={selected.coverage_validation_level??"PRODUCT"} fullWidth>
                         <MenuItem value="CONTRACT">{t("contractsPage.validationContract")}</MenuItem>
                         <MenuItem value="PRODUCT">{t("contractsPage.validationProduct")}</MenuItem>
                         <MenuItem value="PRODUCT_MODULE">{t("contractsPage.validationProductModule")}</MenuItem>
                         <MenuItem value="FULL">{t("contractsPage.validationFull")}</MenuItem>
                       </TextField>
-                      <TextField type="number" name="expiry_grace_days" label={t("contractsPage.expiryGraceDays")} defaultValue={selected.expiry_grace_days??0} inputProps={{min:0,max:3650}} fullWidth/>
-                      {hasPermission("contract.manage")&&<TextField select name="approval_group_id" disabled={approvalGroups.isLoading || approvalGroups.isError} label={t("contractsPage.approvalGroup")} defaultValue={selected.approval_group_id??""} fullWidth><MenuItem value="">{t("contractsPage.supportManagersDefault")}</MenuItem>{approvalGroups.data?.map(group=><MenuItem key={group.id} value={group.id}>{group.name}</MenuItem>)}</TextField>}
+                      <TextField type="number" size="small" name="expiry_grace_days" label={t("contractsPage.expiryGraceDays")} defaultValue={selected.expiry_grace_days??0} inputProps={{min:0,max:3650}} fullWidth/>
                     </Stack>
-                    <Alert severity="info" sx={{mt:1}}>{t("contractsPage.approvalFirstHelp")}</Alert>
-                    {approvalGroups.isError && <Alert severity="error">{apiErrorMessage(approvalGroups.error, t("contractsPage.groupLoadFailed"))}</Alert>}
-                  </Paper>
+                    <Typography variant="body2" color="text.secondary">{t("contractsPage.approvalFirstHelp")}</Typography>
+                  </Stack>
+                  <Divider />
+                  <Stack spacing={1.5} component="section" aria-labelledby="contract-exception-approvals">
+                    <Typography variant="subtitle1" fontWeight={700} id="contract-exception-approvals">
+                      {t("contractsPage.exceptionApprovals")}
+                    </Typography>
+                    <Box sx={{ maxWidth: 520 }}>
+                      <ContractApprovalGroupField initialId={selected.approval_group_id} />
+                    </Box>
+                  </Stack>
+                  <Divider />
+                  <Typography variant="subtitle1" fontWeight={700}>{t("contractsPage.coverageNotes")}</Typography>
                   <TextField
                     name="support_summary"
                     label={t("contractsPage.supportCoverageSummary")}

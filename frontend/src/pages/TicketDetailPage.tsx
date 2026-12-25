@@ -1,8 +1,9 @@
 import { filterCallerOptions } from "../utils/callerSearch";
 import { AddChildTicketDialog } from "../components/AddChildTicketDialog";
-import { canChangeTicketStatus, childTicketUnavailableKey, ticketPendingResponsibility, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
+import { canChangeTicketStatus, canEditTicketResolution, childTicketUnavailableKey, ticketPendingResponsibility, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
+import { SupportTicketResolutionDialog } from "../components/SupportTicketResolutionDialog";
 import { ticketAiStatus } from "../api/ticketAi";
-import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
+import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection, ticketResolutionPayload, type TicketResolutionFields } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
 import {
   AddCircleOutline,
@@ -32,6 +33,8 @@ import {
   FormControlLabel,
   MenuItem,
   Paper,
+  Radio,
+  RadioGroup,
   Stack,
   Switch,
   TextField,
@@ -48,6 +51,7 @@ import {
   useParams,
   useSearchParams,
 } from "react-router-dom";
+import { ReportBugDialog } from "./BugsPage";
 import { api, apiErrorMessage } from "../api/client";
 import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { GuidedChangeWorkflow } from "../components/GuidedChangeWorkflow";
@@ -90,6 +94,7 @@ type Ticket = TicketActionSnapshot & {
   urgency: string;
   status_id: number;
   status_code?: string;
+  archived_at?: string | null;
   version: number;
   assigned_user_id?: number;
   assigned_user_name?: string | null;
@@ -402,7 +407,15 @@ function whatsappUrl(phoneNumber?: string) {
   return `https://wa.me/${digits}`;
 }
 
-export function TicketDetailPage() {
+export type TicketTransitionResult = { id: number; version: number; status_id: number; closed_at?: string | null };
+type InlineTicketAction = {
+  ticketId: number;
+  action: string;
+  onClose: () => void;
+  onTransition?: (ticket: TicketTransitionResult) => void;
+};
+
+export function TicketDetailPage({ inlineAction }: { inlineAction?: InlineTicketAction } = {}) {
   const commentOperationKey = useRef<string | null>(null);
   const { t, i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ar" ? "ar" : "en";
@@ -415,7 +428,8 @@ export function TicketDetailPage() {
       : minutes < 60
         ? t("time.minutes", { count: minutes })
         : t("time.hours", { count: Math.round(minutes / 6) / 10 });
-  const { id } = useParams();
+  const routeParams = useParams();
+  const id = inlineAction ? String(inlineAction.ticketId) : routeParams.id;
   const navigate = useNavigate();
   const location = useLocation();
   const assistant = isSupportAssistantAppPath(location.pathname);
@@ -424,19 +438,39 @@ export function TicketDetailPage() {
     returnTo?: string;
     backToTicketList?: boolean;
   } | null;
-  const requestedReturn = navigationState?.returnTo;
-  const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
+  const requestedReturn = inlineAction ? undefined : navigationState?.returnTo;
+  const returnTo = inlineAction ? undefined : assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
   const [actionParams, setActionParams] = useSearchParams();
   const [whatsappUsername, setWhatsappUsername] = useState<string | null>(null);
   const [statusHistoryOnly, setStatusHistoryOnly] = useState(false);
+  const [quickComment, setQuickComment] = useState(false);
+  const [quickHistory, setQuickHistory] = useState(false);
+  const [quickFlag, setQuickFlag] = useState(false);
+  const [inlineHandled, setInlineHandled] = useState(false);
+  const launchedInline = useRef(false);
+  const displayedInline = useRef(false);
   const queryClient = useQueryClient();
   const { hasPermission, user, refreshPermissions } = useAuth();
+  const [reportBug, setReportBug] = useState(false);
+  const linkedBug = useQuery({
+    queryKey: ["bugs", "ticket", user?.id, Number(id)],
+    enabled: !inlineAction && Boolean(id) && user?.user_type === "EMPLOYEE",
+    queryFn: async ({ signal }) => (await api.get<{ bug_id?: number }>(`/bugs/by-ticket/${id}`, { signal })).data,
+  });
   const [internal, setInternal] = useState(false);
   const [statusDialog, setStatusDialog] = useState(false);
   const [childDialog, setChildDialog] = useState(false);
   const [childCreated, setChildCreated] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
+  const [statusReasonDraft, setStatusReasonDraft] = useState<string>();
+  useEffect(() => {
+    if (!statusDialog) setStatusReasonDraft(undefined);
+  }, [statusDialog]);
   const pendingParty = ticketPendingResponsibility(targetStatus);
+  const requiredStatusReason = targetStatus.startsWith("PENDING_") || ["CANCELLED", "REOPENED"].includes(targetStatus);
+  const defaultStatusReason = requiredStatusReason
+    ? t(`ticketQuickReasons.${targetStatus}`, { defaultValue: t("ticketQuickReasons.PENDING") })
+    : "";
   const [resolutionServiceDraft, setResolutionServiceIds] = useState<number[] | null>(null);
   const [resolutionAttachments, setResolutionAttachments] = useState<File[]>(
     [],
@@ -499,6 +533,7 @@ export function TicketDetailPage() {
   const [selectedKnowledgeArticleId, setSelectedKnowledgeArticleId] =
     useState("");
   const [resolutionSummary, setResolutionSummary] = useState("");
+  const [resolutionEditorTicket, setResolutionEditorTicket] = useState<Ticket | null>(null);
   const [resolutionOutcomeId, setResolutionOutcomeId] = useState("");
   const [permanentFixSummary, setPermanentFixSummary] = useState("");
   const [permanentFixStatus, setPermanentFixStatus] = useState("PLANNED");
@@ -555,13 +590,13 @@ export function TicketDetailPage() {
     queryKey: ["ticket-department-requests", id],
     queryFn: async () =>
       (await api.get<Ticket[]>(`/tickets/${id}/department-requests`)).data,
-    enabled: Boolean(ticket.data && !ticket.data.escalation_parent_ticket_id),
+    enabled: !inlineAction && Boolean(ticket.data && !ticket.data.escalation_parent_ticket_id),
   });
   const allowedTransitions = useQuery({
     queryKey: ["ticket-allowed-transitions", id, ticket.data?.version],
     queryFn: async () =>
       (await api.get<Status[]>(`/tickets/${id}/allowed-transitions`)).data,
-    enabled: Boolean(ticket.data),
+    enabled: Boolean(ticket.data) && (!inlineAction || statusDialog),
   });
   const escalationRecipients = useQuery({
     queryKey: ["ticket-escalation-recipients", id, escalationSearch],
@@ -602,6 +637,7 @@ export function TicketDetailPage() {
     queryKey: ["ticket-followers", id],
     queryFn: async () =>
       (await api.get<Follower[]>(`/tickets/${id}/followers`)).data,
+    enabled: !inlineAction,
   });
   const mentionCandidates = useQuery({
     queryKey: ["ticket-mention-candidates", id, mentionInternal],
@@ -617,21 +653,24 @@ export function TicketDetailPage() {
     queryKey: ["ticket-tasks", id],
     queryFn: async () =>
       (await api.get<TicketTask[]>(`/tickets/${id}/tasks`)).data,
+    enabled: !inlineAction || worklogDialog,
   });
   const checklist = useQuery({
     queryKey: ["ticket-checklist", id],
     queryFn: async () =>
       (await api.get<ChecklistItem[]>(`/tickets/${id}/checklist`)).data,
+    enabled: !inlineAction || inlineAction.action === "checklist",
   });
   const worklogs = useQuery({
     queryKey: ["ticket-worklogs", id],
     queryFn: async () =>
       (await api.get<Worklog[]>(`/tickets/${id}/worklogs`)).data,
+    enabled: !inlineAction,
   });
   const workTimer = useQuery({
     queryKey: ["ticket-work-timer", id],
     queryFn: async () => (await api.get<WorkTimer>(`/tickets/${id}/work-timer`)).data,
-    enabled: user?.user_type === "EMPLOYEE" && Boolean(id),
+    enabled: !inlineAction && user?.user_type === "EMPLOYEE" && Boolean(id),
     refetchInterval: 15_000,
   });
   const timerRunningHere = workTimer.data?.running_ticket_id === Number(id);
@@ -643,11 +682,13 @@ export function TicketDetailPage() {
     queryKey: ["ticket-comments", id],
     queryFn: async () =>
       (await api.get<Comment[]>(`/tickets/${id}/comments`)).data,
+    enabled: !inlineAction,
   });
   const timeline = useQuery({
     queryKey: ["ticket-timeline", id],
     queryFn: async () =>
       (await api.get<TimelineEvent[]>(`/tickets/${id}/timeline`)).data,
+    enabled: !inlineAction || inlineAction.action === "history",
   });
   const statuses = useQuery({
     queryKey: ["ticket-statuses"],
@@ -740,10 +781,12 @@ export function TicketDetailPage() {
   const products = useQuery({
     queryKey: ["products"],
     queryFn: async () => (await api.get<Catalog[]>("/products")).data,
+    enabled: !inlineAction,
   });
   const environments = useQuery({
     queryKey: ["environments"],
     queryFn: async () => (await api.get<Catalog[]>("/environments")).data,
+    enabled: !inlineAction,
   });
   const editModules = useQuery({
     queryKey: ["ticket-edit-modules", editProductId],
@@ -833,6 +876,7 @@ export function TicketDetailPage() {
     queryKey: ["ticket-relations", id],
     queryFn: async () =>
       (await api.get<Relation[]>(`/tickets/${id}/relations`)).data,
+    enabled: !inlineAction,
   });
   const relationCandidates = useQuery({
     queryKey: ["ticket-relation-search", relationSearch],
@@ -1018,10 +1062,38 @@ export function TicketDetailPage() {
         ),
       ),
   });
+  const editResolution = useMutation({
+    mutationFn: ({ snapshot, details }: { snapshot: Ticket; details: TicketResolutionFields; routeId: string | undefined }) =>
+      api.patch<Ticket>(`/tickets/${snapshot.id}/resolution`, ticketResolutionPayload(details, snapshot.version)),
+    onSuccess: async ({ data }, { snapshot, routeId }) => {
+      setResolutionEditorTicket((current) => current === snapshot ? null : current);
+      queryClient.setQueryData<Ticket & TicketContext>(["ticket", routeId], (current) =>
+        current && current.version <= data.version ? { ...current, ...data } : current,
+      );
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ticket", routeId] }),
+        queryClient.invalidateQueries({ queryKey: ["ticket-timeline", routeId] }),
+        queryClient.invalidateQueries({ queryKey: ["tickets"] }),
+        queryClient.invalidateQueries({ queryKey: ["support-workspace"] }),
+      ]);
+    },
+    onError: (_error, { routeId }) => queryClient.invalidateQueries({ queryKey: ["ticket", routeId] }),
+  });
   const changeStatus = useMutation({
     mutationFn: async (payload: Record<string, unknown>) =>
-      api.post(`/tickets/${id}/transition`, payload),
-    onSuccess: async () => {
+      api.post<TicketTransitionResult>(`/tickets/${id}/transition`, payload),
+    onSuccess: async ({ data }, payload) => {
+      inlineAction?.onTransition?.(data);
+      const expectedClose = payload.to_status_code === "CLOSED" || payload.close_after_resolve === true;
+      if (expectedClose && !data.closed_at) {
+        setTransitionError(t("ticketDetail.closeNotConfirmed", {
+          defaultValue: "The server saved the update without closing the ticket. Review the latest status and try Close if available.",
+        }));
+        setTargetStatus("");
+        setResolutionAttachments([]);
+        await queryClient.invalidateQueries({ queryKey: ["ticket", id] });
+        return;
+      }
       setStatusDialog(false);
       setTargetStatus("");
       setResolutionServiceIds(null);
@@ -1140,7 +1212,7 @@ export function TicketDetailPage() {
         queryClient.invalidateQueries({ queryKey: ["ticket-relations", id] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
       ]);
-      navigate(`${ticketsPath}/${response.data.id}`);
+      if (!inlineAction) navigate(`${ticketsPath}/${response.data.id}`);
     },
     onError: () =>
       setHelpError(
@@ -1398,6 +1470,7 @@ export function TicketDetailPage() {
       return;
     }
     const values = Object.fromEntries(new FormData(event.currentTarget));
+    const closeRequested = canCloseAfterResolve && values.resolve_completion === "close";
     setTransitionError("");
     setTransitionSubmitting(true);
     if (
@@ -1407,7 +1480,7 @@ export function TicketDetailPage() {
     ) {
       try {
         await api.put("/auth/me/resolve-preference", {
-          auto_close_on_resolve: closeAfterResolve,
+          auto_close_on_resolve: closeRequested,
         });
         void refreshPermissions().catch(() => undefined);
       } catch {
@@ -1424,7 +1497,7 @@ export function TicketDetailPage() {
         await api.post(`/tickets/${id}/attachments`, body);
         transitionVersion += 1;
       }
-      await changeStatus.mutateAsync({
+      const { data: result } = await changeStatus.mutateAsync({
         to_status_code: targetStatus,
         resolution_service_ids: resolutionDetailsTarget && !isChangeRequest
           ? resolutionServiceIds
@@ -1451,7 +1524,7 @@ export function TicketDetailPage() {
             ? permanentFixStatus || null
             : null,
         version: transitionVersion,
-        close_after_resolve: willCloseAfterResolve,
+        close_after_resolve: closeRequested,
         create_knowledge_article:
           resolutionDetailsTarget && createKnowledgeArticle,
         pending_owner_user_id:
@@ -1463,6 +1536,7 @@ export function TicketDetailPage() {
           : null,
         pending_responsible_party: pendingParty,
       });
+      if ((closeRequested || targetStatus === "CLOSED") && !result.closed_at) return;
       if (["RESOLVED", "CLOSED"].includes(targetStatus)) {
         setStatusDialog(false);
         if (returnTo) navigate(returnTo, { replace: true });
@@ -1566,6 +1640,7 @@ export function TicketDetailPage() {
         commentOperationKey.current = null;
         form.reset();
         setCommentBody("");
+        setQuickComment(false);
       },
     });
   }
@@ -1602,8 +1677,9 @@ export function TicketDetailPage() {
     });
   }
   useEffect(() => {
-    const action = actionParams.get("action");
-    if (!ticket.data || !action) return;
+    const action = inlineAction?.action ?? actionParams.get("action");
+    if (!ticket.data || !action || (inlineAction && launchedInline.current)) return;
+    if (inlineAction) launchedInline.current = true;
     if (action === "start" && canChangeTicketStatus(ticket.data, user?.id, hasPermission, "IN_PROGRESS")) {
       setTargetStatus("IN_PROGRESS");
       setStatusDialog(true);
@@ -1628,7 +1704,8 @@ export function TicketDetailPage() {
       hasPermission("ticket.comment.public")
     ) {
       setInternal(false);
-      requestAnimationFrame(() =>
+      if (inlineAction) setQuickComment(true);
+      else requestAnimationFrame(() =>
         document
           .getElementById("ticket-comment-form")
           ?.scrollIntoView({ behavior: "smooth", block: "center" }),
@@ -1638,7 +1715,8 @@ export function TicketDetailPage() {
       hasPermission("ticket.comment.internal")
     ) {
       setInternal(true);
-      requestAnimationFrame(() =>
+      if (inlineAction) setQuickComment(true);
+      else requestAnimationFrame(() =>
         document
           .getElementById("ticket-comment-form")
           ?.scrollIntoView({ behavior: "smooth", block: "center" }),
@@ -1674,17 +1752,22 @@ export function TicketDetailPage() {
       (hasPermission("ticket.escalate") || hasPermission("ticket.help.request"))
     )
       setEscalationChoiceDialog(true);
+    else if (action === "flag" && inlineAction && hasPermission("ticket.flag.apply"))
+      setQuickFlag(true);
     else if (action === "history") {
       setStatusHistoryOnly(true);
-      requestAnimationFrame(() =>
+      if (inlineAction) setQuickHistory(true);
+      else requestAnimationFrame(() =>
         document
           .getElementById("ticket-activity-history")
           ?.scrollIntoView({ behavior: "smooth", block: "start" }),
       );
     }
-    setActionParams({}, { replace: true, state: location.state });
+    if (inlineAction) setInlineHandled(true);
+    else setActionParams({}, { replace: true, state: location.state });
   }, [
     actionParams,
+    inlineAction,
     hasPermission,
     location.state,
     setActionParams,
@@ -1692,11 +1775,32 @@ export function TicketDetailPage() {
     user?.id,
     user?.user_type,
   ]);
-  if (ticket.isLoading) return <CircularProgress />;
-  if (ticket.isError || !ticket.data)
-    return <Alert severity="error">{t("ticketDetail.loadFailed")}</Alert>;
+  const inlineDialogOpen = statusDialog || childDialog || assignmentDialog || handoverDialog ||
+    escalationChoiceDialog || escalationDialog || helpDialog || taskDialog || checklistDialog ||
+    worklogDialog || relationDialog || knowledgeDialog || templateDialog || mentionDialog ||
+    quickComment || quickHistory || quickFlag;
+  useEffect(() => {
+    if (!inlineAction || !inlineHandled) return;
+    if (inlineDialogOpen) displayedInline.current = true;
+    else if (displayedInline.current) inlineAction.onClose();
+  }, [inlineAction, inlineDialogOpen, inlineHandled]);
+  const inlineMessage = (content: React.ReactNode) => inlineAction && (
+    <Dialog open onClose={inlineAction.onClose} fullWidth maxWidth="xs">
+      <DialogTitle>{t("ticketsList.ticketActions", { defaultValue: "Ticket action" })}</DialogTitle>
+      <DialogContent>{content}</DialogContent>
+      <DialogActions><Button onClick={inlineAction.onClose}>{t("common.actions.close")}</Button></DialogActions>
+    </Dialog>
+  );
+  if (ticket.isLoading) return inlineAction ? inlineMessage(<CircularProgress size={24} />) : <CircularProgress />;
+  if (ticket.isError || !ticket.data) {
+    const error = <Alert severity="error">{t("ticketDetail.loadFailed")}</Alert>;
+    return inlineAction ? inlineMessage(error) : error;
+  }
   const currentStatus = statuses.data?.find(
     (s) => s.id === ticket.data.status_id,
+  );
+  const canEditResolution = user?.user_type === "EMPLOYEE" && canEditTicketResolution(
+    ticket.data, ticket.data.status_code ?? currentStatus?.code, user.id, hasPermission,
   );
   const isIncident =
     ticketTypes.data?.find((type) => type.id === ticket.data.ticket_type_id)
@@ -1753,8 +1857,7 @@ export function TicketDetailPage() {
       .entitlement_status === "COVERED" &&
     (ticket.data.sla_first_response_target_minutes != null ||
       ticket.data.sla_resolution_target_minutes != null);
-  return (
-    <>
+  const childAction = <>
       {childDialog && user && (childTicketReason ? (
         <Alert severity="warning" onClose={() => setChildDialog(false)}>{t(childTicketReason)}</Alert>
       ) : (
@@ -1770,6 +1873,64 @@ export function TicketDetailPage() {
           }}
         />
       ))}
+  </>;
+  if (inlineAction) {
+    if (childDialog && (!user || childTicketReason)) {
+      return inlineMessage(<Alert severity="warning">{t(childTicketReason ?? "ticketDetail.actionUnavailable", { defaultValue: "This action is unavailable for the current ticket." })}</Alert>);
+    }
+    if (!inlineDialogOpen) {
+      if (displayedInline.current) return null;
+      return inlineMessage(inlineHandled
+        ? <Alert severity="warning">{t("ticketDetail.actionUnavailable", { defaultValue: "This action is unavailable for the current ticket." })}</Alert>
+        : <CircularProgress size={24} />);
+    }
+    return <>
+      {childAction}
+      {renderActionDialogs(ticket.data)}
+      <Dialog open={quickComment} onClose={() => !addComment.isPending && setQuickComment(false)} fullWidth maxWidth="sm">
+        <Box component="form" onSubmit={submit}>
+          <DialogTitle>{t(internal ? "supportWorkspace.internalComment" : "supportWorkspace.publicComment")} ({ticket.data.ticket_number})</DialogTitle>
+          <DialogContent>
+            <TextField
+              autoFocus name="body" required fullWidth multiline minRows={4} margin="normal"
+              label={t(internal ? "ticketDetail.internalNote" : "ticketDetail.publicReply")}
+              value={commentBody} onChange={(event) => setCommentBody(event.target.value)}
+            />
+            {addComment.isError && <Alert severity="error">{apiErrorMessage(addComment.error)}</Alert>}
+          </DialogContent>
+          <DialogActions>
+            <Button disabled={addComment.isPending} onClick={() => setQuickComment(false)}>{t("common.actions.cancel")}</Button>
+            <Button type="submit" variant="contained" disabled={addComment.isPending || !commentBody.trim()}>{t("ticketDetail.addComment")}</Button>
+          </DialogActions>
+        </Box>
+      </Dialog>
+      <Dialog open={quickHistory} onClose={() => setQuickHistory(false)} fullWidth maxWidth="sm">
+        <DialogTitle>{t("ticketDetail.statusHistory")} ({ticket.data.ticket_number})</DialogTitle>
+        <DialogContent dividers>
+          {timeline.isPending && <CircularProgress size={24} />}
+          {timeline.isError && <Alert severity="error">{apiErrorMessage(timeline.error)}</Alert>}
+          {timeline.isSuccess && !activityEvents?.length && <Typography>{t("ticketDetail.noStatusHistory", { defaultValue: "No status changes recorded." })}</Typography>}
+          <Stack gap={1.25}>
+            {activityEvents?.map((event) => <Box key={event.id}>
+              <Typography fontWeight={700}>{event.title}</Typography>
+              <Typography variant="caption" color="text.secondary">{[event.actor_name, new Date(event.created_at).toLocaleString()].filter(Boolean).join(" | ")}</Typography>
+              {event.description && <Typography variant="body2">{event.description}</Typography>}
+            </Box>)}
+          </Stack>
+        </DialogContent>
+        <DialogActions><Button onClick={() => setQuickHistory(false)}>{t("common.actions.close")}</Button></DialogActions>
+      </Dialog>
+      <Dialog open={quickFlag} onClose={() => setQuickFlag(false)} fullWidth maxWidth="sm">
+        <DialogTitle>{t("ticketsList.addTicketFlag", { defaultValue: "Ticket flags" })} ({ticket.data.ticket_number})</DialogTitle>
+        <DialogContent>{quickFlag && <TicketFlagsPanel ticketId={ticket.data.id} />}</DialogContent>
+        <DialogActions><Button onClick={() => setQuickFlag(false)}>{t("common.actions.close")}</Button></DialogActions>
+      </Dialog>
+    </>;
+  }
+  return (
+    <>
+      {childAction}
+      {reportBug && <ReportBugDialog ticketId={Number(id)} onClose={() => setReportBug(false)} />}
       {childCreated && (
         <Alert severity="success" onClose={() => setChildCreated(false)}>
           {t("ticketsList.childTicketCreated")}
@@ -1828,6 +1989,10 @@ export function TicketDetailPage() {
                   currentStatus ? localized(currentStatus) : t("common.loading")
                 }
               />
+              {linkedBug.data?.bug_id
+                ? <Chip clickable color="warning" label="Bug" onClick={() => navigate(`/bugs/${linkedBug.data.bug_id}`)} />
+                : user?.user_type === "EMPLOYEE" && hasPermission("ticket.create") && !isChangeRequest &&
+                  <Button variant="outlined" onClick={() => setReportBug(true)}>Mark as bug</Button>}
               {ticket.data.is_uat_defect && (
                 <Chip color="secondary" label="UAT Defect" />
               )}
@@ -1924,7 +2089,8 @@ export function TicketDetailPage() {
             <ProblemPanel ticketId={ticket.data.id} />
           )}
           {isIncident && hasPermission("major_incident.view") && (
-            <MajorIncidentPanel ticketId={ticket.data.id} />
+            <MajorIncidentPanel ticketId={ticket.data.id} ticketNumber={ticket.data.ticket_number}
+              description={ticket.data.description} />
           )}
           <Divider />
           <Stack direction="row" alignItems="center" sx={{ mt: 2 }}>
@@ -3125,13 +3291,23 @@ export function TicketDetailPage() {
                 </Box>
               );
             })}
-          {ticket.data.resolution_summary && (
+          {(ticket.data.resolution_summary || canEditResolution) && (
             <>
               <Divider sx={{ my: 2 }} />
-              <Typography variant="subtitle2">
-                {t("ticketDetail.resolution")}
-              </Typography>
-              <Typography>{ticket.data.resolution_summary}</Typography>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" gap={1} flexWrap="wrap">
+                <Typography component="h2" variant="subtitle2">
+                  {t("ticketDetail.resolution")}
+                </Typography>
+                {canEditResolution && (
+                  <Button size="small" variant="outlined" disabled={editResolution.isPending} onClick={() => {
+                    editResolution.reset();
+                    setResolutionEditorTicket(ticket.data);
+                  }}>
+                    {t("supportWorkspace.editResolution")}
+                  </Button>
+                )}
+              </Stack>
+              {ticket.data.resolution_summary && <Typography>{ticket.data.resolution_summary}</Typography>}
               {ticket.data.resolution_service_ids.length > 0 && (
                 <>
                   <Typography variant="subtitle2" sx={{ mt: 2 }}>
@@ -3154,6 +3330,17 @@ export function TicketDetailPage() {
                 </>
               )}
             </>
+          )}
+          {canEditResolution && resolutionEditorTicket?.id === ticket.data.id && (
+            <SupportTicketResolutionDialog
+              key={resolutionEditorTicket.id}
+              ticket={resolutionEditorTicket}
+              editing
+              pending={editResolution.isPending}
+              error={editResolution.error ? apiErrorMessage(editResolution.error) : undefined}
+              onCancel={() => setResolutionEditorTicket(null)}
+              onSubmit={(details) => editResolution.mutate({ snapshot: resolutionEditorTicket, details, routeId: id })}
+            />
           )}
           {(ticket.data.root_causes.length > 0 ||
             ticket.data.root_cause_summary) && (
@@ -3368,6 +3555,11 @@ export function TicketDetailPage() {
       <Box sx={{ mt: 3 }}>
         <TicketClientAccessDialog clientId={ticket.data.client_id} />
       </Box>
+      {renderActionDialogs(ticket.data)}
+    </>
+  );
+  function renderActionDialogs(ticketData: Ticket & TicketContext) {
+    return <>
       <Dialog
         open={ticketEventDialog}
         onClose={() => setTicketEventDialog(false)}
@@ -3459,7 +3651,7 @@ export function TicketDetailPage() {
             >
               {allowedStatuses.map((status) => (
                 <MenuItem key={status.code} value={status.code}>
-                  {status.code === "IN_PROGRESS" && ticket.data.assigned_user_id !== user?.id
+                  {status.code === "IN_PROGRESS" && ticketData.assigned_user_id !== user?.id
                     ? t("ticketActions.claimAndStart")
                     : localized(status)}
                 </MenuItem>
@@ -3468,11 +3660,9 @@ export function TicketDetailPage() {
             <TextField
               name="reason"
               label={t("ticketDetail.statusReason")}
-              required={
-                targetStatus.startsWith("PENDING_") ||
-                targetStatus === "CANCELLED" ||
-                targetStatus === "REOPENED"
-              }
+              required={requiredStatusReason}
+              value={statusReasonDraft ?? defaultStatusReason}
+              onChange={(event) => setStatusReasonDraft(event.target.value)}
               fullWidth
               multiline
               rows={2}
@@ -3494,7 +3684,7 @@ export function TicketDetailPage() {
                     name="pending_owner_user_id"
                     label={t("ticketDetail.followUpOwner")}
                     defaultValue={
-                      ticket.data.pending_owner_user_id ?? user?.id ?? ""
+                      ticketData.pending_owner_user_id ?? user?.id ?? ""
                     }
                     required
                     fullWidth
@@ -3525,6 +3715,24 @@ export function TicketDetailPage() {
                   slotProps={{ inputLabel: { shrink: true } }}
                 />
               </>
+            )}
+            {canCloseAfterResolve && (
+              <Stack gap={0.5} sx={{ py: 1, borderTop: 1, borderColor: "divider" }}>
+                <Typography id="resolution-completion-label" variant="body2" fontWeight={700}>
+                  {t("ticketDetail.closeAfterResolve")}
+                </Typography>
+                <RadioGroup row name="resolve_completion" aria-labelledby="resolution-completion-label"
+                  value={closeAfterResolve ? "close" : "resolve"}
+                  onChange={(_, choice) => setCloseAfterResolve(choice === "close")}>
+                  <FormControlLabel value="resolve" control={<Radio size="small" />} label={t("ticketDetail.resolveOnly")} />
+                  <FormControlLabel value="close" control={<Radio size="small" />} label={t("ticketDetail.resolveAndClose")} />
+                </RadioGroup>
+                {hasPermission("ticket.auto_close_on_resolve") && (
+                  <FormControlLabel control={<Checkbox size="small" checked={saveCloseDefault}
+                    onChange={(_, checked) => setSaveCloseDefault(checked)} />}
+                    label={t("ticketDetail.saveResolutionDefault")} />
+                )}
+              </Stack>
             )}
             {resolutionDetailsTarget && !isChangeRequest && (
               <TextField
@@ -3857,59 +4065,6 @@ export function TicketDetailPage() {
                 </Stack>}
               </>
             )}
-            {canCloseAfterResolve && (
-              <Stack
-                direction={{ xs: "column", sm: "row" }}
-                alignItems={{ xs: "stretch", sm: "center" }}
-                gap={{ xs: 0, sm: 1 }}
-                sx={{ py: 0.5, borderTop: 1, borderColor: "divider" }}
-              >
-                <FormControlLabel
-                  sx={{ m: 0 }}
-                  control={
-                    <Switch
-                      size="small"
-                      checked={closeAfterResolve}
-                      onChange={(_, checked) =>
-                        setCloseAfterResolve(checked)
-                      }
-                    />
-                  }
-                  label={t("ticketDetail.closeAfterResolve")}
-                />
-                <Tooltip
-                  title={t("ticketDetail.closeAfterResolveHelp")}
-                  arrow
-                >
-                  <InfoOutlined
-                    color="action"
-                    fontSize="small"
-                    aria-label={t("ticketDetail.closeAfterResolveHelp")}
-                  />
-                </Tooltip>
-                {hasPermission("ticket.auto_close_on_resolve") && (
-                  <FormControlLabel
-                    sx={{
-                      m: 0,
-                      marginInlineStart: { sm: "auto" },
-                      "& .MuiFormControlLabel-label": {
-                        typography: "caption",
-                      },
-                    }}
-                    control={
-                      <Checkbox
-                        size="small"
-                        checked={saveCloseDefault}
-                        onChange={(_, checked) =>
-                          setSaveCloseDefault(checked)
-                        }
-                      />
-                    }
-                    label={t("ticketDetail.saveResolutionDefault")}
-                  />
-                )}
-              </Stack>
-            )}
             {(targetStatus === "RESOLVED" || targetStatus === "CLOSED") &&
               (hasPermission("ticket.comment.public") ||
                 hasPermission("ticket.change.status")) && (
@@ -4192,7 +4347,7 @@ export function TicketDetailPage() {
               label={t("ticketDetail.escalateTo")}
               fullWidth
               margin="normal"
-              defaultValue={ticket.data.escalation_assignee_user_id ?? ""}
+              defaultValue={ticketData.escalation_assignee_user_id ?? ""}
               helperText={t("ticketDetail.escalateToHelp")}
             >
               <MenuItem value="">{t("ticketDetail.clearEscalation")}</MenuItem>
@@ -4213,7 +4368,7 @@ export function TicketDetailPage() {
               label={t("ticketDetail.escalationType")}
               fullWidth
               margin="normal"
-              defaultValue={ticket.data.escalation_level ?? "SENIOR_ENGINEER"}
+              defaultValue={ticketData.escalation_level ?? "SENIOR_ENGINEER"}
             >
               <MenuItem value="SENIOR_ENGINEER">
                 {t("ticketDetail.seniorEngineer")}
@@ -4230,7 +4385,7 @@ export function TicketDetailPage() {
               multiline
               rows={3}
               margin="normal"
-              defaultValue={ticket.data.escalation_reason ?? ""}
+              defaultValue={ticketData.escalation_reason?.trim() || t("ticketQuickReasons.escalate")}
               inputProps={{ minLength: 5 }}
             />
           </DialogContent>
@@ -4272,7 +4427,7 @@ export function TicketDetailPage() {
                 : null,
               escalation_level: "OTHER_DEPARTMENT",
               reason: String(values.reason),
-              version: ticket.data.version,
+              version: ticketData.version,
             });
           }}
         >
@@ -4344,6 +4499,7 @@ export function TicketDetailPage() {
               required
               name="reason"
               label={t("ticketDetail.helpRequired")}
+              defaultValue={t("ticketQuickReasons.help")}
               multiline
               rows={4}
               inputProps={{ minLength: 5 }}
@@ -4380,7 +4536,7 @@ export function TicketDetailPage() {
             );
             returnHelp.mutate({
               result: String(values.result),
-              version: ticket.data.version,
+              version: ticketData.version,
             });
           }}
         >
@@ -4432,7 +4588,7 @@ export function TicketDetailPage() {
               to_user_id: values.to_user_id ? Number(values.to_user_id) : null,
               follow_up_at: new Date(String(values.follow_up_at)).toISOString(),
               reassign: values.reassign === "on",
-              version: ticket.data?.version,
+              version: ticketData?.version,
             });
           }}
         >
@@ -4479,6 +4635,7 @@ export function TicketDetailPage() {
               required
               name="reason"
               label={t("ticketDetail.handoverReason")}
+              defaultValue={t("ticketQuickReasons.handover")}
               multiline
               rows={4}
               fullWidth
@@ -4534,7 +4691,7 @@ export function TicketDetailPage() {
               label={t("ticketDetail.engineer")}
               fullWidth
               margin="normal"
-              defaultValue={ticket.data.assigned_user_id ?? ""}
+              defaultValue={ticketData.assigned_user_id ?? ""}
             >
               {assignmentAssignees.data?.map((engineer) => (
                 <MenuItem key={engineer.id} value={engineer.id}>
@@ -4551,7 +4708,7 @@ export function TicketDetailPage() {
               label={t("ticketDetail.supportTeam")}
               fullWidth
               margin="normal"
-              defaultValue={ticket.data.assigned_team ?? ""}
+              defaultValue={ticketData.assigned_team ?? ""}
             >
               <MenuItem value="">
                 {t("ticketDetail.useEngineerDepartment")}
@@ -4664,6 +4821,7 @@ export function TicketDetailPage() {
               required
               name="reason"
               label={t("ticketDetail.callerChangeReason")}
+              defaultValue={t("ticketQuickReasons.caller")}
               fullWidth
               multiline
               rows={2}
@@ -4800,11 +4958,11 @@ export function TicketDetailPage() {
                     "followers-reason",
                   ) as HTMLInputElement | null
                 )?.value.trim() ?? "";
-              if (reason.length >= 3 && ticket.data)
+              if (reason.length >= 3 && ticketData)
                 updateFollowers.mutate({
                   user_ids: followerIds,
                   reason,
-                  version: ticket.data.version,
+                  version: ticketData.version,
                 });
             }}
           >
@@ -5204,10 +5362,10 @@ export function TicketDetailPage() {
               ...(hasPermission("ticket.change.priority")
                 ? { priority: values.priority }
                 : {}),
-              ...(hasPermission("ticket.change.client") && editClientId !== String(ticket.data?.client_id)
+              ...(hasPermission("ticket.change.client") && editClientId !== String(ticketData?.client_id)
                 ? {
                     client_id: Number(
-                      values.client_id || ticket.data?.client_id,
+                      values.client_id || ticketData?.client_id,
                     ),
                   }
                 : {}),
@@ -5230,7 +5388,7 @@ export function TicketDetailPage() {
                     impact: values.impact,
                     urgency: values.urgency,
                     ticket_type_id: Number(
-                      values.ticket_type_id || ticket.data?.ticket_type_id,
+                      values.ticket_type_id || ticketData?.ticket_type_id,
                     ),
                     product_id: values.product_id
                       ? Number(values.product_id)
@@ -5260,7 +5418,7 @@ export function TicketDetailPage() {
                   }
                 : {}),
               reason: values.reason,
-              version: ticket.data?.version,
+              version: ticketData?.version,
             });
           }}
         >
@@ -5271,7 +5429,7 @@ export function TicketDetailPage() {
               required
               name="subject"
               label={t("tickets.subject")}
-              defaultValue={ticket.data.subject}
+              defaultValue={ticketData.subject}
               disabled={!hasPermission("ticket.edit.subject")}
               fullWidth
               margin="normal"
@@ -5281,7 +5439,7 @@ export function TicketDetailPage() {
               required
               name="description"
               label={t("tickets.description")}
-              defaultValue={ticket.data.description}
+              defaultValue={ticketData.description}
               disabled={!hasPermission("ticket.edit.description")}
               fullWidth
               multiline
@@ -5294,7 +5452,7 @@ export function TicketDetailPage() {
                 select
                 name="priority"
                 label={t("tickets.priority")}
-                defaultValue={ticket.data.priority}
+                defaultValue={ticketData.priority}
                 disabled={!hasPermission("ticket.change.priority")}
                 fullWidth
                 margin="normal"
@@ -5311,7 +5469,7 @@ export function TicketDetailPage() {
                 select
                 name="impact"
                 label={t("ticketDetail.impact")}
-                defaultValue={ticket.data.impact}
+                defaultValue={ticketData.impact}
                 disabled={!hasPermission("ticket.edit.classification")}
                 fullWidth
                 margin="normal"
@@ -5328,7 +5486,7 @@ export function TicketDetailPage() {
                 select
                 name="urgency"
                 label={t("ticketDetail.urgency")}
-                defaultValue={ticket.data.urgency}
+                defaultValue={ticketData.urgency}
                 disabled={!hasPermission("ticket.edit.classification")}
                 fullWidth
                 margin="normal"
@@ -5354,9 +5512,9 @@ export function TicketDetailPage() {
                 disabled={!hasPermission("ticket.change.client") || ticketClients.isPending}
                 fullWidth
               >
-                {!ticketClients.data?.some((client) => client.id === ticket.data?.client_id) && (
-                  <MenuItem value={String(ticket.data.client_id)}>
-                    {ticket.data.client_name || t("ticketDetail.currentCustomer")}
+                {!ticketClients.data?.some((client) => client.id === ticketData?.client_id) && (
+                  <MenuItem value={String(ticketData.client_id)}>
+                    {ticketData.client_name || t("ticketDetail.currentCustomer")}
                   </MenuItem>
                 )}
                 {ticketClients.data?.map((value) => (
@@ -5371,9 +5529,9 @@ export function TicketDetailPage() {
                 label={t("ticketDetail.relatedContract")}
                 key={editClientId}
                 defaultValue={
-                  editClientId === String(ticket.data.client_id) &&
-                  ticket.data.contract_id
-                    ? String(ticket.data.contract_id)
+                  editClientId === String(ticketData.client_id) &&
+                  ticketData.contract_id
+                    ? String(ticketData.contract_id)
                     : ""
                 }
                 disabled={!hasPermission("ticket.change.contract")}
@@ -5391,7 +5549,7 @@ export function TicketDetailPage() {
                 label={t("ticketDetail.dueDate")}
                 type="datetime-local"
                 defaultValue={
-                  ticket.data.due_at ? ticket.data.due_at.slice(0, 16) : ""
+                  ticketData.due_at ? ticketData.due_at.slice(0, 16) : ""
                 }
                 disabled={!hasPermission("ticket.edit.due_date")}
                 InputLabelProps={{ shrink: true }}
@@ -5403,7 +5561,7 @@ export function TicketDetailPage() {
                 {apiErrorMessage(ticketClients.error)}
               </Alert>
             )}
-            {editClientId !== String(ticket.data.client_id) &&
+            {editClientId !== String(ticketData.client_id) &&
               hasPermission("ticket.change.client") && (
                 <Alert severity="info" sx={{ mt: 1 }}>
                   {t("ticketDetail.customerChangeConsequences")}
@@ -5416,7 +5574,7 @@ export function TicketDetailPage() {
                 required
                 name="ticket_type_id"
                 label={t("portalCreate.requestType")}
-                defaultValue={String(ticket.data.ticket_type_id)}
+                defaultValue={String(ticketData.ticket_type_id)}
                 disabled={!hasPermission("ticket.edit.classification")}
                 fullWidth
               >
@@ -5448,9 +5606,9 @@ export function TicketDetailPage() {
                 label={t("ticketDetail.subcategory")}
                 key={editCategoryId}
                 defaultValue={
-                  String(ticket.data.category_id) === editCategoryId &&
-                  ticket.data.subcategory_id
-                    ? String(ticket.data.subcategory_id)
+                  String(ticketData.category_id) === editCategoryId &&
+                  ticketData.subcategory_id
+                    ? String(ticketData.subcategory_id)
                     : ""
                 }
                 disabled={
@@ -5494,9 +5652,9 @@ export function TicketDetailPage() {
                 label={t("portalCreate.module")}
                 key={editProductId}
                 defaultValue={
-                  String(ticket.data.product_id) === editProductId &&
-                  ticket.data.product_module_id
-                    ? String(ticket.data.product_module_id)
+                  String(ticketData.product_id) === editProductId &&
+                  ticketData.product_module_id
+                    ? String(ticketData.product_module_id)
                     : ""
                 }
                 disabled={
@@ -5522,8 +5680,8 @@ export function TicketDetailPage() {
                 name="environment_id"
                 label={t("ticketDetail.environment")}
                 defaultValue={
-                  ticket.data.environment_id
-                    ? String(ticket.data.environment_id)
+                  ticketData.environment_id
+                    ? String(ticketData.environment_id)
                     : ""
                 }
                 disabled={!hasPermission("ticket.edit.classification")}
@@ -5559,8 +5717,8 @@ export function TicketDetailPage() {
               label="Estimated effort (minutes)"
               type="number"
               defaultValue={
-                editServiceId === String(ticket.data.service_id ?? "")
-                  ? ticket.data.estimated_effort_minutes ?? ""
+                editServiceId === String(ticketData.service_id ?? "")
+                  ? ticketData.estimated_effort_minutes ?? ""
                   : services.data?.find((service) => String(service.id) === editServiceId)
                       ?.estimated_effort_minutes ?? ""
               }
@@ -5575,7 +5733,7 @@ export function TicketDetailPage() {
             <TextField
               name="affected_users"
               label={t("ticketDetail.affectedUsers")}
-              defaultValue={ticket.data.affected_users ?? ""}
+              defaultValue={ticketData.affected_users ?? ""}
               disabled={!hasPermission("ticket.edit.classification")}
               fullWidth
               margin="normal"
@@ -5585,7 +5743,7 @@ export function TicketDetailPage() {
                 control={
                   <Checkbox
                     name="patient_safety_flag"
-                    defaultChecked={ticket.data.patient_safety_flag}
+                    defaultChecked={ticketData.patient_safety_flag}
                     disabled={!hasPermission("ticket.edit.classification")}
                   />
                 }
@@ -5595,7 +5753,7 @@ export function TicketDetailPage() {
                 control={
                   <Checkbox
                     name="security_incident_flag"
-                    defaultChecked={ticket.data.security_incident_flag}
+                    defaultChecked={ticketData.security_incident_flag}
                     disabled={!hasPermission("ticket.edit.classification")}
                   />
                 }
@@ -5606,7 +5764,7 @@ export function TicketDetailPage() {
               required
               name="reason"
               label={t("ticketDetail.changeReason")}
-              value={editReason ?? (editClientId !== String(ticket.data.client_id) ? defaultClientChangeReason : "")}
+              value={editReason ?? (editClientId !== String(ticketData.client_id) ? defaultClientChangeReason : "")}
               onChange={(event) => setEditReason(event.target.value)}
               fullWidth
               multiline
@@ -5760,7 +5918,7 @@ export function TicketDetailPage() {
               label={t("ticketDetail.templateName", {
                 defaultValue: "Template name",
               })}
-              defaultValue={ticket.data?.subject}
+              defaultValue={ticketData?.subject}
               inputProps={{ minLength: 2, maxLength: 200 }}
               fullWidth
               margin="normal"
@@ -5773,7 +5931,7 @@ export function TicketDetailPage() {
               helperText={t("ticketDetail.templateKeywordsHelp", {
                 defaultValue: "Separate searchable phrases with commas.",
               })}
-              defaultValue={ticket.data?.subject}
+              defaultValue={ticketData?.subject}
               fullWidth
               multiline
               rows={2}
@@ -5919,6 +6077,6 @@ export function TicketDetailPage() {
           </Button>
         </DialogActions>
       </Dialog>
-    </>
-  );
+    </>;
+  }
 }

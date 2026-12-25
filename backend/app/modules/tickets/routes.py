@@ -47,21 +47,23 @@ from app.core.clock import as_server_time, server_now, server_timezone, server_t
 from app.core.config import Settings, get_settings
 from app.core.exceptions import AppError, AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
+from app.modules.bugs.models import BugTicket
+from app.modules.bugs.service import active_ticket_bug_link, attach_bug_links, matching_ticket_scope
 from app.modules.clients.contact_access import contact_belongs_to_client
 from app.modules.clients.models import (
     Branch,
-    Environment,
-    TicketCategory,
-    TicketSubcategory,
     Client,
     ClientLocation,
     Contact,
     ContactClientLink,
+    Environment,
     Product,
     ProductModule,
     ServiceCatalogItem,
     SupportTeam,
     SupportTeamMember,
+    TicketCategory,
+    TicketSubcategory,
 )
 from app.modules.complaints.models import Complaint
 from app.modules.configuration.models import SiteSetting
@@ -84,10 +86,15 @@ from app.modules.iam.organization import active_on, department_descendant_ids
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import EventOutbox, Notification
 from app.modules.notifications.ticket_creation import queue_ticket_reassignment_email
+from app.modules.projects.numbering import lock_number_allocation
 from app.modules.service_management.change_work import can_track_change_stage
-from app.modules.service_management.models import ChangeRequestDetail
+from app.modules.service_management.models import ChangeRequestDetail, MajorIncident
 from app.modules.sla.service import attach_ticket_sla_evidence, resolution_sla_results
 from app.modules.ticket_flags.help import apply_development, locked_ticket, remove_development
+from app.modules.tickets.assistant_preferences import (
+    merge_assistant_preferences,
+    read_assistant_preferences,
+)
 from app.modules.tickets.attachments import attachment_path, save_attachment
 from app.modules.tickets.models import (
     ResolutionOutcome,
@@ -120,6 +127,7 @@ from app.modules.tickets.schemas import (
     ChecklistItemCreate,
     ChecklistItemRead,
     ChecklistItemUpdate,
+    EmployeeTicketCreate,
     PersonalWorkspaceItem,
     PersonalWorkspaceRead,
     PersonalWorkspaceRecentCreate,
@@ -135,7 +143,6 @@ from app.modules.tickets.schemas import (
     SupportAssistantPreferenceUpdate,
     SupportFollowUpUpdate,
     TicketAdvancedSearch,
-    TicketListSort,
     TicketArchiveRestore,
     TicketAssigneeRead,
     TicketAssignment,
@@ -147,7 +154,6 @@ from app.modules.tickets.schemas import (
     TicketClaim,
     TicketCommentCreate,
     TicketCommentRead,
-    EmployeeTicketCreate,
     TicketCreate,
     TicketDeletionDecision,
     TicketDeletionRequestRead,
@@ -156,6 +162,7 @@ from app.modules.tickets.schemas import (
     TicketFollowerRead,
     TicketFollowersUpdate,
     TicketHelpReturn,
+    TicketListSort,
     TicketMentionCandidateRead,
     TicketMentionCreate,
     TicketMentionResult,
@@ -163,6 +170,7 @@ from app.modules.tickets.schemas import (
     TicketRelationCreate,
     TicketRelationRead,
     TicketRequesterUpdate,
+    TicketResolutionEdit,
     TicketResolutionHistoryRead,
     TicketShareEmailRequest,
     TicketShiftHandoverComplete,
@@ -177,7 +185,6 @@ from app.modules.tickets.schemas import (
     TicketTemplateRead,
     TicketTemplateUpdate,
     TicketTimelineRead,
-    TicketResolutionEdit,
     TicketTransition,
     TicketTypeCreate,
     TicketTypeUpdate,
@@ -194,8 +201,8 @@ from app.modules.tickets.service import (
     compile_advanced_filter,
     create_ticket,
     derive_priority,
-    ensure_assignment_eligibility,
     edit_ticket_resolution,
+    ensure_assignment_eligibility,
     ensure_ticket_access,
     preview_ticket_sla,
     queue_ticket_workflow_transition,
@@ -236,22 +243,7 @@ def get_support_assistant_preferences(
     preference = db.scalar(
         select(SupportAssistantPreference).where(SupportAssistantPreference.user_id == user.id)
     )
-    if not preference:
-        return SupportAssistantPreferenceRead()
-    try:
-        pinned_ids = [int(value) for value in json.loads(preference.pinned_ticket_ids_json or "[]")]
-        workspace_state = json.loads(preference.workspace_state_json or "{}")
-        custom_tabs = json.loads(preference.custom_tabs_json or "[]")
-    except (TypeError, ValueError, json.JSONDecodeError):
-        pinned_ids, workspace_state, custom_tabs = [], {}, []
-    return SupportAssistantPreferenceRead.model_validate(
-        {
-            "pinned_ticket_ids": pinned_ids,
-            "default_tab": preference.default_tab,
-            "workspace_state": workspace_state,
-            "custom_tabs": custom_tabs,
-        }
-    )
+    return read_assistant_preferences(preference)[0]
 
 
 @router.put("/support-assistant/preferences", response_model=SupportAssistantPreferenceRead)
@@ -260,6 +252,23 @@ def update_support_assistant_preferences(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ) -> SupportAssistantPreferenceRead:
+    lock_number_allocation(db, f"mihub:assistant-preferences:{user.id}")
+    preference = db.scalar(
+        select(SupportAssistantPreference).where(SupportAssistantPreference.user_id == user.id)
+    )
+    before, recovered = read_assistant_preferences(preference)
+    if data.expected_revision is not None and data.expected_revision != before.revision:
+        data = merge_assistant_preferences(data, before)
+    override_setting = db.get(SiteSetting, "support_assistant_allow_user_overrides")
+    layout_fields = {"compact", "width", "density", "layout"}
+    if (
+        override_setting is not None
+        and override_setting.value.lower() != "true"
+        and data.workspace_state.model_dump(include=layout_fields)
+        != before.workspace_state.model_dump(include=layout_fields)
+    ):
+        raise AuthorizationError("Assistant layout overrides are disabled.")
+
     requested_ids = list(dict.fromkeys(data.pinned_ticket_ids))
     ordered_ids: list[int] = []
     for ticket_id in requested_ids:
@@ -272,20 +281,12 @@ def update_support_assistant_preferences(
             # A ticket can leave the user's scope after it was pinned.
             continue
         ordered_ids.append(ticket_id)
-    preference = db.scalar(
-        select(SupportAssistantPreference).where(SupportAssistantPreference.user_id == user.id)
-    )
-    if not preference:
+    if preference is None:
         preference = SupportAssistantPreference(user_id=user.id)
         db.add(preference)
-    old_value = json.dumps(
-        {
-            "pinned_ticket_ids": json.loads(preference.pinned_ticket_ids_json or "[]"),
-            "default_tab": preference.default_tab,
-            "workspace_state": json.loads(preference.workspace_state_json or "{}"),
-            "custom_tabs": json.loads(preference.custom_tabs_json or "[]"),
-        }
-    )
+    old_value = before.model_dump(exclude={"revision"})
+    if recovered:
+        old_value["recovered_fields"] = recovered
     preference.pinned_ticket_ids_json = json.dumps(ordered_ids)
     preference.default_tab = data.default_tab
     preference.workspace_state_json = json.dumps(data.workspace_state.model_dump())
@@ -304,17 +305,13 @@ def update_support_assistant_preferences(
             entity_type="SupportAssistantPreference",
             entity_id=str(user.id),
             action="support_assistant.preferences.updated",
-            old_values_json=old_value,
+            old_values_json=json.dumps(old_value),
             new_values_json=new_value,
         )
     )
     db.commit()
-    return SupportAssistantPreferenceRead(
-        pinned_ticket_ids=ordered_ids,
-        default_tab=data.default_tab,
-        workspace_state=data.workspace_state,
-        custom_tabs=data.custom_tabs,
-    )
+    db.refresh(preference)
+    return read_assistant_preferences(preference)[0]
 
 
 def _workspace_preference(db: Session, user_id: int) -> SupportAssistantPreference:
@@ -1144,6 +1141,7 @@ def list_tickets(
     root_cause_id: str | None = None,
     entitlement_status: str | None = None,
     source_channel: str | None = Query(default=None, max_length=30),
+    bug_only: bool = False,
     uat_defect_only: bool = False,
     uat_cycle_code: str | None = Query(default=None, max_length=80),
     uat_release_version: str | None = Query(default=None, max_length=100),
@@ -1216,6 +1214,9 @@ def list_tickets(
         assigned_teams = {row.name for row in my_teams}
         routed_team_ids = {row.id for row in my_teams}
     base_statement = visible_ticket_query(db, user)
+    if bug_only:
+        bug_tickets = select(BugTicket.ticket_id).select_from(active_ticket_bug_link()).where(matching_ticket_scope())
+        base_statement = base_statement.where(Ticket.id.in_(bug_tickets))
     if uat_defect_only or uat_cycle_code or uat_release_version:
         uat_ticket_ids = select(UatDefectLink.ticket_id)
         if uat_cycle_code:
@@ -1535,7 +1536,7 @@ def list_tickets(
             last, timestamp = page[limit - 1]
             boundary = f"{timestamp}|{last.id}"
             response.headers["X-Next-Cursor"] = f"{boundary}|{sign(boundary)}"
-        return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, tickets))
+        return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, attach_bug_links(db, tickets)))
 
     sort_column = ticket_list_sort_expression(sort_by)
     ordering = sort_column.asc() if sort_direction == "asc" else sort_column.desc()
@@ -1546,7 +1547,42 @@ def list_tickets(
     else:
         statement = statement.order_by(ordering)
     tickets = list(db.scalars(statement.order_by(Ticket.id).offset(offset).limit(limit)))
-    return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, tickets))
+    return attach_ticket_queue_evidence(db, attach_ticket_sla_evidence(db, attach_bug_links(db, tickets)))
+
+
+@router.get("/filter-callers", dependencies=[Depends(current_employee)])
+def ticket_filter_callers(
+    query: str | None = Query(default=None, min_length=2, max_length=100),
+    contact_id: int | None = Query(default=None, gt=0),
+    client_id: str | None = None,
+    branch_id: str | None = None,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> list[dict[str, int | str | None]]:
+    search = (query or "").strip()
+    if contact_id is None and len(search) < 2:
+        return []
+
+    visible_callers = apply_ticket_filters(
+        visible_ticket_query(db, user),
+        client_id=client_id,
+        branch_id=branch_id,
+        requester_contact_id=contact_id,
+    ).with_only_columns(Ticket.requester_contact_id)
+    statement = select(Contact.id, Contact.full_name, Contact.phone_number).where(
+        Contact.id.in_(visible_callers)
+    )
+    if contact_id is None:
+        statement = statement.where(or_(
+            Contact.full_name.icontains(search, autoescape=True),
+            Contact.phone_number.icontains(search, autoescape=True),
+            Contact.email.icontains(search, autoescape=True),
+        ))
+    rows = db.execute(statement.order_by(Contact.full_name, Contact.id).limit(30))
+    return [
+        {"id": row.id, "name": row.full_name, "phone": row.phone_number}
+        for row in rows
+    ]
 
 
 @router.get("/filter-options")
@@ -3226,13 +3262,13 @@ def list_ticket_tasks(
     if not ticket:
         raise NotFoundError()
     ensure_ticket_access(db, user, ticket)
-    return list(
-        db.scalars(
-            select(TicketTask)
-            .where(TicketTask.ticket_id == ticket_id)
-            .order_by(TicketTask.created_at)
+    statement = select(TicketTask).where(TicketTask.ticket_id == ticket_id)
+    if user.user_type != "EMPLOYEE":
+        escalation_tasks = select(MajorIncident.escalation_task_id).where(
+            MajorIncident.primary_ticket_id == ticket_id, MajorIncident.escalation_task_id.is_not(None),
         )
-    )
+        statement = statement.where(TicketTask.id.not_in(escalation_tasks))
+    return list(db.scalars(statement.order_by(TicketTask.created_at)))
 
 
 @router.post("/{ticket_id}/tasks", response_model=TicketTaskRead, status_code=201)
@@ -3286,6 +3322,8 @@ def update_ticket_task(
         raise NotFoundError()
     ensure_ticket_access(db, actor, ticket)
     ensure_ticket_not_rejected(db, ticket)
+    if db.scalar(select(MajorIncident.id).where(MajorIncident.escalation_task_id == task.id)):
+        raise ConflictError("ESCALATION_RESULT_REQUIRED", "Return a result from the assigned Major Incident action.")
     changes = data.model_dump(exclude_unset=True)
     if changes.get("assigned_user_id"):
         assignee = db.get(User, changes["assigned_user_id"])
@@ -4979,6 +5017,15 @@ def escalate_ticket(
     db: Session = Depends(get_db),
     actor: User = Depends(current_employee),
 ) -> Ticket:
+    ticket = apply_ticket_escalation(ticket_id, data, request, db, actor)
+    db.commit()
+    db.refresh(ticket)
+    return ticket
+
+
+def apply_ticket_escalation(
+    ticket_id: int, data: TicketEscalation, request: Request, db: Session, actor: User,
+) -> Ticket:
     ensure_escalation_permission(db, actor, create_child=data.create_child)
     if data.create_child:
         lock_ticket_work(db, ticket_id)
@@ -5113,7 +5160,7 @@ def escalate_ticket(
                     impact=ticket.impact,
                     urgency=ticket.urgency,
                     priority=ticket.priority,
-                    subject=f"Escalation support: {ticket.subject}",
+                    subject=f"Escalation support: {ticket.subject}"[:300],
                     description=f"Child ticket created from {ticket.ticket_number}.\n\nEscalation request: {data.reason}",
                 )
                 db.add(child)
@@ -5149,8 +5196,6 @@ def escalate_ticket(
                         deduplication_key=f"escalation-child:{child.id}:user:{assignee.id}",
                     )
                 )
-    db.commit()
-    db.refresh(ticket)
     return ticket
 
 

@@ -78,6 +78,7 @@ type SiteSettings = {
   assign_available_only: boolean;
   assign_online_only: boolean;
   resolution_details_required_on_close: boolean;
+  bulk_default_resolution_text?: string;
   first_response_start_mode: "TICKET_CREATED" | "FIRST_DEDICATED_ASSIGNMENT";
   live_ticket_update_enabled: boolean;
   live_ticket_update_closed_poll_seconds: number;
@@ -289,7 +290,7 @@ export function SystemOperationsPage() {
       setGeneralDirty(false);
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ["site-settings", "general"],
+          queryKey: ["site-settings"],
         }),
         queryClient.invalidateQueries({ queryKey: ["server-clock"] }),
       ]);
@@ -378,6 +379,7 @@ export function SystemOperationsPage() {
       assign_online_only: data.get("assign_online_only") === "on",
       resolution_details_required_on_close:
         data.get("resolution_details_required_on_close") === "on",
+      bulk_default_resolution_text: String(data.get("bulk_default_resolution_text") ?? "").trim(),
       first_response_start_mode:
         siteSettings.data.values.first_response_start_mode,
       live_ticket_update_enabled:
@@ -927,6 +929,16 @@ export function SystemOperationsPage() {
                 />
               }
               label="Require resolution, root cause and service provided only when closing"
+            />
+            <TextField
+              name="bulk_default_resolution_text"
+              label={t("ticketsList.bulkSharedResolution")}
+              helperText={t("ticketsList.bulkDefaultResolutionHelp")}
+              defaultValue={siteSettings.data.values.bulk_default_resolution_text ?? ""}
+              fullWidth
+              multiline
+              minRows={2}
+              inputProps={{ minLength: 5, maxLength: 10000 }}
             />
             <Alert severity="info">
               When enabled, Resolve changes only the status. Resolved tickets with missing

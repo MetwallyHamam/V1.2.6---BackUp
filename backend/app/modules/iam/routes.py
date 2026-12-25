@@ -72,6 +72,7 @@ from app.modules.iam.schemas import (
     PasswordChangeRequest,
     PasswordResetConfirm,
     PermissionRead,
+    ProfileAppearanceUpdate,
     ProfileAssignment,
     ProfileCreate,
     ProfilePermissionsUpdate,
@@ -744,6 +745,18 @@ def update_profile_preferences(
     user.profile_picture_url = data.profile_picture_url
     if data.preferred_language is not None:
         user.preferred_language = data.preferred_language
+    db.commit()
+    return me_endpoint(user, db)
+
+
+@auth_router.put("/me/appearance", response_model=CurrentUserRead)
+def update_profile_appearance(
+    data: ProfileAppearanceUpdate,
+    user: User = Depends(authenticated_user),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    user.theme_mode = data.theme_mode
+    user.profile_picture_url = data.profile_picture_url
     db.commit()
     return me_endpoint(user, db)
 

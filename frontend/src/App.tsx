@@ -264,6 +264,8 @@ const PortalCreateTicketPage = lazy(() =>
     default: module.PortalCreateTicketPage,
   })),
 );
+const BugsPage = lazy(() => import("./pages/BugsPage").then(({ BugsPage }) => ({ default: BugsPage })));
+const BugDetailPage = lazy(() => import("./pages/BugsPage").then(({ BugDetailPage }) => ({ default: BugDetailPage })));
 const PortalDashboardPage = lazy(() =>
   import("./pages/PortalDashboardPage").then((module) => ({
     default: module.PortalDashboardPage,
@@ -732,6 +734,9 @@ export function App() {
             <Route path="access-requests" element={<AccessRequestsPage />} />
             <Route path="saved-views" element={<SavedViewsPage />} />
             <Route path="tickets" element={<TicketsPage />} />
+            <Route path="bugs" element={<BugsPage />} />
+            <Route path="bugs/:id" element={<BugDetailPage />} />
+            <Route path="reports/bugs" element={<BugsPage report />} />
             <Route
               element={<PermissionRoute anyOf={["ticket.template.manage"]} />}
             >
@@ -825,6 +830,7 @@ export function App() {
               element={<Navigate to="/knowledge?section=training" replace />}
             />
             <Route path="portal/tickets" element={<PortalTicketsPage />} />
+            <Route path="portal/bugs" element={<BugsPage portal />} />
             <Route path="portal/change-requests" element={<PortalChangeRequestsPage />} />
             <Route path="portal/change-requests/:id" element={<PortalTicketDetailPage changeRequest />} />
             <Route element={<PermissionRoute anyOf={["ticket.create"]} />}>

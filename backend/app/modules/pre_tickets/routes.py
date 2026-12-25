@@ -41,6 +41,7 @@ from app.modules.pre_tickets.schemas import (
     PreTicketReasonAction,
     PreTicketResponse,
 )
+from app.modules.projects.numbering import lock_number_allocation
 from app.modules.tickets.models import TicketType
 from app.modules.tickets.schemas import TicketCreate
 from app.modules.tickets.service import create_ticket
@@ -363,11 +364,17 @@ def _profile_ticket_data(db: Session, item: EngineerPreTicket, data: PreTicketCo
     return TicketCreate(ticket_type_id=ticket_type_id, client_id=context["client_id"], branch_id=context["branch_id"], requester_contact_id=context["requester_contact_id"], product_id=context["product_id"], product_module_id=context["product_module_id"], service_id=context["service_id"], assigned_user_id=assigned_user_id, source_channel="ENGINEER_PRE_TICKET", impact=mapped["impact"], urgency=mapped["urgency"], subject=item.title, description=item.initial_description, request_entitlement_approval=True, entitlement_approval_justification=f"Uncovered Pre-Ticket {item.pre_ticket_number} requires contract entitlement approval before work begins.", submission_idempotency_key=f"pre-ticket-approval:{item.id}:{data.conversion_idempotency_key}", creation_idempotency_key=f"pre-ticket:{item.id}:{data.conversion_idempotency_key}")
 
 
+def _load_for_conversion(db: Session, pre_ticket_id: int) -> EngineerPreTicket:
+    lock_number_allocation(db, f"mihub:pre-ticket-conversion:{pre_ticket_id}")
+    item = db.get(EngineerPreTicket, pre_ticket_id, populate_existing=True)
+    if item is None:
+        raise NotFoundError("Pre-Ticket does not exist.")
+    return item
+
+
 @router.post("/{pre_ticket_id}/convert", response_model=PreTicketRead)
 def convert_and_assign_to_creator(pre_ticket_id: int, data: PreTicketConvert, db: Session = Depends(get_db), actor: User = Depends(require_permission("ticket.pre_ticket.convert_assign"))) -> EngineerPreTicket:
-    item = db.get(EngineerPreTicket, pre_ticket_id)
-    if not item:
-        raise NotFoundError("Pre-Ticket does not exist.")
+    item = _load_for_conversion(db, pre_ticket_id)
     if item.status == "CONVERTED":
         return item
     if item.version != data.expected_version or item.status not in {"SUBMITTED", "CLAIMED"} or (item.status == "CLAIMED" and item.claimed_by_user_id != actor.id):
@@ -378,7 +385,7 @@ def convert_and_assign_to_creator(pre_ticket_id: int, data: PreTicketConvert, db
     assignee = creator if creator.user_type == "EMPLOYEE" else actor
     ticket_data = _profile_ticket_data(db, item, data, assignee.id)
     completed_context = {key: getattr(ticket_data, key) for key in ("client_id", "branch_id", "requester_contact_id", "product_id", "product_module_id", "service_id") if getattr(item, key) is None and getattr(ticket_data, key) is not None}
-    ticket = create_ticket(db, ticket_data, actor, allow_controlled_assignment=True)
+    ticket = create_ticket(db, ticket_data, actor, allow_controlled_assignment=True, commit=False)
     for key, value in completed_context.items():
         setattr(item, key, value)
     item.status, item.claimed_by_user_id, item.claimed_at = "CONVERTED", actor.id, item.claimed_at or server_now()
@@ -397,9 +404,7 @@ def convert_and_assign_to_creator(pre_ticket_id: int, data: PreTicketConvert, db
 @router.post("/{pre_ticket_id}/confirm", response_model=PreTicketRead)
 def confirm_and_create_ticket(pre_ticket_id: int, data: PreTicketConvert, db: Session = Depends(get_db), actor: User = Depends(require_permission("ticket.pre_ticket.fast_convert.self"))) -> EngineerPreTicket:
     """Create one official ticket for the submitting engineer using the governed profile."""
-    item = db.get(EngineerPreTicket, pre_ticket_id)
-    if not item:
-        raise NotFoundError("Pre-Ticket does not exist.")
+    item = _load_for_conversion(db, pre_ticket_id)
     if item.status == "CONVERTED" and item.submitted_by_user_id == actor.id:
         return item
     if any(getattr(data, key) is not None for key in ("client_id", "requester_contact_id", "product_id", "product_module_id", "service_id")):
@@ -409,7 +414,10 @@ def confirm_and_create_ticket(pre_ticket_id: int, data: PreTicketConvert, db: Se
         raise AuthorizationError(details={"required_permissions": ["ticket.create", "ticket.assign.self"]})
     if item.submitted_by_user_id != actor.id or item.status != "SUBMITTED" or item.version != data.expected_version:
         raise ConflictError("PRE_TICKET_CONFLICT", "Only your unclaimed current Pre-Ticket can be confirmed.")
-    ticket = create_ticket(db, _profile_ticket_data(db, item, data, actor.id), actor, allow_controlled_assignment=True)
+    ticket = create_ticket(
+        db, _profile_ticket_data(db, item, data, actor.id), actor,
+        allow_controlled_assignment=True, commit=False,
+    )
     item.status = "CONVERTED"
     item.converted_by_user_id = actor.id
     item.converted_at = server_now()

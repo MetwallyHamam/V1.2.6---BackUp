@@ -14,6 +14,7 @@ from app.api.dependencies import current_user, require_permission
 from app.core.clock import server_now, server_timezone, server_today
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
+from app.modules.bugs.models import PortalBugReport
 from app.modules.client_portal.schemas import (
     PortalAnnouncement,
     PortalChangeRequestPage,
@@ -70,6 +71,7 @@ from app.modules.sla.service import (
     first_dedicated_assignments,
     resolution_sla_results,
 )
+from app.modules.projects.numbering import lock_number_allocation
 from app.modules.tickets.models import (
     Ticket,
     TicketComment,
@@ -95,6 +97,7 @@ from app.modules.tickets.service import (
     transition_ticket,
     visible_ticket_query,
 )
+from app.modules.tickets.work_sessions import lock_ticket_work
 from app.modules.uat.models import DeploymentPlan, UatCycle
 
 router = APIRouter(prefix="/portal", tags=["client portal"])
@@ -1351,7 +1354,21 @@ def create_portal_ticket(
             "Change details are accepted only for the Change Request ticket type.",
         )
     source_channel = "MOSAIC" if data.creation_method == "MOSAIC" else "CLIENT_PORTAL"
-    return create_ticket(db, data.model_copy(update={"source_channel": source_channel}), user)
+    ticket_data = data.model_copy(update={"source_channel": source_channel})
+    if data.bug_expected is None:
+        return create_ticket(db, ticket_data, user)
+    if is_change or not data.bug_expected.strip():
+        raise ConflictError("INVALID_BUG_REPORT", "Report a bug on a support ticket and describe the expected behavior.")
+    lock_number_allocation(db, f"SupportHub.PortalBugSubmission.{user.id}")
+    ticket = create_ticket(db, ticket_data, user, commit=False)
+    if ticket.created_by_user_id != user.id or ticket.client_id != data.client_id:
+        raise ConflictError("BUG_REPORT_TICKET_MISMATCH", "This submission belongs to a different ticket.")
+    lock_ticket_work(db, ticket.id)
+    if db.get(PortalBugReport, ticket.id) is None:
+        db.add(PortalBugReport(ticket_id=ticket.id, expected=data.bug_expected.strip()))
+    db.commit()
+    db.refresh(ticket)
+    return ticket
 
 
 @router.get("/tickets/{ticket_id}", response_model=PortalTicketRead)

@@ -14,12 +14,16 @@ from app.modules.tickets.models import Ticket, TicketStatus, TicketType
 
 
 def test_approval_group_code_is_generated_automatically(
-    client: TestClient, admin_headers: dict[str, str]
+    client: TestClient, admin_headers: dict[str, str], database: Session,
 ) -> None:
+    actor = database.scalar(select(User).where(User.username == "admin"))
+    options = client.get("/api/v1/entitlement-approvals/groups/member-options", headers=admin_headers)
+    assert options.status_code == 200, options.text
+    assert {"id": actor.id, "name": actor.full_name} in options.json()
     response = client.post(
         "/api/v1/entitlement-approvals/groups",
         headers=admin_headers,
-        json={"name": "Automatic Approval Group", "member_user_ids": [], "is_active": True},
+        json={"name": "Automatic Approval Group", "member_user_ids": [actor.id], "is_active": True},
     )
     assert response.status_code == 201, response.text
     assert response.json()["code"].startswith("AGR-")

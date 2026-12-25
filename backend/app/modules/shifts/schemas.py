@@ -1,8 +1,17 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from datetime import date as DateType
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_serializer,
+    model_validator,
+)
+
+from app.core.clock import as_server_time
 
 
 class ShiftCreate(BaseModel):
@@ -41,6 +50,32 @@ class ShiftStatusUpdate(BaseModel):
     reason: str = Field(min_length=5, max_length=500)
 
 
+class ShiftScheduleAdjustment(BaseModel):
+    action: Literal["LEAVE", "SWAP", "MOVE"]
+    expected_updated_at: datetime
+    other_shift_id: int | None = Field(default=None, gt=0)
+    other_updated_at: datetime | None = None
+    target_user_id: int | None = Field(default=None, gt=0)
+    shift_type_id: int | None = Field(default=None, gt=0)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=500)]
+
+    @model_validator(mode="after")
+    def validate_action(self) -> "ShiftScheduleAdjustment":
+        swap_fields = (self.other_shift_id, self.other_updated_at)
+        move_fields = (self.starts_at, self.ends_at)
+        if self.action == "SWAP" and any(field is None for field in swap_fields):
+            raise ValueError("Select the other scheduled shift.")
+        if self.action != "SWAP" and any(field is not None for field in swap_fields):
+            raise ValueError("A second shift is only used for a swap.")
+        if self.action == "MOVE" and any(field is None for field in move_fields):
+            raise ValueError("Enter the new shift start and end.")
+        if self.action != "MOVE" and any(field is not None for field in (*move_fields, self.shift_type_id, self.target_user_id)):
+            raise ValueError("New dates, shift type and engineer are only used when moving a shift.")
+        return self
+
+
 class ShiftRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
@@ -53,11 +88,17 @@ class ShiftRead(BaseModel):
     ends_at: datetime
     notes: str | None
     status: str
+    updated_at: datetime
+
+    @field_serializer("starts_at", "ends_at", "updated_at", when_used="json")
+    def serialize_server_time(self, value: datetime) -> datetime:
+        return as_server_time(value)
 
 
 class ShiftCalendarRead(ShiftRead):
     employee_name: str
     shift_name: str
+    shift_type_code: str
     shift_color: str
     shift_icon: str | None = None
     presence_status: Literal["ACTIVE", "IDLE", "OFFLINE"] | None = None
@@ -495,8 +536,24 @@ class ShiftPatternRead(ShiftPatternWrite):
     id: int
 
 
+class ShiftCopyOverride(BaseModel):
+    source_shift_id: int = Field(gt=0)
+    target_week_start: datetime
+    excluded: bool = False
+    assigned_user_id: int | None = Field(default=None, gt=0)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def validate_times(self) -> "ShiftCopyOverride":
+        if (self.starts_at is None) != (self.ends_at is None):
+            raise ValueError("Provide both start and end when changing the shift time.")
+        return self
+
+
 class ShiftDuplicateWeek(BaseModel):
     source_week_start: datetime
+    source_week_end: datetime | None = None
     target_week_start: datetime | None = None
     target_week_starts: list[datetime] = Field(default_factory=list, max_length=52)
     user_id: int | None = None
@@ -504,18 +561,29 @@ class ShiftDuplicateWeek(BaseModel):
     assignment_mode: Literal["KEEP_ENGINEERS", "ROTATE_ENGINEERS", "AUTO_BALANCE"] = "KEEP_ENGINEERS"
     rotation_id: int | None = None
     preview_hash: str | None = Field(default=None, min_length=64, max_length=64)
+    overrides: list[ShiftCopyOverride] = Field(default_factory=list, max_length=5000)
 
     @model_validator(mode="after")
     def valid_targets(self) -> "ShiftDuplicateWeek":
+        self.source_week_start = as_server_time(self.source_week_start)
+        if self.source_week_end is not None:
+            self.source_week_end = as_server_time(self.source_week_end)
+            if not self.source_week_start < self.source_week_end <= self.source_week_start + timedelta(days=7):
+                raise ValueError("Select a source date range of one to seven days.")
         targets = [*self.target_week_starts]
         if self.target_week_start is not None:
             targets.append(self.target_week_start)
-        self.target_week_starts = sorted(set(targets))
+        self.target_week_starts = sorted({as_server_time(target) for target in targets})
         if not self.target_week_starts:
             raise ValueError("Select at least one target week.")
         if self.assignment_mode == "ROTATE_ENGINEERS" and self.rotation_id is None:
             raise ValueError("Rotating engineers requires an assignment rotation.")
         return self
+
+
+class ShiftCopyEngineer(BaseModel):
+    id: int
+    name: str
 
 
 class ShiftDuplicatePreviewItem(BaseModel):
@@ -527,7 +595,10 @@ class ShiftDuplicatePreviewItem(BaseModel):
     source_user_id: int
     assigned_user_id: int | None
     assigned_user_name: str | None
-    status: Literal["READY", "CONFLICT", "NO_ELIGIBLE_EMPLOYEE"]
+    source_user_name: str | None = None
+    shift_type_name: str
+    eligible_engineer_ids: list[int]
+    status: Literal["READY", "CONFLICT", "NO_ELIGIBLE_EMPLOYEE", "EXCLUDED"]
     reason: str
 
 
@@ -539,11 +610,27 @@ class ShiftDuplicatePreview(BaseModel):
     conflicts: int
     unassigned: int
     items: list[ShiftDuplicatePreviewItem]
+    engineers: list[ShiftCopyEngineer]
 
 
 class ShiftDuplicateResult(BaseModel):
     created: int
     skipped: int
+    batch_id: int | None = None
+
+
+class ShiftCopyBatchRead(BaseModel):
+    id: int
+    date_from: date
+    date_to: date
+    created_at: datetime
+    shift_count: int
+    completed_count: int
+
+
+class ShiftCopyBatchDelete(BaseModel):
+    expected_count: int = Field(gt=0)
+    reason: str = Field(min_length=5, max_length=500)
 
 
 class ShiftPatternApply(BaseModel):

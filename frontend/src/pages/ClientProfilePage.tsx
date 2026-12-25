@@ -1,3 +1,4 @@
+import { BugsOverview } from "../components/BugsOverview";
 import { serverDateInput } from "../utils/serverTime";
 import { ClientTicketActivity } from "../components/ClientTicketActivity";
 import { ClientWorkingHours } from "../components/ClientWorkingHours";
@@ -626,6 +627,7 @@ export function ClientProfilePage() {
 
   return (
     <Stack spacing={2}>
+      <BugsOverview clientId={Number(id)} />
       <Paper
         sx={{
           p: 3,

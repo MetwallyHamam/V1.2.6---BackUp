@@ -1,7 +1,7 @@
 import json
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -26,7 +26,7 @@ from app.modules.entitlements.schemas import (
     ApprovalRevokeWrite,
 )
 from app.modules.entitlements.ticket_work import REJECTED_ENTITLEMENT
-from app.modules.iam.models import AuditLog, Profile, User, UserProfile
+from app.modules.iam.models import AuditLog, Permission, Profile, ProfilePermission, User, UserPermissionOverride, UserProfile
 from app.modules.iam.service import effective_permissions
 from app.modules.notifications.models import Notification
 from app.modules.tickets.models import Ticket
@@ -287,3 +287,28 @@ def create_group(
     db.add(AuditLog(actor_user_id=actor.id, entity_type="ApprovalGroup", entity_id=str(group.id), action="approval_group.created", new_values_json=json.dumps(data.model_dump())))
     db.commit(); db.refresh(group)
     return ApprovalGroupRead(id=group.id, code=group.code, name=group.name, is_active=group.is_active, member_user_ids=list(set(data.member_user_ids)))
+
+
+@router.get("/groups/member-options")
+def approval_group_member_options(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_permission("entitlement_approval.manage")),
+) -> list[dict[str, object]]:
+    permission_code = "entitlement_approval.decide"
+    permission_id = select(Permission.id).where(Permission.code == permission_code).scalar_subquery()
+    assigned_profiles = select(ProfilePermission.profile_id).where(ProfilePermission.permission_id == permission_id)
+    profile_candidates = select(UserProfile.user_id).where(
+        UserProfile.profile_id.in_(assigned_profiles), UserProfile.is_active.in_([True]),
+    )
+    override_candidates = select(UserPermissionOverride.user_id).where(
+        UserPermissionOverride.permission_id == permission_id, UserPermissionOverride.effect == "ALLOW",
+    )
+    candidates = db.scalars(select(User).where(
+        User.user_type == "EMPLOYEE", User.is_active.in_([True]),
+        or_(User.id.in_(profile_candidates), User.id.in_(override_candidates)),
+    ).order_by(User.full_name, User.id))
+    now = server_now()
+    return [
+        {"id": user.id, "name": user.full_name}
+        for user in candidates if permission_code in effective_permissions(db, user, now).permissions
+    ]

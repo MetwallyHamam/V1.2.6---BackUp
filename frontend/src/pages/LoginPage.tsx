@@ -114,6 +114,11 @@ export function LoginPage({ implementation = false }: { implementation?: boolean
         navigate(supportAssistantLoginDestination(user), { replace: true });
         return;
       }
+      const knowledgeArticle = (location.state as { knowledgeArticle?: string } | null)?.knowledgeArticle;
+      if (knowledgeArticle && /^[1-9][0-9]{0,14}$/.test(knowledgeArticle) && !user.require_password_change) {
+        navigate(`/knowledge?article=${knowledgeArticle}`, { replace: true });
+        return;
+      }
       navigate(
         loginDestination(
           user,

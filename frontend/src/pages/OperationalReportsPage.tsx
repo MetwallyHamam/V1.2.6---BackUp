@@ -1,3 +1,4 @@
+import { BugsOverview } from "../components/BugsOverview";
 import { serverDateInput } from '../utils/serverTime'
 import { Download, OpenInNew, Search } from '@mui/icons-material'
 import { Alert, Button, Chip, InputAdornment, LinearProgress, Paper, Stack, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography } from '@mui/material'
@@ -82,6 +83,7 @@ export function OperationalReportsPage() {
   const nextCursor = query.data?.next_client_cursor
 
   return <Stack spacing={2}>
+    <BugsOverview report />
     <Paper sx={{ p: 2 }}>
       <Stack direction={{ xs: 'column', md: 'row' }} gap={1} alignItems={{ md: 'center' }}>
         <Typography variant="h4" fontWeight={900} flex={1}>{t('operationalReports.title')}</Typography>

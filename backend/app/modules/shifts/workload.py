@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.clock import server_timezone
 from app.modules.iam.models import Department, User
 from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
-from app.modules.shifts.models import Shift
+from app.modules.shifts.models import Shift, ShiftType
 from app.modules.shifts.schemas import SchedulingWorkloadRead
 from app.modules.visits.models import ClientVisitAssignment
 
@@ -38,7 +38,7 @@ def scheduling_workload(
     if not user_ids:
         return []
 
-    shifts = list(db.scalars(select(Shift).where(Shift.user_id.in_(user_ids), Shift.starts_at < ends_at, Shift.ends_at > starts_at, Shift.status != "CANCELLED")))
+    shifts = list(db.scalars(select(Shift).where(Shift.user_id.in_(user_ids), Shift.starts_at < ends_at, Shift.ends_at > starts_at, Shift.status != "CANCELLED", Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")))))
     operations = list(db.execute(select(InternalOperationAssignee.user_id, InternalOperation.starts_at, InternalOperation.ends_at).join(InternalOperation, InternalOperation.id == InternalOperationAssignee.operation_id).where(InternalOperationAssignee.user_id.in_(user_ids), InternalOperation.starts_at < ends_at, InternalOperation.ends_at > starts_at, InternalOperation.status != "CANCELLED")))
     visits = list(db.scalars(select(ClientVisitAssignment).where(ClientVisitAssignment.user_id.in_(user_ids), ClientVisitAssignment.starts_at < ends_at, ClientVisitAssignment.ends_at > starts_at, ClientVisitAssignment.status == "ASSIGNED")))
     departments = {row.id: (row.name, row.name_ar) for row in db.scalars(select(Department).where(Department.id.in_({row.department_id for row in users if row.department_id is not None})))}

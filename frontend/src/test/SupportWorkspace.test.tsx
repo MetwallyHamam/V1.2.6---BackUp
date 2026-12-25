@@ -290,6 +290,37 @@ test("Call Center tabs require their own display and underlying access permissio
   expect(state.get.mock.calls.map(([path]) => path)).not.toContain("/pre-tickets/mine");
 });
 
+test("Call Center restores its default tab and honors a tab in the URL", () => {
+  state.permissions = new Set([
+    "support_assistant.call_center.access",
+    "support_assistant.call_center.pre_ticket_queue.view",
+    "support_assistant.call_center.created_tickets.view",
+    "ticket.pre_ticket.queue.view",
+    "ticket.view.own",
+  ]);
+  state.get.mockImplementation((url: string) =>
+    Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
+  );
+  const storageKey = "mihub:call-center-default-tab:41";
+  localStorage.removeItem(storageKey);
+  try {
+    const workspace = renderWorkspace("/support-assistant-app");
+    const queueTab = screen.getByRole("tab", { selected: true }).textContent;
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Default tab" }));
+    fireEvent.click(screen.getByRole("option", { name: "Tickets I created" }));
+    workspace.unmount();
+
+    const reopened = renderWorkspace("/support-assistant-app");
+    expect(screen.getByRole("tab", { name: "Tickets I created", selected: true })).toBeInTheDocument();
+    reopened.unmount();
+
+    renderWorkspace("/support-assistant-app?cc_view=queue");
+    expect(screen.getByRole("tab", { selected: true })).toHaveTextContent(queueTab ?? "");
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
+});
+
 test("standalone Call Center uses the familiar assistant and keeps ticket creation in the app", () => {
   state.permissions = new Set([
     "support_assistant.call_center.access",
@@ -303,11 +334,14 @@ test("standalone Call Center uses the familiar assistant and keeps ticket creati
 
   expect(screen.getByText("Support Assistant", { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole("heading", { name: "Call Center Assistant" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "User profile" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Language" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Create ticket" }));
   expect(screen.getByRole("status", { name: "Current path" })).toHaveTextContent("/support-assistant-app/tickets/create");
 });
 
-test("standalone Call Center shows the quick-action menu with intake actions only", () => {
+test("standalone Call Center can close shortcut ticket creation without leaving its tab", async () => {
+  state.userType = "EMPLOYEE";
   state.permissions = new Set([
     "support_assistant.call_center.access",
     "ticket.create",
@@ -318,13 +352,19 @@ test("standalone Call Center shows the quick-action menu with intake actions onl
   state.get.mockImplementation((url: string) =>
     Promise.resolve(url === "/auth/me" ? authMe() : { data: [], headers: {} }),
   );
-  renderWorkspace("/support-assistant-app");
+  renderWorkspace("/support-assistant-app?cc_view=queue");
 
   fireEvent.click(screen.getByRole("button", { name: "Quick actions" }));
+  expect(screen.getByRole("menuitem", { name: "Add to-do" })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Create ticket" })).toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Create Pre-Ticket" })).toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Add task" })).not.toBeInTheDocument();
   expect(screen.queryByRole("menuitem", { name: "Request field visit" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Create ticket" }));
+  const dialog = await screen.findByRole("dialog");
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Back" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(screen.getByRole("status", { name: "Current path" })).toHaveAttribute("data-search", "?cc_view=queue");
 });
 
 test("a Pre-Ticket-only user opens the available module without loading tickets", async () => {
@@ -390,6 +430,11 @@ test("an authorized ticket user receives the compact open queue", async () => {
           ? Promise.resolve({ data: { pinned_ticket_ids: [] }, headers: {} })
           : url === "/internal-operations"
             ? Promise.resolve({ data: [], headers: {} })
+            : url === "/bugs/by-ticket/7"
+              ? Promise.resolve({
+                  data: { client_id: 1, title: "Payment callback", observed: "The payment callback failed." },
+                  headers: {},
+                })
             : Promise.resolve({
                 data: [
                   {
@@ -503,6 +548,12 @@ test("an authorized ticket user receives the compact open queue", async () => {
       params: expect.objectContaining({ assistant_module: "ops" }),
     }),
   );
+  fireEvent.click(screen.getByRole("menuitem", { name: "Report as bug" }));
+  const report = await screen.findByText("Report bug", { selector: "h2" });
+  expect(report).toBeInTheDocument();
+  const dialog = screen.getByRole("dialog");
+  expect(await within(dialog).findByRole("textbox", { name: "Title" })).toHaveValue("Payment callback");
+  expect(state.get).toHaveBeenCalledWith("/bugs/by-ticket/7", expect.anything());
 });
 
 test("shows active SEV1 major incidents without a scheduler", async () => {

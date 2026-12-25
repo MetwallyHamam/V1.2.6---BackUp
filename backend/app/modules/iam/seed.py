@@ -275,6 +275,7 @@ PERMISSIONS = [
     "shift.edit.team",
     "shift.edit.all",
     "shift.edit.published",
+    "shift.schedule.adjust",
     "shift.delete",
     "shift.publish",
     "shift.approve",

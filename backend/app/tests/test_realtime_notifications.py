@@ -40,6 +40,19 @@ def test_realtime_ticket_is_signed_and_valid_across_store_instances() -> None:
     assert RealtimeTicketStore().consume(f"{ticket}invalid") is None
 
 
+def test_ticket_grid_subscription_shares_notification_socket(client, admin_headers, monkeypatch) -> None:
+    grid = Mock(return_value="revision-one")
+    monkeypatch.setattr(routes, "employee_grid_revision", grid)
+    response = client.post("/api/v1/notifications/realtime-ticket", headers=admin_headers)
+    with client.websocket_connect(f"/api/v1/notifications/ws?ticket={response.json()['ticket']}") as socket:
+        assert socket.receive_json()["type"] == "notifications.changed"
+        grid.assert_not_called()
+        socket.send_text("tickets.subscribe")
+        assert socket.receive_json() == {"type": "tickets.changed", "revision": "revision-one"}
+        socket.send_text("tickets.unsubscribe")
+    grid.assert_called_once()
+
+
 def test_notification_preferences_are_persisted_per_user(
     client: TestClient, admin_headers: dict[str, str]
 ) -> None:

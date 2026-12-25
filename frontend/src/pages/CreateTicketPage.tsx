@@ -38,6 +38,7 @@ import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { MobileMultiAutocomplete } from "../components/MobileMultiAutocomplete";
 import { useAuth } from "../auth/AuthContext";
+import { TicketAttachmentRecovery, uploadTicketAttachments, type TicketAttachmentRecoveryState } from "../components/TicketAttachmentRecovery";
 import { isSupportAssistantAppPath, supportAssistantAppPath, supportAssistantReturnPath } from "../auth/supportAssistantApp";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput } from "../utils/serverTime";
@@ -370,6 +371,8 @@ function SearchableSelect({
 type CreateTicketCompletionMode = "close" | "new";
 
 type CreateTicketProps = {
+  copyFromTicketId?: number;
+  onCancel?: () => void;
   onCreated?: (mode: CreateTicketCompletionMode) => void;
 };
 
@@ -383,7 +386,7 @@ export function CreateTicketPage(props: CreateTicketProps = {}) {
   if (policy.isLoading) return <CircularProgress size={24} />;
   const draftScope = "mihub:ticket-draft:" + user?.id + ":";
   const planId = searchParams.get("work_plan");
-  const draftKey = draftScope + [searchParams.get("copy_from"), searchParams.get("work_assignment_id")].join(":") +
+  const draftKey = draftScope + [props.copyFromTicketId ?? searchParams.get("copy_from"), searchParams.get("work_assignment_id")].join(":") +
     (planId ? ":work-plan:" + planId : "");
   return <CreateTicketForm
     key={draftKey}
@@ -396,7 +399,9 @@ export function CreateTicketPage(props: CreateTicketProps = {}) {
 }
 
 function CreateTicketForm({
+  copyFromTicketId,
   onCreated,
+  onCancel,
   draftKey,
   draftScope,
   rememberDraft,
@@ -409,7 +414,7 @@ function CreateTicketForm({
   const assistant = isSupportAssistantAppPath(location.pathname);
   const ticketsPath = assistant ? `${supportAssistantAppPath}/tickets` : "/tickets";
   const [searchParams] = useSearchParams();
-  const copyFromId = Number(searchParams.get("copy_from")) || null;
+  const copyFromId = copyFromTicketId ?? (Number(searchParams.get("copy_from")) || null);
   const workAssignmentId =
     Number(searchParams.get("work_assignment_id")) || null;
   const navigation = location.state as {
@@ -419,7 +424,7 @@ function CreateTicketForm({
   const workPlan = navigation?.workPlan?.id === Number(searchParams.get("work_plan")) ? navigation?.workPlan : undefined;
   const requestedReturn = navigation?.returnTo;
   const returnTo = assistant ? supportAssistantReturnPath(requestedReturn) : requestedReturn;
-  const goBack = () => (returnTo ? navigate(returnTo) : navigate(-1));
+  const goBack = onCancel ?? (() => (returnTo ? navigate(returnTo) : navigate(-1)));
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
   const [initialDraft] = useState<TicketDraft | null>(() => {
@@ -489,6 +494,7 @@ function CreateTicketForm({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [initialAttachments, setInitialAttachments] = useState<File[]>([]);
+  const [attachmentRecovery, setAttachmentRecovery] = useState<TicketAttachmentRecoveryState | null>(null);
   const [selectedSimilarId, setSelectedSimilarId] = useState<number | null>(
     null,
   );
@@ -1137,18 +1143,15 @@ function CreateTicketForm({
           // Ticket creation succeeded; relation failure must not hide the new ticket.
         }
       }
-      const uploadFailures: string[] = [];
-      for (const file of initialAttachments) {
-        const body = new FormData();
-        body.append("file", file);
-        body.append("operation_key", crypto.randomUUID());
-        try {
-          await api.post(`/tickets/${response.data.id}/attachments`, body);
-        } catch {
-          uploadFailures.push(file.name);
-        }
+      const pending = await uploadTicketAttachments(
+        response.data.id,
+        initialAttachments.map((file) => ({ file, operationKey: crypto.randomUUID() })),
+      );
+      void queryClient.invalidateQueries({ queryKey: ["tickets"] });
+      if (pending.length) {
+        setAttachmentRecovery({ ticketId: response.data.id, ticketNumber: response.data.ticket_number, pending });
+        return;
       }
-      await queryClient.invalidateQueries({ queryKey: ["tickets"] });
       if (completionMode.current === "new") {
         formRef.current?.reset();
         setTicketOrigin(defaultTicketOrigin);
@@ -1193,11 +1196,6 @@ function CreateTicketForm({
             ticketCreated: true,
             ticketNumber: response.data.ticket_number,
             convertedFromAssignmentId: workAssignment.data.id,
-            ...(uploadFailures.length
-              ? {
-                  attachmentError: `Ticket created, but these attachments need to be retried: ${uploadFailures.join(", ")}`,
-                }
-              : {}),
           },
         });
         return;
@@ -1207,11 +1205,6 @@ function CreateTicketForm({
         state: {
           ticketCreated: true,
           ticketNumber: response.data.ticket_number,
-          ...(uploadFailures.length
-            ? {
-                attachmentError: `Ticket created, but these attachments need to be retried: ${uploadFailures.join(", ")}`,
-              }
-            : {}),
         },
       });
     } catch (requestError) {
@@ -1356,6 +1349,23 @@ function CreateTicketForm({
     } finally {
       setCallerSaving(false);
     }
+  }
+
+  if (attachmentRecovery) {
+    const canOpen = ["ticket.view.own", "ticket.view.team", "ticket.view.department", "ticket.view.all"].some(hasPermission);
+    return (
+      <TicketAttachmentRecovery
+        result={attachmentRecovery}
+        onClose={goBack}
+        onOpen={canOpen ? () => {
+          onCancel?.();
+          navigate(`${ticketsPath}/${attachmentRecovery.ticketId}`, {
+            replace: !onCancel,
+            state: { returnTo: onCancel ? location.pathname + location.search : returnTo },
+          });
+        } : undefined}
+      />
+    );
   }
 
   if (formSettings.isLoading)
@@ -2273,7 +2283,7 @@ function CreateTicketForm({
         </Box>
         <Box mt={2}>
           <Button component="label" variant="outlined" disabled={saving}>
-            Add initial attachments
+            {t("createTicket.initialAttachments")}
             <input
               hidden
               type="file"

@@ -191,6 +191,7 @@ class SiteSettingsUpdate(BaseModel):
     assign_available_only: bool
     assign_online_only: bool
     resolution_details_required_on_close: bool = False
+    bulk_default_resolution_text: str | None = Field(default=None, max_length=10000)
     first_response_start_mode: str | None = Field(default=None, pattern="^(TICKET_CREATED|FIRST_DEDICATED_ASSIGNMENT)$")
     live_ticket_update_enabled: bool = True
     live_ticket_update_closed_poll_seconds: int = Field(default=300, ge=60, le=3600)
@@ -211,6 +212,16 @@ class SiteSettingsUpdate(BaseModel):
     @classmethod
     def empty_first_response_mode(cls, value: object) -> object:
         return None if value in {None, "", "null"} else value
+
+    @field_validator("bulk_default_resolution_text")
+    @classmethod
+    def validate_bulk_default_resolution_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        if text and len(text) < 5:
+            raise ValueError("Default resolution text must be at least 5 characters.")
+        return text
 
     @field_validator("server_timezone")
     @classmethod
@@ -302,6 +313,7 @@ SITE_SETTING_CATEGORIES: dict[str, tuple[str, ...]] = {
         "assign_available_only",
         "assign_online_only",
         "resolution_details_required_on_close",
+        "bulk_default_resolution_text",
         "first_response_start_mode",
         "live_ticket_update_enabled",
         "live_ticket_update_closed_poll_seconds",
@@ -489,7 +501,7 @@ def persist_site_settings(data: SiteSettingsUpdate, db: Session) -> dict[str, ob
         if data.sla_warning_enabled and deliverable_team_ids != set(data.sla_warning_support_team_ids):
             raise ConflictError("SLA_WARNING_TEAM_WITHOUT_RECIPIENTS", "Every selected SLA warning team must have an active member with a Support Notification Email.")
     for key, value in data.model_dump().items():
-        if key == "first_response_start_mode" and value is None:
+        if key in {"first_response_start_mode", "bulk_default_resolution_text"} and value is None:
             continue
         stored = "" if value is None else json.dumps(value) if isinstance(value, list) else str(value).lower() if isinstance(value, bool) else str(value)
         row = db.get(SiteSetting, key)
@@ -584,6 +596,7 @@ def site_settings_values(db: Session) -> dict[str, object]:
         "resolution_details_required_on_close": values.get(
             "resolution_details_required_on_close", "false"
         ) == "true",
+        "bulk_default_resolution_text": values.get("bulk_default_resolution_text", ""),
         "first_response_start_mode": values.get("first_response_start_mode", "TICKET_CREATED"),
         "live_ticket_update_enabled": values.get("live_ticket_update_enabled", "true") == "true",
         "live_ticket_update_closed_poll_seconds": int(values.get("live_ticket_update_closed_poll_seconds", "300")),

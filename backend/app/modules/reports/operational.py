@@ -20,7 +20,7 @@ from app.db.session import get_db
 from app.modules.clients.models import Client
 from app.modules.iam.models import Department, DepartmentMembership, User
 from app.modules.iam.service import effective_permissions
-from app.modules.shifts.models import Shift
+from app.modules.shifts.models import Shift, ShiftType
 from app.modules.tickets.models import (
     Ticket,
     TicketAssignmentHistory,
@@ -220,6 +220,7 @@ def operational_payload(
                         Shift.starts_at <= end,
                         Shift.ends_at >= start,
                         Shift.status.in_(["PUBLISHED", "APPROVED"]),
+                        Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")),
                     )
                 )
             )

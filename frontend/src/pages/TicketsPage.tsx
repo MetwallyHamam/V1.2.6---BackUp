@@ -1,3 +1,4 @@
+import { DeclareMajorIncidentDialog, type SelectedIncidentTicket } from "../components/MajorIncidentPanel";
 import {
   BulkTicketResolutionGrid, bulkResolutionIssues, type BulkResolutionFailure,
 } from "../components/BulkTicketResolutionGrid";
@@ -6,6 +7,8 @@ import { canChangeTicketStatus, childTicketUnavailableKey, ticketPendingResponsi
 import { manualTicketOrigins, portalTicketOrigin } from "../utils/ticketOrigins";
 import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
 import { getAllOptionPages } from "../api/optionPages";
+import { TicketCallerFilter } from "../components/TicketCallerFilter";
+import { useTicketGridRefresh } from "../hooks/useTicketGridRefresh";
 import {
   Add,
   ArrowForwardIos,
@@ -21,6 +24,7 @@ import {
   ExpandMore,
   FilterAlt,
   MoreVert,
+  Refresh,
   Save,
   Search,
   Send,
@@ -35,6 +39,7 @@ import {
 } from "@mui/icons-material";
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Avatar,
@@ -73,13 +78,14 @@ import {
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { SemanticLink } from "../components/SemanticLink";
+import { TicketContextActionDialog, type TicketContextAction } from "../components/TicketContextActionDialog";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
 import { TicketShareDialog } from "../components/TicketShareDialog";
 import { AddChildTicketDialog } from "../components/AddChildTicketDialog";
@@ -94,6 +100,7 @@ import {
 import { serverDateInput } from "../utils/serverTime";
 
 type Ticket = TicketResolutionFields & {
+  bug_id?: number | null;
   id: number;
   ticket_number: string;
   subject: string;
@@ -118,7 +125,7 @@ type Ticket = TicketResolutionFields & {
   uat_test_code?: string;
   uat_release_version?: string;
   ticket_type_id: number;
-  branch_id?: number;
+  branch_id?: number | null;
   branch_name?: string | null;
   requester_contact_id?: number;
   requester_name?: string;
@@ -543,6 +550,7 @@ const filterKeys = [
   "subject",
   "search",
   "uat_defect_only",
+  "bug_only",
   "uat_cycle_code",
   "uat_release_version",
   "description",
@@ -608,7 +616,6 @@ const filterKeys = [
   "assigned_to",
 ];
 const hiddenFilterKeys = [
-  "requester_contact_id",
   "country_id",
   "zone",
   "location_id",
@@ -631,11 +638,11 @@ const hiddenFilterKeys = [
   "incomplete_resolution_only",
   "without_product",
 ];
+const mainFilterKeys = ["client_id", "status_code", "branch_id", "assigned_user_id", "requester_contact_id"];
 const defaultFilterKeys = [
+  ...mainFilterKeys,
   "ticket_number",
   "source_channel",
-  "status_code",
-  "assigned_user_id",
   "created_from",
   "created_to",
 ];
@@ -644,6 +651,7 @@ const filterLabels: Record<string, string> = {
   subject: "Subject",
   search: "Search",
   uat_defect_only: "UAT defects only",
+  bug_only: "Bugs only",
   uat_cycle_code: "UAT cycle code",
   uat_release_version: "UAT release",
   description: "Description",
@@ -660,6 +668,7 @@ const filterLabels: Record<string, string> = {
   security_incident_flag: "Security incident",
   resolution_summary: "Resolution summary",
   client_id: "Client",
+  requester_contact_id: "Caller",
   branch_id: "Branch / site",
   assigned_user_id: "Engineer",
   assigned_team: "Support team",
@@ -960,6 +969,96 @@ export function filtersForEscalationTransition(tab: TicketQueueTab): Filters {
   return tab === "escalations" ? withEscalationQueue(defaults, "sent") : defaults;
 }
 
+function TicketGridScroll({ children, visible }: { children: ReactNode; visible: boolean }) {
+  const { t } = useTranslation();
+  const grid = useRef<HTMLDivElement>(null);
+  const scrollbar = useRef<HTMLDivElement>(null);
+  const [scrollbarBounds, setScrollbarBounds] = useState({ left: 0, width: 0, contentWidth: 0 });
+
+  useLayoutEffect(() => {
+    const viewport = grid.current;
+    const table = viewport?.firstElementChild;
+    if (!viewport || !table) return;
+
+    const measure = () => {
+      const { left, width } = viewport.getBoundingClientRect();
+      const scrollRange = viewport.scrollWidth - viewport.clientWidth;
+      const contentWidth = scrollRange > 0 ? Math.round(width) + scrollRange : 0;
+      setScrollbarBounds((current) =>
+        current.left === left && current.width === width && current.contentWidth === contentWidth
+          ? current
+          : { left, width, contentWidth },
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    observer.observe(table);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (scrollbar.current && grid.current) {
+      scrollbar.current.scrollLeft = grid.current.scrollLeft;
+    }
+  }, [scrollbarBounds.contentWidth]);
+
+  const scrollLabel = t("ticketsList.horizontalScroll", {
+    defaultValue: "Scroll ticket columns horizontally",
+  });
+
+  return (
+    <Box sx={{ display: { xs: "none", md: visible ? "block" : "none" }, minWidth: 0 }}>
+      {scrollbarBounds.contentWidth > 0 && (
+        <Box
+          ref={scrollbar}
+          role="region"
+          aria-label={scrollLabel}
+          tabIndex={0}
+          onScroll={(event) => {
+            if (grid.current) grid.current.scrollLeft = event.currentTarget.scrollLeft;
+          }}
+          sx={{
+            position: "fixed",
+            bottom: 0,
+            left: scrollbarBounds.left,
+            width: scrollbarBounds.width,
+            zIndex: 5,
+            overflowX: "scroll",
+            overscrollBehaviorInline: "contain",
+            bgcolor: "background.paper",
+            borderTop: 1,
+            borderColor: "divider",
+            scrollbarColor: "auto",
+          }}
+        >
+          <Box sx={{ width: scrollbarBounds.contentWidth, height: "4px" }} />
+        </Box>
+      )}
+      <Box
+        ref={grid}
+        role="region"
+        aria-label={t("ticketsList.title", { defaultValue: "Tickets" })}
+        tabIndex={0}
+        onScroll={(event) => {
+          if (scrollbar.current) scrollbar.current.scrollLeft = event.currentTarget.scrollLeft;
+        }}
+        sx={{
+          overflowX: "auto",
+          overscrollBehaviorInline: "contain",
+          maxHeight: "max(12rem, calc(100dvh - 15rem))",
+        }}
+      >
+        {children}
+      </Box>
+    </Box>
+  );
+}
+
 export function TicketsPage() {
   const [exportingTickets, setExportingTickets] = useState(false);
   const [ticketExportProgress, setTicketExportProgress] = useState<number | null>(null);
@@ -1026,7 +1125,6 @@ export function TicketsPage() {
       ]),
     ),
   );
-  const [filterToAdd, setFilterToAdd] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [editingViewId, setEditingViewId] = useState<number | null>(null);
@@ -1072,6 +1170,11 @@ export function TicketsPage() {
   const [visibleColumns, setVisibleColumns] =
     useState<string[]>(defaultColumns);
   const [selectedIds, setSelectedIds] = useState<number[]>(returnPosition?.selectedIds ?? []);
+  const toggleTicketSelection = (ticketId: number) => {
+    setSelectedIds((current) => current.includes(ticketId)
+      ? current.filter((id) => id !== ticketId)
+      : [...current, ticketId]);
+  };
   const rememberTicketPosition = (ticketId: number) => {
     const position: TicketListPosition = {
       locationKey: location.key,
@@ -1094,22 +1197,32 @@ export function TicketsPage() {
       // History navigation still works when session storage is unavailable.
     }
   };
+  const [contextAction, setContextAction] = useState<TicketContextAction | null>(null);
   const openTicket = (ticketId: number, action?: string) => {
+    if (action) {
+      setContextAction({ ticketId, action });
+      return;
+    }
     rememberTicketPosition(ticketId);
-    navigate(`/tickets/${ticketId}${action ? `?action=${action}` : ""}`, {
+    navigate(`/tickets/${ticketId}`, {
       state: ticketLinkState,
     });
   };
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [majorIncidentTickets, setMajorIncidentTickets] = useState<SelectedIncidentTicket[]>([]);
   const [bulkTeam, setBulkTeam] = useState("");
   const [bulkUser, setBulkUser] = useState("");
-  const [bulkReason, setBulkReason] = useState("");
+  const [bulkReasonDraft, setBulkReason] = useState<string>();
   const [statusOpen, setStatusOpen] = useState(false);
   const [bulkResolutionTickets, setBulkResolutionTickets] = useState<Ticket[]>([]);
   const [bulkResolutionDrafts, setBulkResolutionDrafts] = useState<Record<number, TicketResolutionFields>>({});
   const [bulkResolutionFailures, setBulkResolutionFailures] = useState<Record<number, BulkResolutionFailure>>({});
   const [bulkResolvedCount, setBulkResolvedCount] = useState(0);
   const [bulkStatus, setBulkStatus] = useState("");
+  const bulkStatusRequiresReason = isPendingStatusCode(bulkStatus) || ["CANCELLED", "REOPENED"].includes(bulkStatus);
+  const bulkReason = bulkReasonDraft ?? (statusOpen && bulkStatusRequiresReason
+    ? t(`ticketQuickReasons.${bulkStatus}`, { defaultValue: t("ticketQuickReasons.PENDING") })
+    : "");
   const [choosePendingStatus, setChoosePendingStatus] = useState(false);
   const [bulkPendingOwner, setBulkPendingOwner] = useState("");
   const [bulkPendingFollowUp, setBulkPendingFollowUp] = useState("");
@@ -1178,7 +1291,10 @@ export function TicketsPage() {
     queryKey: ["site-settings", "ticket-resolution-workflow"],
     queryFn: async () =>
       (
-        await api.get<{ resolution_details_required_on_close?: boolean }>(
+        await api.get<{
+          resolution_details_required_on_close?: boolean;
+          bulk_default_resolution_text?: string;
+        }>(
           "/system/site-settings",
         )
       ).data,
@@ -1434,6 +1550,16 @@ export function TicketsPage() {
       ...overrides,
     });
   };
+  const resetTicketFilters = () => {
+    setDateType("created");
+    setDatePreset("today");
+    setFilters(filtersFromSearchParams(new URLSearchParams(), true));
+    setVisibleFilterKeys(defaultFilterKeys.filter(
+      (key) => key !== "assigned_user_id" || canUseAssignmentFilters,
+    ));
+    setActiveSavedViewId(null);
+    setPage(0);
+  };
   const removeFilter = (key: string) => {
     updateFilter(key, "");
     setVisibleFilterKeys((current) => current.filter((item) => item !== key));
@@ -1533,7 +1659,19 @@ export function TicketsPage() {
     // Wait for it so the provisional Today range never flashes incorrect rows.
     enabled: ticketQueryReady && !preTicketsTab && !reportsTab,
     staleTime: returnPosition ? 30_000 : undefined,
-    refetchInterval: effectiveViewMode === "CARDS" ? 15_000 : false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  const ticketUpdates = useTicketGridRefresh({
+    userId: user?.id,
+    enabled: ticketQueryReady && !preTicketsTab && !reportsTab,
+    paused: Boolean(
+      page > 0 || selectedIds.length || rowMenu || contextAction || previewTicket || draggedTicketId ||
+      bulkOpen || statusOpen || cardTransitionTicket || majorIncidentTickets.length || filtersOpen ||
+      saveOpen || columnsOpen || deleteOpen,
+    ),
+    fetching: tickets.isFetching,
+    reload: tickets.refetch,
   });
   const statuses = useQuery({
     queryKey: ["ticket-statuses"],
@@ -2303,7 +2441,7 @@ export function TicketsPage() {
       setBulkOpen(false);
       setBulkTeam("");
       setBulkUser("");
-      setBulkReason("");
+      setBulkReason(undefined);
       await queryClient.invalidateQueries({ queryKey: ["tickets"] });
     },
   });
@@ -2410,7 +2548,7 @@ export function TicketsPage() {
       setStatusOpen(false);
       setChoosePendingStatus(false);
       setBulkStatus("");
-      setBulkReason("");
+      setBulkReason(undefined);
       setBulkPendingOwner("");
       setBulkPendingFollowUp("");
       setCardTransitionTicket(null);
@@ -2483,7 +2621,7 @@ export function TicketsPage() {
     onSuccess: async () => {
       setSelectedIds([]);
       setDeleteOpen(false);
-      setBulkReason("");
+      setBulkReason(undefined);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["tickets"] }),
         queryClient.invalidateQueries({
@@ -2623,7 +2761,7 @@ export function TicketsPage() {
       const response = await api.get<string>("/reports/tickets.xlsx/progress", {
         params: {
           ...activeFilters,
-          ...(queueTab === "escalations" ? ticketListParams : {}),
+          ...ticketListParams,
           columns: listColumns.join(","),
         },
         responseType: "text",
@@ -2815,6 +2953,15 @@ export function TicketsPage() {
             value: String(item.id),
             label: item.name,
           })) ?? [],
+        );
+      case "requester_contact_id":
+        return (
+          <TicketCallerFilter
+            value={filters.requester_contact_id ?? ""}
+            clientId={filters.client_id}
+            branchId={filters.branch_id}
+            onChange={(value) => updateFilter(key, value)}
+          />
         );
       case "branch_id":
         return multiSelect(
@@ -3111,6 +3258,9 @@ export function TicketsPage() {
             >
               {ticket.ticket_number}
             </SemanticLink>
+            {ticket.bug_id && <SemanticLink to={`/bugs/${ticket.bug_id}`} onClick={(event) => event.stopPropagation()}>
+              <Chip size="small" color="warning" label="Bug" clickable />
+            </SemanticLink>}
             {ticketApprovalRejected(ticket) && <Chip size="small" color="error" label="Approval rejected" />}
             {ticket.source_channel === "CLIENT_PORTAL" && (
               <Chip
@@ -3321,6 +3471,14 @@ export function TicketsPage() {
           clients.data?.find((item) => item.id === ticket.client_id)?.name ??
           t("ticketsList.unknownClient")
         );
+      case "branch": {
+        if (ticket.branch_id == null) return t("clientTicketActivity.noBranch");
+        const branch = ticket.branch_name?.trim() ||
+          branches.data?.find((item) => item.id === ticket.branch_id)?.name ||
+          `${columnLabel("branch", "Branch")} #${ticket.branch_id}`;
+        const client = ticket.client_name ?? clients.data?.find((item) => item.id === ticket.client_id)?.name;
+        return client && splitFilter(filters.client_id).length !== 1 ? `${branch} · ${client}` : branch;
+      }
       case "source_channel":
         return ticket.source_channel
           ? t(`ticketOrigins.${ticket.source_channel}`, {
@@ -3373,6 +3531,8 @@ export function TicketsPage() {
         return String(ticket.department_id ?? "__none");
       case "client":
         return String(ticket.client_id ?? "__unknown");
+      case "branch":
+        return `branch:${ticket.branch_id ?? "none"}`;
       case "source_channel":
         return ticket.source_channel || "__unspecified";
       case "entitlement_status":
@@ -3381,11 +3541,21 @@ export function TicketsPage() {
         return "__all";
     }
   };
+  const listGroupKey = (ticket: Ticket) => groupBy === "branch" ? groupValue(ticket) : groupLabel(ticket);
   const displayedTickets = effectiveGroupBy
     ? [...(tickets.data?.items ?? [])].sort((left, right) =>
-        groupLabel(left).localeCompare(groupLabel(right)),
+        groupLabel(left).localeCompare(groupLabel(right)) ||
+        (groupBy === "branch" ? groupValue(left).localeCompare(groupValue(right)) : 0),
       )
     : (tickets.data?.items ?? []);
+  const selectableTicketIds = displayedTickets
+    .filter((ticket) => !ticketWorkBlocked(ticket))
+    .map((ticket) => ticket.id);
+  const selectedOnPageCount = selectableTicketIds.filter((id) => selectedIds.includes(id)).length;
+  const allSelectableTicketsSelected = selectableTicketIds.length > 0 &&
+    selectedOnPageCount === selectableTicketIds.length;
+  const startsListGroup = (ticket: Ticket, index: number) =>
+    index === 0 || listGroupKey(displayedTickets[index - 1]) !== listGroupKey(ticket);
   const allCardGroups = (() => {
     if (groupBy === "status") {
       const catalog = statuses.data ?? [];
@@ -3512,7 +3682,7 @@ export function TicketsPage() {
     setCardTransitionTicket(ticket);
     setBulkStatus(statusCode);
     setChoosePendingStatus(choosePending);
-    setBulkReason("");
+    setBulkReason(undefined);
     setBulkPendingOwner(String(user?.id ?? ""));
     setBulkPendingFollowUp(
       statusCode.startsWith("PENDING_")
@@ -3592,6 +3762,7 @@ export function TicketsPage() {
   ) => {
     if (!rowMenu) return;
     openTicket(rowMenu.ticket.id, action);
+    setOtherActionsAnchor(null);
     setRowMenu(null);
   };
   const prepareTicketReport = async (reportType: "TICKET" | "INCIDENT") => {
@@ -3662,6 +3833,26 @@ export function TicketsPage() {
   const menuStatusCode = statuses.data?.find((status) => status.id === menuTicket?.status_id)?.code;
   const childTicketReason = childTicketUnavailableKey(menuTicket, menuStatusCode, hasPermission, trashTab);
   const childTicketUnavailable = childTicketReason ? t(childTicketReason) : undefined;
+  const describeIncidentSelection = (ids: number[]): SelectedIncidentTicket[] => ids.map((id) => {
+    const ticket = tickets.data?.items.find((item) => item.id === id) ??
+      (rowMenu?.ticket.id === id ? rowMenu.ticket : undefined);
+    const code = types.data?.find((type) => type.id === ticket?.ticket_type_id)?.code;
+    return {
+      id,
+      number: ticket?.ticket_number,
+      subject: ticket?.subject,
+      description: ticket?.description,
+      incident: code ? code === "INCIDENT" : ticket?.ticket_number.startsWith("INC-") ?? false,
+      serviceRequest: code ? code === "SERVICE_REQUEST" : ticket?.ticket_number.startsWith("SR-") ?? false,
+    };
+  });
+  const canLinkMajorIncidentTickets = hasPermission("major_incident.link_ticket");
+  const contextIncidentTickets = rowMenu ? describeIncidentSelection(
+    canLinkMajorIncidentTickets && selectedIds.includes(rowMenu.ticket.id) ? selectedIds : [rowMenu.ticket.id],
+  ) : [];
+  const canDeclareContextIncident = !trashTab && hasPermission("major_incident.declare") &&
+    (contextIncidentTickets.some((item) => item.incident) ||
+      (canLinkMajorIncidentTickets && hasPermission("ticket.create") && contextIncidentTickets.some((item) => item.serviceRequest)));
 
   return (
     <Paper
@@ -3694,6 +3885,7 @@ export function TicketsPage() {
               | "reports"
               | "trash",
           ) => {
+            if (value === "all") return;
             setQueueTab(value);
             setSelectedIds([]);
             setPage(0);
@@ -3705,7 +3897,6 @@ export function TicketsPage() {
               setDateType(dateSelection.dateType);
               setDatePreset(dateSelection.datePreset);
               setActiveSavedViewId(null);
-              setFilterToAdd("");
               setVisibleFilterKeys(defaultFilterKeys.filter(
                 (key) => key !== "assigned_user_id" || canUseAssignmentFilters,
               ));
@@ -3717,9 +3908,8 @@ export function TicketsPage() {
                 escalations_sent_only: "",
                 routing_status: "",
                 entitlement_status: "",
-                ...(value === "all"
-                  ? { created_from: today(), created_to: today() }
-                  : { created_from: "", created_to: "" }),
+                created_from: "",
+                created_to: "",
               }));
           }}
           sx={{
@@ -3734,7 +3924,7 @@ export function TicketsPage() {
             },
           }}
         >
-          <Tab value="all" label={t("ticketsList.todayTickets")} />
+          <Tab value="all" label={t("ticketsList.todayTickets")} onClick={() => navigate("/tickets")} />
           {canViewPreTickets && (
             <Tab
               value="pre-tickets"
@@ -3774,6 +3964,11 @@ export function TicketsPage() {
             />
           )}
         </Tabs>
+        {!preTicketsTab && !reportsTab && !trashTab && <Button size="small" aria-pressed={filters.bug_only === "true"}
+            variant={filters.bug_only === "true" ? "contained" : "outlined"}
+            onClick={() => updateFilter("bug_only", filters.bug_only === "true" ? "" : "true")}>
+            Bugs only
+          </Button>}
       </Paper>
       {preTicketsTab && <PreTicketsPage />}
       {reportsTab && <TicketReportsTab />}
@@ -4289,25 +4484,7 @@ export function TicketsPage() {
                 {Object.keys(activeFilters).length > 0 && (
                   <Button
                     size="small"
-                    onClick={() => {
-                      setDateType("created");
-                      setDatePreset("today");
-                      setFilters({
-                        ...Object.fromEntries(
-                          filterKeys.map((key) => [key, ""]),
-                        ),
-                        created_from: today(),
-                        created_to: today(),
-                      });
-                      setVisibleFilterKeys(
-                        defaultFilterKeys.filter(
-                          (key) =>
-                            key !== "assigned_user_id" ||
-                            canUseAssignmentFilters,
-                        ),
-                      );
-                      setPage(0);
-                    }}
+                    onClick={resetTicketFilters}
                   >
                     {t("ticketsList.resetFilters")}
                   </Button>
@@ -4354,258 +4531,171 @@ export function TicketsPage() {
                 onClose={() => setFiltersOpen(false)}
                 slotProps={{
                   paper: {
-                    sx: {
-                      top: { xs: 56, sm: 64 },
-                      height: {
-                        xs: "calc(100% - 56px)",
-                        sm: "calc(100% - 64px)",
-                      },
-                    },
+                    role: "dialog",
+                    "aria-modal": true,
+                    "aria-labelledby": "ticket-filters-title",
+                    sx: { width: { xs: "100%", sm: 440 }, maxWidth: "100vw" },
                   },
                 }}
               >
-                <Box
-                  id="ticket-filters-panel"
-                  sx={{
-                    width: { xs: "92vw", sm: 420 },
-                    p: 1.5,
-                    "& .MuiInputBase-root": {
-                      minHeight: 36,
-                      fontSize: "0.8125rem",
-                    },
-                    "& .MuiInputLabel-root": { fontSize: "0.8125rem" },
-                    "& .MuiFormHelperText-root": {
-                      mt: 0.25,
-                      mx: 0.5,
-                      fontSize: "0.6875rem",
-                      lineHeight: 1.2,
-                    },
-                    "& .MuiButton-root": {
-                      minHeight: 32,
-                      px: 1,
-                      fontSize: "0.75rem",
-                    },
-                    "& .MuiChip-root": {
-                      height: 26,
-                      fontSize: "0.75rem",
-                    },
-                  }}
-                >
+                <Stack id="ticket-filters-panel" sx={{ height: "100%", minHeight: 0 }}>
                   <Stack
                     direction="row"
                     alignItems="center"
                     justifyContent="space-between"
-                    mb={0.5}
+                    sx={{ px: 2.5, py: 2, borderBottom: 1, borderColor: "divider" }}
                   >
-                    <Box>
-                      <Typography variant="h6" fontWeight={900}>
-                        {t("ticketsList.filters", { defaultValue: "Filters" })}
+                    <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+                      <Typography id="ticket-filters-title" component="h2" variant="h6" fontWeight={800}>
+                        {t("ticketsList.filters")}
                       </Typography>
-                      <Typography variant="caption" color="text.secondary">
-                        {t("ticketsList.activeCount", {
-                          count: Object.keys(activeFilters).length,
-                        })}
-                      </Typography>
-                    </Box>
+                      <Chip
+                        size="small"
+                        variant="outlined"
+                        label={t("ticketsList.activeCount", { count: Object.keys(activeFilters).length })}
+                      />
+                    </Stack>
                     <IconButton
-                      size="small"
-                      aria-label={t("ticketsList.hideFilters", {
-                        defaultValue: "Close filters",
-                      })}
+                      aria-label={t("ticketsList.closeFilters")}
                       onClick={() => setFiltersOpen(false)}
                     >
                       <Close />
                     </IconButton>
                   </Stack>
-                  <Divider />
-                <Stack
-                  direction="column"
-                  spacing={0.5}
-                  mt={1}
-                  alignItems={{ sm: "center" }}
-                >
-                  <Button
-                    variant={
-                      filters.uat_defect_only === "true" &&
-                      filters.open_only === "true"
-                        ? "contained"
-                        : "outlined"
-                    }
-                    color="secondary"
-                    onClick={() =>
-                      filters.uat_defect_only === "true" &&
-                      filters.open_only === "true"
-                        ? applyFastAction({
-                            uat_defect_only: "",
-                            open_only: "",
-                          })
-                        : applyFastAction({
-                            uat_defect_only: "true",
-                            open_only: "true",
-                          })
-                    }
-                  >
-                    Open UAT Defects
-                  </Button>
-                  <TextField
-                    size="small"
-                    label="UAT cycle"
-                    value={filters.uat_cycle_code}
-                    onChange={(event) =>
-                      updateFilter("uat_cycle_code", event.target.value)
-                    }
-                    sx={{ minWidth: 145 }}
-                  />
-                  <TextField
-                    size="small"
-                    label="UAT release"
-                    value={filters.uat_release_version}
-                    onChange={(event) =>
-                      updateFilter("uat_release_version", event.target.value)
-                    }
-                    sx={{ minWidth: 145 }}
-                  />
-                </Stack>
-                <Stack
-                  direction="row"
-                  spacing={0.5}
-                  mt={0.75}
-                >
-                  <TextField
-                    select
-                    size="small"
-                    label={t("ticketsList.addFilter")}
-                    value={filterToAdd}
-                    onChange={(event) => setFilterToAdd(event.target.value)}
-                    sx={{ minWidth: 175 }}
-                  >
-                    <MenuItem value="">
-                      {t("ticketsList.chooseFilter")}
-                    </MenuItem>
-                    {selectableFilterKeys.map((key) => (
-                      <MenuItem key={key} value={key}>
-                        {filterLabel(key)}
-                      </MenuItem>
-                    ))}
-                  </TextField>
-                  <Button
-                    variant="outlined"
-                    startIcon={<Add />}
-                    disabled={!filterToAdd}
-                    onClick={() => {
-                      if (!selectableFilterKeys.includes(filterToAdd)) return;
-                      setVisibleFilterKeys((current) =>
-                        current.includes(filterToAdd) ? current : [...current, filterToAdd],
-                      );
-                      setFilterToAdd("");
-                    }}
-                  >
-                    {t("ticketsList.add")}
-                  </Button>
-                </Stack>
-                {visibleFilterKeys.length === 0 && !filters.my_teams_only && (
-                  <Typography
-                    variant="body2"
-                    color="text.secondary"
-                    sx={{ mt: 1 }}
-                  >
-                    {t("ticketsList.noFilters")}
-                  </Typography>
-                )}
-                {(visibleFilterKeys.length > 0 ||
-                  Object.keys(activeFilters).length > 0) && (
-                  <Box
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: "minmax(0, 1fr)",
-                      gap: 0.75,
-                      mt: 1,
-                    }}
-                  >
-                    {visibleFilterKeys.map((key) => (
-                      <Paper
-                        key={key}
-                        variant="outlined"
-                        sx={{
-                          p: 0.5,
-                          borderRadius: 1.25,
-                          bgcolor: "background.paper",
+
+                  <Stack gap={2.5} sx={{ flex: 1, minHeight: 0, overflowY: "auto", px: 2.5, py: 2 }}>
+                    <Stack component="section" gap={1.25} aria-labelledby="ticket-common-filters">
+                      <Typography id="ticket-common-filters" component="h3" variant="subtitle2" fontWeight={800}>
+                        {t("ticketsList.commonFilters")}
+                      </Typography>
+                      {mainFilterKeys
+                        .filter((key) => key !== "assigned_user_id" || canUseAssignmentFilters)
+                        .map((key) => (
+                          <Box key={key} sx={{ "& .MuiOutlinedInput-notchedOutline": { borderColor: filters[key] ? "primary.main" : undefined } }}>
+                            {renderFilter(key)}
+                            {key === "branch_id" && !filters.client_id && (
+                              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.25 }}>
+                                {t("ticketsList.branchFilterHint")}
+                              </Typography>
+                            )}
+                          </Box>
+                        ))}
+                    </Stack>
+
+                    <Divider />
+
+                    <Stack component="section" gap={1.25} aria-labelledby="ticket-additional-filters">
+                      <Typography id="ticket-additional-filters" component="h3" variant="subtitle2" fontWeight={800}>
+                        {t("ticketsList.additionalFilters")}
+                      </Typography>
+                      <Autocomplete
+                        size="small"
+                        options={selectableFilterKeys}
+                        value={null}
+                        getOptionLabel={filterLabel}
+                        getOptionKey={(key) => key}
+                        noOptionsText={t("ticketsList.noMatchingFilters")}
+                        onChange={(_, key) => {
+                          if (key) setVisibleFilterKeys((current) => [...current, key]);
                         }}
-                      >
-                        <Stack
-                          direction="row"
-                          spacing={0.375}
-                          alignItems="center"
-                        >
-                          {renderFilter(key)}
+                        renderInput={(params) => <TextField {...params} label={t("ticketsList.addFilter")} />}
+                      />
+                      {visibleFilterKeys
+                        .filter((key) => !mainFilterKeys.includes(key))
+                        .map((key) => (
+                          <Stack key={key} direction="row" gap={0.75} alignItems="center">
+                            <Box sx={{ flex: 1, minWidth: 0, "& .MuiOutlinedInput-notchedOutline": { borderColor: filters[key] ? "primary.main" : undefined } }}>
+                              {renderFilter(key)}
+                            </Box>
+                            <IconButton
+                              aria-label={t("ticketsList.removeNamedFilter", { name: filterLabel(key) })}
+                              onClick={() => removeFilter(key)}
+                            >
+                              <Close fontSize="small" />
+                            </IconButton>
+                          </Stack>
+                        ))}
+                      <Box component="details">
+                        <Typography component="summary" variant="body2" fontWeight={700} sx={{ cursor: "pointer", py: 0.75 }}>
+                          {t("ticketsList.uatFilters")}
+                        </Typography>
+                        <Stack gap={1} sx={{ pt: 1 }}>
                           <Button
-                            size="small"
-                            color="inherit"
-                            onClick={() => removeFilter(key)}
-                            sx={{ minWidth: "auto", px: 0.75 }}
+                            variant={filters.uat_defect_only === "true" && filters.open_only === "true" ? "contained" : "outlined"}
+                            aria-pressed={filters.uat_defect_only === "true" && filters.open_only === "true"}
+                            onClick={() => {
+                              const enabled = filters.uat_defect_only === "true" && filters.open_only === "true";
+                              updateFilter("uat_defect_only", enabled ? "" : "true");
+                              updateFilter("open_only", enabled ? "" : "true");
+                            }}
+                            sx={{ alignSelf: "flex-start" }}
                           >
-                            {t("ticketsList.remove")}
+                            {t("ticketsList.openUatDefectsFilter")}
                           </Button>
+                          {renderFilter("uat_cycle_code")}
+                          {renderFilter("uat_release_version")}
                         </Stack>
-                      </Paper>
-                    ))}
-                    {filters.my_teams_only === "true" && (
-                      <Chip
-                        label={t("ticketsList.myTeamTickets")}
-                        color="primary"
-                        onDelete={() => updateFilter("my_teams_only", "")}
-                        sx={{ justifySelf: "start" }}
-                      />
+                      </Box>
+                    </Stack>
+
+                    {(filters.my_teams_only || filters.my_department_requests || filters.open_only ||
+                      filters.unassigned_only || filters.strictly_unassigned_only || filters.due_soon ||
+                      filters.breached_only) && (
+                      <Stack direction="row" gap={0.75} useFlexGap flexWrap="wrap">
+                        {filters.my_teams_only === "true" && (
+                          <Chip label={t("ticketsList.myTeamTickets")} onDelete={() => updateFilter("my_teams_only", "")} />
+                        )}
+                        {filters.my_department_requests === "true" && (
+                          <Chip label={t("ticketsList.myDepartmentRequests")} onDelete={() => {
+                            updateFilter("my_department_requests", "");
+                            updateFilter("department_requests_only", "");
+                          }} />
+                        )}
+                        {filters.open_only === "true" && (
+                          <Chip label={t("ticketsList.openTickets")} onDelete={() => updateFilter("open_only", "")} />
+                        )}
+                        {(filters.unassigned_only === "true" || filters.strictly_unassigned_only === "true") && (
+                          <Chip label={t("ticketsList.unassignedTickets")} onDelete={() => {
+                            updateFilter("unassigned_only", "");
+                            updateFilter("strictly_unassigned_only", "");
+                          }} />
+                        )}
+                        {filters.due_soon === "true" && (
+                          <Chip label={t("ticketsList.dueWithin")} onDelete={() => updateFilter("due_soon", "")} />
+                        )}
+                        {filters.breached_only === "true" && (
+                          <Chip label={t("ticketsList.slaOverdue")} onDelete={() => updateFilter("breached_only", "")} />
+                        )}
+                      </Stack>
                     )}
-                    {filters.my_department_requests === "true" && (
-                      <Chip
-                        label={t("ticketsList.myDepartmentRequests")}
-                        color="info"
-                        onDelete={() => {
-                          updateFilter("my_department_requests", "");
-                          updateFilter("department_requests_only", "");
-                        }}
-                        sx={{ justifySelf: "start" }}
-                      />
-                    )}
-                    {filters.open_only === "true" && (
-                      <Chip
-                        label={t("ticketsList.openTickets")}
-                        color="primary"
-                        sx={{ justifySelf: "start" }}
-                      />
-                    )}
-                    {(filters.unassigned_only === "true" ||
-                      filters.strictly_unassigned_only === "true") && (
-                      <Chip
-                        label={t("ticketsList.unassignedTickets")}
-                        color="primary"
-                        onDelete={() => {
-                          updateFilter("unassigned_only", "");
-                          updateFilter("strictly_unassigned_only", "");
-                        }}
-                        sx={{ justifySelf: "start" }}
-                      />
-                    )}
-                    {filters.due_soon === "true" && (
-                      <Chip
-                        label={t("ticketsList.dueWithin")}
-                        color="warning"
-                        sx={{ justifySelf: "start" }}
-                      />
-                    )}
-                    {filters.breached_only === "true" && (
-                      <Chip
-                        label={t("ticketsList.slaOverdue")}
-                        color="error"
-                        sx={{ justifySelf: "start" }}
-                      />
-                    )}
-                  </Box>
-                )}
-                </Box>
+                  </Stack>
+
+                  <Stack
+                    direction="row"
+                    justifyContent="space-between"
+                    gap={1}
+                    sx={{ px: 2.5, py: 1.5, borderTop: 1, borderColor: "divider" }}
+                  >
+                    <Button onClick={resetTicketFilters}>{t("ticketsList.resetFilters")}</Button>
+                    <Button variant="contained" onClick={() => setFiltersOpen(false)}>{t("ticketsList.filtersDone")}</Button>
+                  </Stack>
+                </Stack>
               </Drawer>
             </Paper>
+          )}
+          {queueTab === "all" && (
+            <Box
+              sx={{
+                display: "grid",
+                gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))", lg: "repeat(auto-fit, minmax(150px, 1fr))" },
+                gap: 1,
+                mb: 1,
+              }}
+            >
+              {mainFilterKeys
+                .filter((key) => key !== "assigned_user_id" || canUseAssignmentFilters)
+                .map((key) => <Box key={key}>{renderFilter(key)}</Box>)}
+            </Box>
           )}
           {!trashTab && Object.keys(activeFilters).length > 0 && (
             <Stack
@@ -4747,6 +4837,24 @@ export function TicketsPage() {
                     selected: selectedIds.length,
                   })}
                 </Typography>
+                {ticketUpdates.pending ? (
+                  <Button size="small" startIcon={<Refresh />} disabled={tickets.isFetching}
+                    onClick={() => void ticketUpdates.refresh()}>
+                    {t("ticketsList.updatesAvailable")}
+                  </Button>
+                ) : (
+                  <IconButton size="small" aria-label={t("ticketsList.refreshTickets")}
+                    title={t("ticketsList.refreshTickets")} disabled={tickets.isFetching}
+                    onClick={() => void ticketUpdates.refresh()}>
+                    <Refresh fontSize="small" />
+                  </IconButton>
+                )}
+                {!trashTab && selectedIds.length > 1 &&
+                  hasPermission("major_incident.declare") && hasPermission("major_incident.link_ticket") && (
+                    <Button size="small" variant="outlined" disabled={selectedIds.length > 1000} onClick={() => {
+                      setMajorIncidentTickets(describeIncidentSelection(selectedIds));
+                    }}>Declare Major Incident</Button>
+                  )}
                 {selectedIds.length > 0 &&
                   hasPermission("ticket.assign.team") && (
                     <Button
@@ -4771,7 +4879,7 @@ export function TicketsPage() {
                       disabled={selectedHasPendingApproval || selectionIncludesUnownedTickets}
                       title={selectionIncludesUnownedTickets ? t("ticketDetail.onlyAssignedChangeStatus") : undefined}
                       onClick={() => {
-                        setBulkReason("");
+                        setBulkReason(undefined);
                         setBulkStatus("");
                         setChoosePendingStatus(false);
                         bulkStatusChange.reset();
@@ -4795,7 +4903,7 @@ export function TicketsPage() {
                       color="error"
                       startIcon={<Delete />}
                       onClick={() => {
-                        setBulkReason("");
+                        setBulkReason(undefined);
                         setDeleteOpen(true);
                       }}
                     >
@@ -4858,6 +4966,7 @@ export function TicketsPage() {
                     "assigned_team",
                     "department",
                     "client",
+                    "branch",
                     "source_channel",
                     "entitlement_status",
                   ].map((value) => (
@@ -5805,120 +5914,112 @@ export function TicketsPage() {
                   pb: { xs: 8, sm: 0 },
                 }}
               >
-                {displayedTickets.map((ticket) => (
-                  <Paper
-                    key={`mobile-${ticket.id}`}
-                    data-ticket-list-item={ticket.id}
-                    variant="outlined"
-                    onClick={(event) => {
-                      if (!(event.target as HTMLElement).closest("a,button,input"))
-                        openTicket(ticket.id);
-                    }}
-                    sx={{
-                      ...ticketRowStyle(ticket),
-                      p: 1.25,
-                      minHeight: 96,
-                      cursor: "pointer",
-                      "&:active": { bgcolor: "action.selected" },
-                    }}
-                  >
-                    <Stack direction="row" alignItems="flex-start" gap={1}>
-                      <Checkbox
-                        size="small"
-                        checked={selectedIds.includes(ticket.id)}
-                        disabled={ticketWorkBlocked(ticket)}
-                        onChange={(event) =>
-                          setSelectedIds((current) =>
-                            event.target.checked
-                              ? [...new Set([...current, ticket.id])]
-                              : current.filter((id) => id !== ticket.id),
-                          )
-                        }
-                      />
-                      <Box minWidth={0} flex={1}>
-                        <SemanticLink
-                          to={`/tickets/${ticket.id}`}
-                          state={ticketLinkState}
-                          onClick={() => rememberTicketPosition(ticket.id)}
-                          underline="hover"
-                          fontWeight={800}
-                          dir="ltr"
-                        >
-                          {ticket.ticket_number}
-                        </SemanticLink>
-                        {ticket.is_uat_defect && (
-                          <Chip size="small" color="secondary" label="UAT Defect" sx={{ ml: 0.75 }} />
-                        )}
-                        <Typography
-                          variant="body2"
-                          fontWeight={700}
-                          noWrap
-                          title={ticket.subject}
-                        >
-                          {ticket.subject}
-                        </Typography>
-                        <Typography
-                          variant="caption"
-                          color="text.secondary"
-                          noWrap
-                          display="block"
-                        >
-                          {ticket.client_name ??
-                            catalogName(clients.data, ticket.client_id)}
-                        </Typography>
-                        <Typography component="div" variant="caption" color="text.secondary" noWrap>
-                          {renderAssignedEngineer(ticket)}
-                        </Typography>
-                        <Stack
-                          direction="row"
-                          gap={0.5}
-                          mt={0.5}
-                          alignItems="center"
-                        >
-                          {ticketValue(ticket, "status")}
-                          {ticketValue(ticket, "priority")}
+                {displayedTickets.map((ticket, index) => (
+                  <Fragment key={`mobile-${ticket.id}`}>
+                    {effectiveGroupBy === "branch" && startsListGroup(ticket, index) && (
+                      <Typography component="h3" variant="subtitle2" sx={{ bgcolor: "action.selected", px: 1.5, py: 0.75 }}>
+                        {groupLabel(ticket)}
+                      </Typography>
+                    )}
+                    <Paper
+                      data-ticket-list-item={ticket.id}
+                      variant="outlined"
+                      onClick={(event) => {
+                        if (!(event.target as HTMLElement).closest("a,button,input"))
+                          openTicket(ticket.id);
+                      }}
+                      sx={{
+                        ...ticketRowStyle(ticket),
+                        p: 1.25,
+                        minHeight: 96,
+                        cursor: "pointer",
+                        "&:active": { bgcolor: "action.selected" },
+                      }}
+                    >
+                      <Stack direction="row" alignItems="flex-start" gap={1}>
+                        <Checkbox
+                          size="small"
+                          checked={selectedIds.includes(ticket.id)}
+                          disabled={ticketWorkBlocked(ticket)}
+                          onChange={(event) =>
+                            setSelectedIds((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, ticket.id])]
+                                : current.filter((id) => id !== ticket.id),
+                            )
+                          }
+                        />
+                        <Box minWidth={0} flex={1}>
+                          <SemanticLink
+                            to={`/tickets/${ticket.id}`}
+                            state={ticketLinkState}
+                            onClick={() => rememberTicketPosition(ticket.id)}
+                            underline="hover"
+                            fontWeight={800}
+                            dir="ltr"
+                          >
+                            {ticket.ticket_number}
+                          </SemanticLink>
+                          {ticket.is_uat_defect && (
+                            <Chip size="small" color="secondary" label="UAT Defect" sx={{ ml: 0.75 }} />
+                          )}
+                          <Typography
+                            variant="body2"
+                            fontWeight={700}
+                            noWrap
+                            title={ticket.subject}
+                          >
+                            {ticket.subject}
+                          </Typography>
                           <Typography
                             variant="caption"
                             color="text.secondary"
-                            ml="auto"
+                            noWrap
+                            display="block"
                           >
-                            {displayDate(ticket.updated_at)}
+                            {ticket.client_name ??
+                              catalogName(clients.data, ticket.client_id)}
                           </Typography>
-                        </Stack>
-                      </Box>
-                      <IconButton
-                        size="small"
-                        onClick={(event) => {
-                          const box =
-                            event.currentTarget.getBoundingClientRect();
-                          setRowMenu({
-                            ticket,
-                            mouseX: box.left,
-                            mouseY: box.bottom,
-                          });
-                        }}
-                      >
-                        <MoreVert fontSize="small" />
-                      </IconButton>
-                    </Stack>
-                  </Paper>
+                          <Typography component="div" variant="caption" color="text.secondary" noWrap>
+                            {renderAssignedEngineer(ticket)}
+                          </Typography>
+                          <Stack
+                            direction="row"
+                            gap={0.5}
+                            mt={0.5}
+                            alignItems="center"
+                          >
+                            {ticketValue(ticket, "status")}
+                            {ticketValue(ticket, "priority")}
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              ml="auto"
+                            >
+                              {displayDate(ticket.updated_at)}
+                            </Typography>
+                          </Stack>
+                        </Box>
+                        <IconButton
+                          size="small"
+                          onClick={(event) => {
+                            const box =
+                              event.currentTarget.getBoundingClientRect();
+                            setRowMenu({
+                              ticket,
+                              mouseX: box.left,
+                              mouseY: box.bottom,
+                            });
+                          }}
+                        >
+                          <MoreVert fontSize="small" />
+                        </IconButton>
+                      </Stack>
+                    </Paper>
+                  </Fragment>
                 ))}
               </Stack>
-              <Box
-                role="region"
-                aria-label={t("ticketsList.horizontalScroll", { defaultValue: "Scroll ticket columns horizontally" })}
-                tabIndex={0}
-                sx={{
-                  display: {
-                    xs: "none",
-                    md: effectiveViewMode === "GRID" ? "block" : "none",
-                  },
-                  maxWidth: "100%",
-                  overflowX: "auto",
-                  overscrollBehaviorInline: "contain",
-                  maxHeight: "max(12rem, calc(100dvh - 15rem))",
-                }}
-              >
+              <TicketGridScroll visible={effectiveViewMode === "GRID"}>
                 <Table
                   stickyHeader
                   size="small"
@@ -5940,29 +6041,11 @@ export function TicketsPage() {
                     <TableRow>
                       <TableCell padding="checkbox">
                         <Checkbox
-                          checked={tickets.data.items.every((item) =>
-                            selectedIds.includes(item.id),
-                          )}
-                          indeterminate={
-                            tickets.data.items.some((item) =>
-                              selectedIds.includes(item.id),
-                            ) &&
-                            !tickets.data.items.every((item) =>
-                              selectedIds.includes(item.id),
-                            )
-                          }
-                          onChange={(event) =>
-                            setSelectedIds(
-                              event.target.checked
-                                ? tickets
-                                    .data!.items.filter(
-                                      (item) =>
-                                        !ticketWorkBlocked(item),
-                                    )
-                                    .map((item) => item.id)
-                                : [],
-                            )
-                          }
+                          slotProps={{ input: { "aria-label": t("ticketsList.selectAllOnPage") } }}
+                          checked={allSelectableTicketsSelected}
+                          indeterminate={selectedOnPageCount > 0 && !allSelectableTicketsSelected}
+                          disabled={!selectableTicketIds.length}
+                          onChange={() => setSelectedIds(allSelectableTicketsSelected ? [] : selectableTicketIds)}
                         />
                       </TableCell>
                       {listColumns.map((column) => {
@@ -5997,7 +6080,6 @@ export function TicketsPage() {
                             sx={{
                               whiteSpace: "nowrap",
                               fontWeight: 800,
-                              position: "relative",
                               width: dedicatedListTab
                                 ? undefined
                                 : columnWidths[column],
@@ -6084,11 +6166,8 @@ export function TicketsPage() {
                   <TableBody>
                     {displayedTickets.map((ticket, index) => (
                       <>
-                        {effectiveGroupBy &&
-                          (index === 0 ||
-                            groupLabel(displayedTickets[index - 1]) !==
-                              groupLabel(ticket)) && (
-                            <TableRow key={`group-${groupLabel(ticket)}`}>
+                        {effectiveGroupBy && startsListGroup(ticket, index) && (
+                            <TableRow key={`group-${listGroupKey(ticket)}`}>
                               <TableCell
                                 colSpan={listColumns.length + 2}
                                 sx={{
@@ -6104,7 +6183,15 @@ export function TicketsPage() {
                           hover
                           key={ticket.id}
                           data-ticket-list-item={ticket.id}
+                          selected={selectedIds.includes(ticket.id)}
+                          aria-selected={selectedIds.includes(ticket.id)}
                           sx={ticketRowStyle(ticket)}
+                          onClick={(event) => {
+                            if (ticketWorkBlocked(ticket) || (event.target as Element).closest(
+                              "a, button, input, select, textarea, label, [role='button'], [role='link']",
+                            )) return;
+                            toggleTicketSelection(ticket.id);
+                          }}
                           onAuxClick={(event) => {
                             if (
                               event.button === 1 &&
@@ -6147,26 +6234,13 @@ export function TicketsPage() {
                                 }
                                 checked={selectedIds.includes(ticket.id)}
                                 onClick={(event) => event.stopPropagation()}
-                                onChange={(event) =>
-                                  setSelectedIds((current) =>
-                                    event.target.checked
-                                      ? [...new Set([...current, ticket.id])]
-                                      : current.filter(
-                                          (id) => id !== ticket.id,
-                                        ),
-                                  )
-                                }
+                                onChange={() => toggleTicketSelection(ticket.id)}
                               />
                             </TableCell>
                           }
                           {listColumns.map((column) => (
                             <TableCell
                               key={column}
-                              onClick={() =>
-                                ticket.entitlement_status === "PENDING_APPROVAL"
-                                  ? setPendingTicket(ticket)
-                                  : openTicket(ticket.id)
-                              }
                               title={
                                 typeof ticketValue(ticket, column) === "string"
                                   ? String(ticketValue(ticket, column))
@@ -6230,7 +6304,7 @@ export function TicketsPage() {
                     ))}
                   </TableBody>
                 </Table>
-              </Box>
+              </TicketGridScroll>
               <Stack
                 direction="row"
                 spacing={1}
@@ -6384,6 +6458,17 @@ export function TicketsPage() {
             </Stack>
           </MenuItem>
         )}
+        {rowMenu && canDeclareContextIncident && (
+          <MenuItem
+            disabled={ticketWorkBlocked(rowMenu.ticket) || contextIncidentTickets.length > 1000}
+            onClick={() => {
+              setMajorIncidentTickets(contextIncidentTickets);
+              setRowMenu(null);
+            }}
+          >
+            Declare Major Incident
+          </MenuItem>
+        )}
         {rowMenu && canClaimMenuTicket && (
             <MenuItem
               disabled={claimTicket.isPending}
@@ -6440,10 +6525,8 @@ export function TicketsPage() {
             onClick={() => {
               const ticketId = rowMenu?.ticket.id;
               setRowMenu(null);
-              if (ticketId)
-                navigate(`/tickets/create?copy_from=${ticketId}`, {
-                  state: { returnTo: "/tickets" },
-                });
+              setOtherActionsAnchor(null);
+              if (ticketId) openTicket(ticketId, "copy");
             }}
           >
             Copy to new ticket
@@ -6522,10 +6605,8 @@ export function TicketsPage() {
                 onClick={() => {
                   const ticketId = rowMenu?.ticket.id;
                   setRowMenu(null);
-                  if (ticketId)
-                    navigate(`/tickets/create?copy_from=${ticketId}`, {
-                      state: { returnTo: "/tickets" },
-                    });
+                  setOtherActionsAnchor(null);
+              if (ticketId) openTicket(ticketId, "copy");
                 }}
               >
                 {t("ticketsList.copyToNewTicket", {
@@ -6560,20 +6641,6 @@ export function TicketsPage() {
                 }}
               >
                 {t("ticketsList.sendActions")}
-              </MenuItem>
-            )}
-            {hasPermission("complaint.create") && (
-              <MenuItem
-                onClick={() => {
-                  const ticket = rowMenu?.ticket;
-                  setRowMenu(null);
-                  if (ticket)
-                    navigate(
-                      `/complaints?register=1&ticket_id=${ticket.id}&client_id=${ticket.client_id}&caller_id=${ticket.requester_contact_id ?? ""}`,
-                    );
-                }}
-              >
-                {t("ticketsList.registerComplaint")}
               </MenuItem>
             )}
             {hasPermission("ticket.change.status") && (
@@ -6735,6 +6802,32 @@ export function TicketsPage() {
         transformOrigin={{ vertical: "top", horizontal: "left" }}
         MenuListProps={{ onMouseLeave: () => setOtherActionsAnchor(null) }}
       >
+        {hasPermission("ticket.create") && <MenuItem onClick={() => {
+          if (!rowMenu) return;
+          openTicket(rowMenu.ticket.id, "bug");
+          setOtherActionsAnchor(null);
+          setRowMenu(null);
+        }}>{rowMenu?.ticket.bug_id ? "Open bug" : "Mark as bug"}</MenuItem>}
+        {hasPermission("complaint.create") && (
+          <MenuItem onClick={() => {
+            if (!rowMenu) return;
+            const ticket = rowMenu.ticket;
+            setOtherActionsAnchor(null);
+            setRowMenu(null);
+            setContextAction({
+              ticketId: ticket.id,
+              action: "complaint",
+              complaintSource: {
+                ticket_number: ticket.ticket_number,
+                subject: ticket.subject,
+                client_id: ticket.client_id,
+                requester_contact_id: ticket.requester_contact_id ?? undefined,
+              },
+            });
+          }}>
+            {t("ticketsList.registerComplaint")}
+          </MenuItem>
+        )}
         <MenuItem onClick={() => openTicketAction("history")}>
           View status history
         </MenuItem>
@@ -6797,6 +6890,10 @@ export function TicketsPage() {
         )}
       </Menu>
       {shareTicket && <TicketShareDialog ticket={shareTicket} onClose={() => setShareTicket(null)} />}
+      {majorIncidentTickets.length > 0 && <DeclareMajorIncidentDialog tickets={majorIncidentTickets}
+        onClose={() => setMajorIncidentTickets([])}
+        onCreated={() => setSelectedIds((ids) => ids.filter((id) => !majorIncidentTickets.some((item) => item.id === id)))} />}
+      {contextAction && <TicketContextActionDialog key={`${contextAction.ticketId}:${contextAction.action}`} selection={contextAction} onClose={() => setContextAction(null)} />}
       <TicketSendActionsDialog
         ticketId={sendTicketId}
         open={sendTicketId !== null}
@@ -7869,6 +7966,7 @@ export function TicketsPage() {
               <BulkTicketResolutionGrid
                 tickets={bulkResolutionTickets}
                 drafts={bulkResolutionDrafts}
+                defaultResolutionText={resolutionWorkflowSettings.data?.bulk_default_resolution_text}
                 causes={rootCauses.data ?? []}
                 issues={bulkIssues}
                 failures={bulkResolutionFailures}
@@ -7887,6 +7985,17 @@ export function TicketsPage() {
                   }
                   return next;
                 })}
+                onApplyResolution={(summary) => setBulkResolutionDrafts((current) => {
+                  const next = { ...current };
+                  for (const ticket of bulkResolutionTickets) {
+                    if (bulkResolutionFailures[ticket.id]?.code === "CONCURRENT_UPDATE") continue;
+                    const draft = current[ticket.id] ?? ticket;
+                    if (!draft.resolution_summary?.trim()) {
+                      next[ticket.id] = { ...draft, resolution_summary: summary };
+                    }
+                  }
+                  return next;
+                })}
                 onRefresh={(ticket) => refreshBulkResolutionTicket.mutate(ticket.id)}
                 pending={bulkStatusChange.isPending || refreshBulkResolutionTicket.isPending}
               />
@@ -7894,10 +8003,7 @@ export function TicketsPage() {
           ) : (
             <TextField
               required={
-                bulkStatus.startsWith("PENDING_") ||
-                bulkStatus === "CANCELLED" ||
-                bulkStatus === "REOPENED" ||
-                (Boolean(cardTransitionTicket) && cardRequiresResolution)
+                bulkStatusRequiresReason || (Boolean(cardTransitionTicket) && cardRequiresResolution)
               }
               fullWidth
               multiline
@@ -8254,10 +8360,7 @@ export function TicketsPage() {
             disabled={
               !bulkStatus ||
               (bulkResolutionActive && (bulkResolutionBlocked || refreshBulkResolutionTicket.isPending)) ||
-              ((bulkStatus.startsWith("PENDING_") ||
-                bulkStatus === "CANCELLED" ||
-                bulkStatus === "REOPENED" ||
-                (Boolean(cardTransitionTicket) && cardRequiresResolution)) &&
+              ((bulkStatusRequiresReason || (Boolean(cardTransitionTicket) && cardRequiresResolution)) &&
                 bulkReason.trim().length < 5) ||
               (bulkStatus.startsWith("PENDING_") &&
                 (!bulkPendingOwner || !bulkPendingFollowUp)) ||

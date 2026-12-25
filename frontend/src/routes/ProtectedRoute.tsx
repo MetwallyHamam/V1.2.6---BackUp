@@ -8,7 +8,16 @@ import { configuredCallCenterLanding, isLegacyAssistantPath, isSupportAssistantA
 export function ProtectedRoute() {
   const { user, hasPermission, initializing, reconnecting } = useAuth()
   const location = useLocation()
-  if (initializing) return <Box sx={{minHeight:'70vh',display:'grid',placeItems:'center'}}><Stack alignItems="center" gap={2}><CircularProgress aria-label="Restoring session"/><Typography>{reconnecting?'Connection interrupted. Retrying without signing you out…':'Restoring your session…'}</Typography></Stack></Box>
+  if (initializing) return (
+    <Box sx={{ minHeight: '70vh', display: 'grid', placeItems: 'center', p: 2 }}>
+      <Stack alignItems="center" gap={2}>
+        <CircularProgress aria-label="Restoring session" />
+        <Typography role="status" textAlign="center">
+          {reconnecting ? 'Session recovery is taking longer than usual. Retrying…' : 'Restoring your session…'}
+        </Typography>
+      </Stack>
+    </Box>
+  )
   if (isSupportAssistantWindow(window.name) && (["/", "/home"].includes(location.pathname) || isLegacyAssistantPath(location.pathname))) {
     return <Navigate to={`${supportAssistantAppPath}${location.search}${location.hash}`} replace />
   }
@@ -16,7 +25,11 @@ export function ProtectedRoute() {
   const implementation = isImplementationEntryRoute(location.pathname)
   const loginPath = assistant ? `${supportAssistantAppPath}/login` : implementation ? implementationLoginPath : '/login'
   const passwordPath = assistant ? `${supportAssistantAppPath}/change-password` : implementation ? implementationPasswordPath : '/change-password'
-  if (!user) return <Navigate to={loginPath} replace />
+  if (!user) {
+    const article = location.pathname === '/knowledge' ? new URLSearchParams(location.search).get('article') : null
+    const knowledgeArticle = article && /^[1-9][0-9]{0,14}$/.test(article) ? article : undefined
+    return <Navigate to={loginPath} replace state={{ knowledgeArticle }} />
+  }
   if (user.require_password_change) {
     if (location.pathname === passwordPath) return <Outlet />
     return <Navigate to={passwordPath} replace state={location.state} />

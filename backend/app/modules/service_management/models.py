@@ -153,6 +153,7 @@ class MajorIncident(Base):
     id: Mapped[int] = mapped_column(IdType, primary_key=True, autoincrement=True)
     major_incident_number: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     primary_ticket_id: Mapped[int] = mapped_column(IdType, ForeignKey("tickets.id"), unique=True)
+    escalation_task_id: Mapped[int | None] = mapped_column(IdType)
     severity: Mapped[str] = mapped_column(String(20))
     status: Mapped[str] = mapped_column(String(40), default="DECLARED", index=True)
     incident_commander_user_id: Mapped[int] = mapped_column(IdType, ForeignKey("users.id"))

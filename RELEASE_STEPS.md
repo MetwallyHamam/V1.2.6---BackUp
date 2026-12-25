@@ -1,5 +1,25 @@
 # Release Steps and Development Recovery Log
 
+## 1.66.197 - 2026-12-23
+
+Live IIS deployment completed. Shift Management uses Sunday through Saturday. Copy Week supports editable source and destination dates and a preview for changing shift times and engineers or excluding rows. Paint Dates supports multiple shift types with separate engineer selections. New copies can be deleted by batch with a confirmation and reason. Batches containing completed shifts are protected. Older copies have no batch ID.
+
+Backend health reported version 1.66.197 and a compatible database at revision `0331_client_workspace`. No schema migration ran. The public main, Operations Workspace, and Support Assistant entry points and the updated scheduling and main bundles matched the staged build. Focused backend and week-boundary tests and a local browser smoke passed. The published copy-batch endpoint required authentication. Production shifts were not created or deleted during verification.
+
+Backend rollback configuration is at `E:/MiHUB/backend/web.rollback-MIHUB-1.66.197-20261223-135356446.config`. Frontend rollback entry files are at `E:/MiHUB/Release/MIHUB-1.66.197-rollback-20261223-135356446`.
+
+## 1.66.196 - 2026-12-23
+
+Live IIS deployment completed. The Tickets page exposes Client, Status, Branch, Engineer and searchable Caller filters, subject to existing permissions. The filter drawer groups common fields, offers searchable additional filters and keeps Reset and Done visible. Today's Tickets returns to the default list, and Excel export honors the branch and caller filters. Site Settings can prefill shared resolution text for bulk status changes.
+
+Public backend health reported version 1.66.196 and a compatible database at revision `0331_client_workspace`. No schema migration ran. The public home, Tickets and Support Assistant routes and both changed bundles matched the staged frontend. TypeScript, the production build, focused backend tests, the bulk-resolution frontend tests, and a desktop and mobile Tickets drawer smoke using local API fixtures passed. Three additional Vitest suites were blocked by Windows open-file limits. Signed-in production interactions were not exercised.
+
+Backend rollback configuration is at `E:/MiHUB/backend/web.rollback-MIHUB-1.66.196-20261223-120030685.config`. Frontend rollback entry files are at `E:/MiHUB/Release/MIHUB-1.66.196-rollback-20261223-120030685`.
+
+## 1.66.195 - 2026-12-23
+
+Live IIS deployment completed. Pre-ticket conversion commits atomically, ticket intake supports retrying failed attachments, and Client Workspace supplies full reporting totals. Assistant preferences, appearance, offline recovery, and bilingual controls were updated. Database revision `0331_client_workspace` verified. See the [deployment checks and rollback paths](docs/2027/System_Review/Implementation_Status.md).
+
 ## 1.66.193 - 2026-12-22
 
 Live IIS deployment completed. The Executive Dashboard Agent KPI report pages through Support agents, ticket cards and previews show engineer names and photos, and the resolution dialog displays one root-cause input at a time. Timer-generated worklogs are approved automatically. Database revision `0330_auto_approve_worklogs` verified. See [release details](docs/RELEASE-1.66.193.md).

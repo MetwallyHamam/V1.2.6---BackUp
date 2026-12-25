@@ -7,11 +7,13 @@ import {
   Box,
   Button,
   Chip,
+  Checkbox,
   CircularProgress,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  FormControlLabel,
   MenuItem,
   Paper,
   Stack,
@@ -35,6 +37,7 @@ type Incident = {
   id: number;
   major_incident_number: string;
   primary_ticket_id: number;
+  escalation_task_id?: number | null;
   severity: string;
   status: string;
   incident_commander_user_id: number;
@@ -63,12 +66,19 @@ type Update = {
   published_by_name: string;
   published_at: string;
 };
+type AffectedClosure = {
+  closed: number;
+  already_closed: number;
+  exceptions: Array<{ ticket_number: string; reason: string }>;
+};
 type TicketLink = {
   id: number;
   ticket_id: number;
   ticket_number?: string | null;
   subject: string;
   link_type: string;
+  status: string;
+  available: boolean;
 };
 type ProblemLink = {
   id: number;
@@ -143,6 +153,9 @@ export function MajorIncidentWorkspacePage() {
     number[]
   >([]);
   const [error, setError] = useState("");
+  const [publishAffectedOpen, setPublishAffectedOpen] = useState(false);
+  const [selectedAffected, setSelectedAffected] = useState<number[]>([]);
+  const [affectedClosure, setAffectedClosure] = useState<AffectedClosure | null>(null);
   const incident = useQuery({
     queryKey: ["major-incident", incidentId],
     queryFn: async () =>
@@ -155,6 +168,14 @@ export function MajorIncidentWorkspacePage() {
       (await api.get<Update[]>(`/major-incidents/${incidentId}/updates`)).data,
     enabled: !!incident.data,
   });
+  const primaryTasks = useQuery({
+    queryKey: ["ticket-tasks", incident.data?.primary_ticket_id],
+    queryFn: async () => (await api.get<Array<{ id: number; status: string }>>(
+      `/tickets/${incident.data?.primary_ticket_id}/tasks`,
+    )).data,
+    enabled: Boolean(incident.data?.escalation_task_id),
+  });
+  const escalationTask = primaryTasks.data?.find(({ id }) => id === incident.data?.escalation_task_id);
   const tickets = useQuery({
     queryKey: ["major-incident-tickets", incidentId],
     queryFn: async () =>
@@ -238,12 +259,33 @@ export function MajorIncidentWorkspacePage() {
   const edit = useIncidentMutation("patch", `/major-incidents/${incidentId}`, () =>
     setEditOpen(false),
   );
-  const move = useIncidentMutation(
-    "post",
-    `/major-incidents/${incidentId}/transition`,
-    () => setMoveOpen(false),
-  );
+  const move = useMutation({
+    mutationFn: (payload: Record<string, unknown>) => api.post<Incident & { affected_closure?: AffectedClosure | null }>(
+      `/major-incidents/${incidentId}/transition`, payload,
+    ),
+    onSuccess: async ({ data }) => {
+      setMoveOpen(false);
+      setError("");
+      if (data.affected_closure) setAffectedClosure(data.affected_closure);
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["tickets"] })]);
+    },
+    onError: (reason) => setError(apiErrorMessage(reason)),
+  });
   const publish = useIncidentMutation("post", `/major-incidents/${incidentId}/updates`);
+  const applyAffected = useMutation({
+    mutationFn: (payload: Record<string, unknown>) => api.post(`/major-incidents/${incidentId}/updates`, payload),
+    onSuccess: async () => {
+      setPublishAffectedOpen(false);
+      await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: ["tickets"] })]);
+    },
+  });
+  const openAffectedPublish = () => {
+    applyAffected.reset();
+    setSelectedAffected([]);
+    setPublishAffectedOpen(true);
+  };
+  const affectedTickets = (tickets.data ?? []).filter((item) => item.link_type !== "PRIMARY");
+  const selectableAffected = affectedTickets.filter((item) => item.available);
   const linkTicket = useIncidentMutation(
     "post",
     `/major-incidents/${incidentId}/tickets`,
@@ -455,6 +497,10 @@ export function MajorIncidentWorkspacePage() {
           )}
         </Paper>
         <Paper variant="outlined" sx={{ p: 2 }}>
+          <Button onClick={() => navigate(`/tickets/${row.primary_ticket_id}`)}>Open primary Incident</Button>
+          {escalationTask && <Chip size="small" label={
+            escalationTask.status === "COMPLETED" ? "Escalation result returned" : "Waiting for escalation result"
+          } />}
           <Stack direction="row">
             <Typography variant="h6" sx={{ flexGrow: 1 }}>
               {t("serviceManagement.majorIncidents.workspace.affectedTickets")}
@@ -465,16 +511,68 @@ export function MajorIncidentWorkspacePage() {
               </Button>
             )}
           </Stack>
-          {tickets.data?.map((item) => (
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            {hasPermission("major_incident.publish_update") && hasPermission("ticket.comment.public") && (
+              <Button disabled={!affectedTickets.length} onClick={openAffectedPublish}>
+                Publish update to affected tickets
+              </Button>
+            )}
+          </Stack>
+          {affectedClosure && (
+            <Alert severity={affectedClosure.exceptions.length ? "warning" : "success"} sx={{ my: 1 }}>
+              {affectedClosure.closed} resolved and closed · {affectedClosure.already_closed} previously closed
+              {affectedClosure.exceptions.map((item, index) => (
+                <Typography key={index} variant="body2">{item.ticket_number} · {item.reason}</Typography>
+              ))}
+            </Alert>
+          )}
+          {affectedTickets.map((item) => (
             <Button
               key={item.id}
               sx={{ display: "flex" }}
               onClick={() => navigate(`/tickets/${item.ticket_id}`)}
             >
               <TechnicalText>{item.ticket_number}</TechnicalText>&nbsp;·{" "}
-              {item.subject} ({label(item.link_type)})
+              {item.subject} · {label(item.status)}
             </Button>
           ))}
+          {publishAffectedOpen && <Dialog open fullWidth maxWidth="sm"
+            onClose={() => !applyAffected.isPending && setPublishAffectedOpen(false)}>
+            <Box component="form" onSubmit={(event) => {
+              event.preventDefault();
+              const form = new FormData(event.currentTarget);
+              const message = String(form.get("message") ?? "").trim();
+              const selected = selectableAffected.filter(({ ticket_id }) => selectedAffected.includes(ticket_id));
+              if (!selected.length || selected.length > 100 || message.length < 5 || applyAffected.isPending) return;
+              applyAffected.mutate({
+                update_type: "CLIENT", client_message: message, affected_ticket_ids: selected.map(({ ticket_id }) => ticket_id),
+              });
+            }}>
+              <DialogTitle>Publish update to affected tickets</DialogTitle>
+              <DialogContent>
+                <Stack gap={1.5} sx={{ pt: 1 }}>
+                  <Typography variant="body2">
+                    The selected tickets will receive a public comment visible to their customers.
+                  </Typography>
+                  {!selectableAffected.length && <Alert severity="info">No eligible affected tickets.</Alert>}
+                  {selectableAffected.map((item) => <FormControlLabel key={item.id}
+                    label={`${item.ticket_number} · ${item.subject} · ${label(item.status)}`}
+                    control={<Checkbox checked={selectedAffected.includes(item.ticket_id)}
+                      onChange={(_, checked) => setSelectedAffected((current) =>
+                        checked ? [...current, item.ticket_id] : current.filter((id) => id !== item.ticket_id))} />} />)}
+                <TextField name="message" label="Customer update"
+                    required multiline minRows={3} slotProps={{ htmlInput: { minLength: 5, maxLength: 10000 } }} />
+                  {applyAffected.isError && <Alert severity="error">{apiErrorMessage(applyAffected.error)}</Alert>}
+                </Stack>
+              </DialogContent>
+              <DialogActions>
+                <Button disabled={applyAffected.isPending} onClick={() => setPublishAffectedOpen(false)}>Cancel</Button>
+                <Button type="submit" variant="contained" disabled={!selectedAffected.length || selectedAffected.length > 100 || applyAffected.isPending}>
+                  Publish update
+                </Button>
+              </DialogActions>
+            </Box>
+          </Dialog>}
         </Paper>
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Stack direction="row">
@@ -699,10 +797,15 @@ export function MajorIncidentWorkspacePage() {
           component="form"
           onSubmit={(event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
+            const form = new FormData(event.currentTarget);
             move.mutate({
               status: targetStatus,
-              reason: optional(new FormData(event.currentTarget).get("reason")),
+              reason: optional(form.get("reason")),
               version: row.version,
+              ...(targetStatus === "SERVICE_RESTORED" ? {
+                affected_resolution_summary: optional(form.get("affected_resolution_summary")),
+                root_cause_summary: optional(form.get("root_cause_summary")),
+              } : {}),
             });
           }}
         >
@@ -712,6 +815,20 @@ export function MajorIncidentWorkspacePage() {
             })}
           </DialogTitle>
           <DialogContent>
+            {move.isError && <Alert severity="error">{apiErrorMessage(move.error)}</Alert>}
+            {targetStatus === "SERVICE_RESTORED" && (
+              <Stack gap={2} sx={{ py: 1 }}>
+                <Alert severity="info">
+                  Restoring service also resolves and closes eligible affected tickets. Any exceptions will be shown after you confirm.
+                </Alert>
+                <TextField name="affected_resolution_summary" label="Resolution for affected tickets"
+                  defaultValue={row.resolution_summary ?? ""} fullWidth multiline minRows={2}
+                  required={affectedTickets.length > 0}
+                  slotProps={{ htmlInput: { minLength: 5, maxLength: 10000 } }} />
+                <TextField name="root_cause_summary" label="Root cause, if known" fullWidth multiline minRows={2}
+                  slotProps={{ htmlInput: { maxLength: 10000 } }} />
+              </Stack>
+            )}
             <TextField
               autoFocus
               name="reason"
@@ -727,7 +844,7 @@ export function MajorIncidentWorkspacePage() {
             <Button onClick={() => setMoveOpen(false)}>
               {t("serviceManagement.actions.cancel")}
             </Button>
-            <Button type="submit" variant="contained">
+            <Button type="submit" variant="contained" disabled={move.isPending}>
               {t("serviceManagement.actions.confirm")}
             </Button>
           </DialogActions>

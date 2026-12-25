@@ -237,6 +237,7 @@ class Ticket(Base):
         CheckConstraint("urgency IN ('LOW','MEDIUM','HIGH','CRITICAL')"),
         CheckConstraint("priority IN ('P1','P2','P3','P4')"),
         Index("ix_tickets_client_status_updated", "client_id", "status_id", "updated_at"),
+        Index("ix_tickets_updated_id", "updated_at", "id"),
         Index("ix_tickets_assignee_status", "assigned_user_id", "status_id"),
         Index("ix_tickets_created_status", "created_at", "status_id"),
         Index("ix_tickets_resolved_status", "resolved_at", "status_id"),

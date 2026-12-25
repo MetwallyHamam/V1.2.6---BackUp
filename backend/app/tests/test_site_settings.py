@@ -129,6 +129,7 @@ def test_site_settings_validate_and_persist_public_defaults(
         "assign_available_only": True,
         "assign_online_only": False,
         "resolution_details_required_on_close": False,
+        "bulk_default_resolution_text": "",
         "first_response_start_mode": "TICKET_CREATED",
         "live_ticket_update_enabled": True,
         "live_ticket_update_closed_poll_seconds": 300,
@@ -207,6 +208,7 @@ def test_categorized_site_settings_are_complete_isolated_and_versioned(
         **general.json()["values"],
         "expected_version": general.json()["version"],
         "default_theme": "LIGHT",
+        "bulk_default_resolution_text": "  Restored service.  ",
         "default_assignee_user_id": support.id,
     }
     saved = client.put(
@@ -217,6 +219,9 @@ def test_categorized_site_settings_are_complete_isolated_and_versioned(
     assert saved.status_code == 200, saved.text
     assert saved.json()["version"] == 2
     assert saved.json()["values"]["default_theme"] == "LIGHT"
+    assert saved.json()["values"]["bulk_default_resolution_text"] == "Restored service."
+    normal_read = client.get("/api/v1/system/site-settings", headers=admin_headers)
+    assert normal_read.json()["bulk_default_resolution_text"] == "Restored service."
 
     stale = client.put(
         "/api/v1/system/site-settings/categories/general",
@@ -230,6 +235,18 @@ def test_categorized_site_settings_are_complete_isolated_and_versioned(
         "/api/v1/system/site-settings/categories/unknown", headers=admin_headers
     )
     assert unknown.status_code == 404
+
+    update_url = "/api/v1/system/site-settings/categories/general"
+    latest = {**payload, "expected_version": saved.json()["version"]}
+    invalid = client.put(
+        update_url, headers=admin_headers, json={**latest, "bulk_default_resolution_text": "Fix"}
+    )
+    assert invalid.status_code == 422
+    cleared = client.put(
+        update_url, headers=admin_headers, json={**latest, "bulk_default_resolution_text": ""}
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["values"]["bulk_default_resolution_text"] == ""
 
 
 def test_disabling_sla_warnings_cancels_queued_warning_emails(

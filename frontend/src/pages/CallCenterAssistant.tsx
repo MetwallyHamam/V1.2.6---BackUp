@@ -1,5 +1,5 @@
 import { Add, MoreVert, OpenInNew } from "@mui/icons-material";
-import { Alert, Button, CircularProgress, IconButton, List, ListItem, ListItemButton, ListItemText, Menu, MenuItem, Paper, Stack, Tab, Tabs, Typography } from "@mui/material";
+import { Alert, Button, CircularProgress, IconButton, List, ListItem, ListItemButton, ListItemText, Menu, MenuItem, Paper, TextField, Stack, Tab, Tabs, Typography } from "@mui/material";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -88,10 +88,17 @@ function RecentIntakeTickets({ userId, returnTo, ticketsPath }: { userId: number
 
 export function CallCenterAssistant({ tabsOnly = false }: { tabsOnly?: boolean }) {
   const { hasPermission, user } = useAuth();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { t } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const selected = searchParams.get("cc_view") ?? "queue";
+  const storageKey = `mihub:call-center-default-tab:${user?.id}`;
+  const [savedDefault, setSavedDefault] = useState(() => {
+    try {
+      return localStorage.getItem(storageKey);
+    } catch {
+      return null;
+    }
+  });
   const ticketsPath = tabsOnly ? `${supportAssistantAppPath}/tickets` : "/tickets";
   const views = [
     { id: "queue", label: "preTickets.queue", allowed: hasPermission("support_assistant.call_center.pre_ticket_queue.view") && hasPermission("ticket.pre_ticket.queue.view") },
@@ -100,7 +107,9 @@ export function CallCenterAssistant({ tabsOnly = false }: { tabsOnly?: boolean }
     { id: "create", label: "preTickets.new", allowed: hasPermission("support_assistant.call_center.create_pre_ticket.view") && hasPermission("ticket.pre_ticket.create") },
   ] as const;
   const available = views.filter((view) => view.allowed);
-  const active = available.find((view) => view.id === selected) ?? available[0];
+  const defaultView = available.find((view) => view.id === savedDefault) ?? available[0];
+  const active = available.find((view) => view.id === searchParams.get("cc_view")) ?? defaultView;
+  const [saveError, setSaveError] = useState(false);
 
   return (
     <Stack spacing={2}>
@@ -109,7 +118,7 @@ export function CallCenterAssistant({ tabsOnly = false }: { tabsOnly?: boolean }
           {t("supportWorkspace.callCenterTitle")}
         </Typography>
         {hasPermission("ticket.create") && (
-          <Button component={Link} to="/tickets/create" state={{ returnTo: pathname }} startIcon={<Add />} variant="contained">
+          <Button component={Link} to="/tickets/create" state={{ returnTo: `${pathname}${search}` }} startIcon={<Add />} variant="contained">
             {t("createTicket.create")}
           </Button>
         )}
@@ -128,6 +137,27 @@ export function CallCenterAssistant({ tabsOnly = false }: { tabsOnly?: boolean }
             aria-label={t("supportWorkspace.callCenterTitle")} variant="scrollable">
             {available.map((view) => <Tab key={view.id} value={view.id} label={t(view.label)} />)}
           </Tabs>
+          {defaultView && available.length > 1 && (
+            <TextField
+              select
+              size="small"
+              label={t("supportWorkspace.defaultTab")}
+              value={defaultView.id}
+              sx={{ alignSelf: "flex-start", minWidth: 180 }}
+              onChange={(event) => {
+                try {
+                  localStorage.setItem(storageKey, event.target.value);
+                  setSavedDefault(event.target.value);
+                  setSaveError(false);
+                } catch {
+                  setSaveError(true);
+                }
+              }}
+            >
+              {available.map((view) => <MenuItem key={view.id} value={view.id}>{t(view.label)}</MenuItem>)}
+            </TextField>
+          )}
+          {saveError && <Alert severity="error">{t("supportWorkspace.preferenceFailed")}</Alert>}
           {active.id === "recent"
             ? user && <RecentIntakeTickets userId={user.id} returnTo={`${pathname}?cc_view=recent`} ticketsPath={ticketsPath} />
             : <PreTicketsPage intakeView={active.id} />}

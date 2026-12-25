@@ -12,6 +12,80 @@ from app.modules.shifts.models import Shift, ShiftType
 from app.modules.shifts.schemas import ScheduleRecurrence
 
 
+def test_adjust_schedule_can_swap_move_and_mark_leave(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    employees = list(database.scalars(select(User).where(
+        User.user_type == "EMPLOYEE", User.is_active.is_(True)
+    ).order_by(User.id).limit(2)))
+    assert len(employees) == 2
+    for employee in employees:
+        employee.participates_in_shifts = True
+    day = database.scalar(select(ShiftType).where(ShiftType.code == "DAY"))
+    leave = database.scalar(select(ShiftType).where(ShiftType.code == "LEAVE"))
+    assert day is not None and leave is not None
+    database.commit()
+
+    def make_shift(employee, date):
+        response = client.post("/api/v1/shifts", headers=admin_headers, json={
+            "user_id": employee.id, "shift_type_id": day.id,
+            "starts_at": f"{date}T09:00:00", "ends_at": f"{date}T17:00:00",
+        })
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    first = make_shift(employees[0], "2034-05-07")
+    second = make_shift(employees[1], "2034-05-08")
+    url = f"/api/v1/shifts/{first['id']}/schedule-adjustment"
+    swap = {
+        "action": "SWAP", "reason": "Exchange scheduled coverage.",
+        "expected_updated_at": first["updated_at"],
+        "other_shift_id": second["id"], "other_updated_at": second["updated_at"],
+    }
+    assert client.post(url, json=swap).status_code == 401
+    response = client.post(url, headers=admin_headers, json=swap)
+    assert response.status_code == 200, response.text
+    result = {row["id"]: row for row in response.json()}
+    assert result[first["id"]]["user_id"] == employees[1].id
+    assert result[second["id"]]["user_id"] == employees[0].id
+    assert client.post(url, headers=admin_headers, json=swap).status_code == 409
+
+    moved = client.post(url, headers=admin_headers, json={
+        "action": "MOVE", "reason": "Move to an open day.", "target_user_id": employees[0].id,
+        "expected_updated_at": result[first["id"]]["updated_at"],
+        "starts_at": "2034-05-09T09:00:00", "ends_at": "2034-05-09T17:00:00",
+    })
+    assert moved.status_code == 200, moved.text
+    assert moved.json()[0]["starts_at"].startswith("2034-05-09T09:00")
+    assert moved.json()[0]["user_id"] == employees[0].id
+    marked = client.post(url, headers=admin_headers, json={
+        "action": "LEAVE", "reason": "Approved employee leave.",
+        "expected_updated_at": moved.json()[0]["updated_at"],
+    })
+    assert marked.status_code == 200, marked.text
+    assert marked.json()[0]["shift_type_id"] == leave.id
+    assert marked.json()[0]["starts_at"] == moved.json()[0]["starts_at"]
+    blocked = client.post(f"/api/v1/shifts/{second['id']}/schedule-adjustment", headers=admin_headers, json={
+        "action": "SWAP", "reason": "Attempt to exchange the leave slot.",
+        "expected_updated_at": result[second["id"]]["updated_at"],
+        "other_shift_id": first["id"], "other_updated_at": marked.json()[0]["updated_at"],
+    })
+    assert blocked.status_code == 409
+    leave_conflict = {
+        "action": "MOVE", "reason": "Try to schedule over leave.",
+        "expected_updated_at": result[second["id"]]["updated_at"],
+        "starts_at": "2034-05-09T09:00:00", "ends_at": "2034-05-09T17:00:00",
+    }
+    second_url = f"/api/v1/shifts/{second['id']}/schedule-adjustment"
+    assert client.post(second_url, headers=admin_headers, json=leave_conflict).status_code == 409
+
+    permission_id = database.scalar(select(Permission.id).where(Permission.code == "shift.schedule.adjust"))
+    assert permission_id is not None
+    database.execute(delete(ProfilePermission).where(ProfilePermission.permission_id == permission_id))
+    database.commit()
+    assert client.post(second_url, headers=admin_headers, json=leave_conflict).status_code == 403
+
+
 def test_shift_type_icon_persists_and_appears_in_calendar(
     client: TestClient, admin_headers: dict[str, str], database: Session,
 ) -> None:
@@ -262,10 +336,106 @@ def test_copy_week_previews_multiple_targets_and_rejects_reusing_a_stale_preview
     assert preview.json()["ready"] == 2
     applied = client.post("/api/v1/shifts/duplicate-week",headers=admin_headers,json={**request,"preview_hash":preview.json()["preview_hash"]})
     assert applied.status_code == 200, applied.text
-    assert applied.json() == {"created":2,"skipped":0}
+    assert applied.json()["created"] == 2
+    assert applied.json()["skipped"] == 0
+    assert applied.json()["batch_id"] > 0
     stale = client.post("/api/v1/shifts/duplicate-week",headers=admin_headers,json={**request,"preview_hash":preview.json()["preview_hash"]})
     assert stale.status_code == 409
     assert stale.json()["error"]["code"] == "SCHEDULE_PREVIEW_CHANGED"
+
+
+def test_copy_week_can_change_range_times_engineers_and_exclude_rows(
+    client: TestClient, admin_headers: dict[str, str], database: Session
+) -> None:
+    actor = database.scalar(select(User).where(User.username == "admin"))
+    assert actor is not None
+    replacement = database.scalar(
+        select(User).where(User.id != actor.id, User.user_type == "EMPLOYEE", User.is_active.is_(True)).limit(1)
+    )
+    shift_type_id = database.scalar(select(ShiftType.id).where(ShiftType.code == "DAY"))
+    assert replacement is not None and shift_type_id is not None
+    actor.participates_in_shifts = True
+    replacement.participates_in_shifts = True
+    replacement.department_id = actor.department_id
+    database.commit()
+
+    sources = []
+    for day in (7, 8, 9):
+        created = client.post("/api/v1/shifts", headers=admin_headers, json={
+            "shift_type_id": shift_type_id, "user_id": actor.id,
+            "starts_at": f"2034-05-{day:02d}T09:00:00", "ends_at": f"2034-05-{day:02d}T17:00:00",
+        })
+        assert created.status_code == 201, created.text
+        sources.append(created.json()["id"])
+
+    target = "2034-05-14T00:00:00"
+    request = {
+        "source_week_start": "2034-05-07T00:00:00",
+        "source_week_end": "2034-05-09T00:00:00",
+        "target_week_starts": [target],
+        "skip_conflicts": False,
+    }
+    preview_url = "/api/v1/shifts/duplicate-week/preview"
+    apply_url = "/api/v1/shifts/duplicate-week"
+    first = client.post(preview_url, headers=admin_headers, json=request)
+    assert first.status_code == 200, first.text
+    assert [item["source_shift_id"] for item in first.json()["items"]] == sources[:2]
+    assert replacement.id in first.json()["items"][0]["eligible_engineer_ids"]
+
+    reassignment = {
+        "source_shift_id": sources[0], "target_week_start": target,
+        "assigned_user_id": replacement.id,
+        "starts_at": "2034-05-14T10:00:00", "ends_at": "2034-05-14T18:00:00",
+    }
+    edits = [reassignment, {"source_shift_id": sources[1], "target_week_start": target, "excluded": True}]
+    edited = {**request, "overrides": edits}
+    tampered = client.post(
+        apply_url, headers=admin_headers, json={**edited, "preview_hash": first.json()["preview_hash"]}
+    )
+    assert tampered.status_code == 409, tampered.text
+    reviewed = client.post(preview_url, headers=admin_headers, json=edited)
+    assert reviewed.status_code == 200, reviewed.text
+    items = reviewed.json()["items"]
+    assert items[0]["assigned_user_id"] == replacement.id
+    assert items[0]["starts_at"].startswith("2034-05-14T10:00")
+    assert items[1]["status"] == "EXCLUDED"
+    applied = client.post(
+        apply_url, headers=admin_headers, json={**edited, "preview_hash": reviewed.json()["preview_hash"]}
+    )
+    assert applied.status_code == 200, applied.text
+    batch_id = applied.json()["batch_id"]
+    assert isinstance(batch_id, int)
+    assert applied.json() == {"created": 1, "skipped": 1, "batch_id": batch_id}
+    copied = database.scalar(select(Shift).where(Shift.user_id == replacement.id))
+    assert copied is not None and copied.status == "DRAFT"
+    assert copied.starts_at.day == 14 and copied.starts_at.hour == 10
+    batch_list = client.get("/api/v1/shifts/copy-batches", headers=admin_headers)
+    assert batch_list.status_code == 200, batch_list.text
+    batch = batch_list.json()[0]
+    assert batch["id"] == batch_id and batch["shift_count"] == 1
+    assert copied.generation_batch_id == batch_id
+
+    delete_url = f"/api/v1/shifts/copy-batches/{batch_id}/delete"
+    stale_batch = client.post(delete_url, headers=admin_headers, json={
+        "expected_count": 2, "reason": "Undo the draft copy.",
+    })
+    assert stale_batch.status_code == 409
+    copied.status = "COMPLETED"
+    database.commit()
+    protected_batch = client.post(delete_url, headers=admin_headers, json={
+        "expected_count": 1, "reason": "Undo the draft copy.",
+    })
+    assert protected_batch.status_code == 409
+    copied.status = "DRAFT"
+    database.commit()
+    removed = client.post(delete_url, headers=admin_headers, json={
+        "expected_count": 1, "reason": "Undo the draft copy.",
+    })
+    assert removed.status_code == 200, removed.text
+    assert removed.json() == {"deleted": 1, "protected": 0}
+    assert database.scalar(select(Shift.id).where(Shift.generation_batch_id == batch_id)) is None
+    assert set(database.scalars(select(Shift.id))) == set(sources)
+    assert client.get("/api/v1/shifts/copy-batches", headers=admin_headers).json() == []
 
 
 def test_enforced_shift_eligibility_requires_participation_and_explicit_eligibility(
@@ -505,10 +675,15 @@ def test_smart_generator_supports_fixed_engineers_per_row(
     employees = list(database.scalars(select(User).where(User.is_active.in_([True]), User.user_type == "EMPLOYEE").order_by(User.id).limit(2)))
     shift_type_id = database.scalar(select(ShiftType.id).where(ShiftType.code == "DAY"))
     assert len(employees) == 2 and shift_type_id is not None
+    existing = client.post("/api/v1/shifts", headers=admin_headers, json={
+        "shift_type_id": shift_type_id, "user_id": employees[1].id,
+        "starts_at": "2032-01-05T09:00:00+00:00", "ends_at": "2032-01-05T17:00:00+00:00",
+    })
+    assert existing.status_code == 201, existing.text
     request = {
         "rows": [
             {"weekday": 0, "shift_type_id": shift_type_id, "start_time": "09:00:00", "end_time": "17:00:00", "required_headcount": 1, "assignment_strategy": "FIXED", "fixed_user_ids": [employees[0].id], "work_location": "OFFICE"},
-            {"weekday": 0, "shift_type_id": shift_type_id, "start_time": "14:00:00", "end_time": "22:00:00", "required_headcount": 1, "assignment_strategy": "FIXED", "fixed_user_ids": [employees[1].id], "work_location": "WORK_FROM_HOME"},
+            {"weekday": 0, "shift_type_id": shift_type_id, "start_time": "17:00:00", "end_time": "23:00:00", "required_headcount": 1, "assignment_strategy": "FIXED", "fixed_user_ids": [employees[1].id], "work_location": "WORK_FROM_HOME"},
         ],
         "recurrence": {"frequency": "CUSTOM", "date_from": "2032-01-05", "date_to": "2032-01-05", "weekdays": [0]},
         "timezone": "UTC", "assignment_strategy": "FIXED",
@@ -546,7 +721,9 @@ def test_shift_week_duplication_preserves_work_location(client: TestClient, admi
     assert created.status_code == 201, created.text
     duplicate = client.post("/api/v1/shifts/duplicate-week", headers=admin_headers, json={"source_week_start": datetime(2026, 8, 10, tzinfo=UTC).isoformat(), "target_week_start": datetime(2026, 8, 17, tzinfo=UTC).isoformat(), "skip_conflicts": True})
     assert duplicate.status_code == 200, duplicate.text
-    assert duplicate.json() == {"created": 1, "skipped": 0}
+    result = duplicate.json()
+    assert (result["created"], result["skipped"]) == (1, 0)
+    assert result["batch_id"] > 0
     rows = client.get("/api/v1/shift-calendar", headers=admin_headers, params={"ends_after": datetime(2026, 8, 17, tzinfo=UTC).isoformat(), "starts_before": datetime(2026, 8, 24, tzinfo=UTC).isoformat()})
     assert rows.status_code == 200
     assert rows.json()[0]["work_location"] == "WORK_FROM_HOME"

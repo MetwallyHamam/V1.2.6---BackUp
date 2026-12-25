@@ -46,6 +46,17 @@ export type TicketStatusAssignment = {
   is_shared_assignment?: boolean;
 };
 
+export function canEditTicketResolution(
+  ticket: TicketActionSnapshot & TicketStatusAssignment & { archived_at?: string | null },
+  statusCode: string | undefined,
+  userId: number | undefined,
+  hasPermission: (permission: string) => boolean,
+) {
+  return userId != null && hasPermission("ticket.resolution.edit") &&
+    ticket.assigned_user_id === userId && !ticket.archived_at && !ticketActionBlocked(ticket) &&
+    ["RESOLVED", "CLIENT_CONFIRMATION", "CLOSED"].includes(statusCode ?? "");
+}
+
 export function canChangeTicketStatus(
   ticket: TicketStatusAssignment | null | undefined,
   userId: number | undefined,

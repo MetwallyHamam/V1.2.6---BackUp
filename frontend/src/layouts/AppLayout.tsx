@@ -294,14 +294,14 @@ function SupportHubLayout() {
     onSuccess: async () =>
       queryClient.invalidateQueries({ queryKey: ["notification-preferences"] }),
   });
+  const [notificationSocketDegraded, setNotificationSocketDegraded] = useState(false);
   const unreadNotifications = useQuery({
     queryKey: ["notifications", "unread-summary", user?.id],
     queryFn: async ({ signal }) =>
       (await api.get<{ unread_count: number; latest_id: number }>("/notifications/summary", { signal })).data,
     enabled: Boolean(user),
-    // WebSocket updates are primary. This is only a slow recovery poll when a
-    // proxy or network silently interrupts realtime delivery.
-    refetchInterval: 300_000,
+    // Use a steadier polling cadence while realtime connections are failing.
+    refetchInterval: notificationSocketDegraded ? 60_000 : 300_000,
     refetchIntervalInBackground: false,
   });
   const mentionNotifications = useQuery({
@@ -386,6 +386,13 @@ function SupportHubLayout() {
     setPreferencesOpen(true);
   };
   const realtimeUserId = user?.id;
+  const ticketGridActive = /^\/tickets\/?$/.test(location.pathname) && user?.user_type === "EMPLOYEE";
+  const ticketGridActiveRef = useRef(ticketGridActive);
+  const syncTicketGridSubscription = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    ticketGridActiveRef.current = ticketGridActive;
+    syncTicketGridSubscription.current?.();
+  }, [ticketGridActive]);
 
   useEffect(() => {
     if (!user || user.user_type === "CLIENT_PORTAL" || administrationOnly || location.pathname === "/my-workspace") return;
@@ -436,19 +443,36 @@ function SupportHubLayout() {
     let socket: WebSocket | undefined;
     let reconnectTimer: number | undefined;
     let stopped = false;
-    let retryDelay = 1_000;
+    let retryDelay = 5_000;
+    let connectedAt = 0;
+    let ticketGridSubscribed = false;
+    const request = new AbortController();
+    const gridStatusKey = ["ticket-grid-realtime", realtimeUserId];
+    const gridRevisionKey = ["ticket-grid-revision", realtimeUserId];
+    const syncGrid = () => {
+      if (socket?.readyState !== WebSocket.OPEN) return;
+      const subscribe = ticketGridActiveRef.current && document.visibilityState === "visible";
+      if (subscribe === ticketGridSubscribed) return;
+      socket.send(subscribe ? "tickets.subscribe" : "tickets.unsubscribe");
+      ticketGridSubscribed = subscribe;
+      if (!subscribe) queryClient.setQueryData(gridStatusKey, false);
+    };
+    syncTicketGridSubscription.current = syncGrid;
+    document.addEventListener("visibilitychange", syncGrid);
 
     const scheduleReconnect = () => {
       if (stopped) return;
-      reconnectTimer = window.setTimeout(connect, retryDelay);
-      retryDelay = Math.min(retryDelay * 2, 30_000);
+      setNotificationSocketDegraded(true);
+      const jitter = Math.floor(Math.random() * retryDelay * 0.25);
+      reconnectTimer = window.setTimeout(connect, retryDelay + jitter);
+      retryDelay = Math.min(retryDelay * 2, 300_000);
     };
     const connect = async () => {
       try {
         const response = await api.post<{ ticket: string }>(
           "/notifications/realtime-ticket",
           undefined,
-          { suppressErrorNotification: true } as Parameters<typeof api.post>[2],
+          { suppressErrorNotification: true, signal: request.signal } as Parameters<typeof api.post>[2],
         );
         if (stopped) return;
         const base = new URL(
@@ -459,14 +483,31 @@ function SupportHubLayout() {
         base.pathname = `${base.pathname.replace(/\/$/, "")}/notifications/ws`;
         base.search = `ticket=${encodeURIComponent(response.data.ticket)}`;
         socket = new WebSocket(base);
+        connectedAt = 0;
         socket.onopen = () => {
-          retryDelay = 1_000;
+          connectedAt = Date.now();
+          setNotificationSocketDegraded(false);
+          syncGrid();
         };
         socket.onmessage = (event) => {
           const message = JSON.parse(String(event.data)) as {
+            type?: string;
             unread_count?: number;
             latest_id?: number;
+            revision?: string;
           };
+          if (message.type === "tickets.changed") {
+            if (ticketGridSubscribed && typeof message.revision === "string") {
+              void queryClient.cancelQueries({ queryKey: gridRevisionKey }, { revert: false });
+              queryClient.setQueryData(gridRevisionKey, message.revision);
+              queryClient.setQueryData(gridStatusKey, true);
+            }
+            return;
+          }
+          if (message.type === "tickets.unavailable") {
+            queryClient.setQueryData(gridStatusKey, false);
+            return;
+          }
           const hasNewNotification =
             typeof message.latest_id === "number" &&
             previousLatestNotificationId.current !== null &&
@@ -504,7 +545,13 @@ function SupportHubLayout() {
             queryKey: ["support-workspace-counts"],
           });
         };
-        socket.onclose = scheduleReconnect;
+        socket.onclose = () => {
+          if (stopped) return;
+          ticketGridSubscribed = false;
+          queryClient.setQueryData(gridStatusKey, false);
+          if (connectedAt && Date.now() - connectedAt >= 60_000) retryDelay = 5_000;
+          scheduleReconnect();
+        };
         socket.onerror = () => undefined;
       } catch {
         scheduleReconnect();
@@ -513,6 +560,10 @@ function SupportHubLayout() {
     void connect();
     return () => {
       stopped = true;
+      syncTicketGridSubscription.current = null;
+      document.removeEventListener("visibilitychange", syncGrid);
+      queryClient.setQueryData(gridStatusKey, false);
+      request.abort();
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       if (socket?.readyState === WebSocket.OPEN) socket.close();
       else if (socket?.readyState === WebSocket.CONNECTING)
@@ -660,6 +711,7 @@ function SupportHubLayout() {
     {
       label: "Service Management",
       items: [
+        { label: "Bugs", path: "/bugs", icon: <Troubleshoot />, color: "#ad4569", visible: user?.user_type === "EMPLOYEE" },
         {
           label: "Change Requests",
           path: "/change-requests",
@@ -1087,6 +1139,7 @@ function SupportHubLayout() {
           color: "#e65100",
           visible: true,
         },
+        { label: "Bugs", path: "/portal/bugs", icon: <Troubleshoot />, color: "#ad4569", visible: true },
         {
           label: t("portalChangeRequests.title"),
           path: "/portal/change-requests",
@@ -1187,6 +1240,7 @@ function SupportHubLayout() {
     if (path.startsWith("/profiles/")) return "/profiles";
     if (path.startsWith("/system/")) return "/system?tab=general";
     if (path.startsWith("/portal/tickets/")) return "/portal/tickets";
+    if (path.startsWith("/bugs/")) return "/bugs";
     if (path.startsWith("/portal/change-requests/")) return "/portal/change-requests";
     return `${path}${location.search}`;
   })();

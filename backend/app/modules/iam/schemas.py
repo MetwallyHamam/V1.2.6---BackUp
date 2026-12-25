@@ -275,6 +275,11 @@ class ProfilePreferencesUpdate(BaseModel):
     preferred_language: Literal["en", "ar"] | None = None
 
 
+class ProfileAppearanceUpdate(BaseModel):
+    theme_mode: Literal["LIGHT", "DARK", "SYSTEM"]
+    profile_picture_url: str | None = Field(max_length=1000)
+
+
 class LanguagePreferenceUpdate(BaseModel):
     preferred_language: Literal["en", "ar"]
 

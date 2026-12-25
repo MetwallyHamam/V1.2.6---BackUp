@@ -156,9 +156,11 @@ class EmployeeTicketCreate(TicketCreate):
 class PortalTicketCreate(TicketCreate):
     priority: Literal["P1", "P2", "P3", "P4"]
     creation_method: Literal["PORTAL", "MOSAIC"] = "PORTAL"
+    bug_expected: str | None = Field(default=None, min_length=1, max_length=12000)
 
 
 class TicketRead(BaseModel):
+    bug_id: int | None = None
     estimated_effort_minutes: int | None = None
     model_config = ConfigDict(from_attributes=True)
 
@@ -303,6 +305,7 @@ class SupportAssistantCustomTab(BaseModel):
 
 
 class SupportAssistantPreferenceRead(BaseModel):
+    revision: str = "initial"
     pinned_ticket_ids: list[int] = Field(default_factory=list)
     default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|ops|custom:[a-zA-Z0-9_-]+)$")
     workspace_state: SupportAssistantWorkspaceState = Field(default_factory=lambda: SupportAssistantWorkspaceState())
@@ -310,6 +313,8 @@ class SupportAssistantPreferenceRead(BaseModel):
 
 
 class SupportAssistantPreferenceUpdate(BaseModel):
+    expected_revision: str | None = Field(default=None, max_length=64)
+    base_preferences: SupportAssistantPreferenceRead | None = None
     pinned_ticket_ids: list[int] = Field(default_factory=list, max_length=100)
     default_tab: str = Field(default="queue", max_length=57, pattern=r"^(queue|mine|resolved|backlog|follow-up|sla-risk|missing-resolution|pre-tickets|ops|custom:[a-zA-Z0-9_-]+)$")
     workspace_state: SupportAssistantWorkspaceState = Field(default_factory=lambda: SupportAssistantWorkspaceState())

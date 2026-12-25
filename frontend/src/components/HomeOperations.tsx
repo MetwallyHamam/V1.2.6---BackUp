@@ -34,9 +34,11 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ShiftTypeIcon } from "./ShiftTypeIcon";
+import { isAdjustableShiftStatus, ShiftScheduleAdjustmentDialog } from "./ShiftScheduleAdjustmentDialog";
 import { InternalOperationsPage } from "../pages/InternalOperationsPage";
 import { ShiftPaintMode } from "../pages/ShiftPaintMode";
 import { serverDateInput } from "../utils/serverTime";
@@ -134,6 +136,8 @@ const shiftTimeLabels: Record<ShiftTimeState, string> = {
 };
 
 export function HomePlanner({ today }: { today?: string }) {
+  const { t } = useTranslation();
+  const [adjustingShift, setAdjustingShift] = useState<CalendarItem | null>(null);
   const { hasPermission } = useAuth(),
     queryClient = useQueryClient(),
     [mode, setMode] = useState("day"),
@@ -405,6 +409,18 @@ export function HomePlanner({ today }: { today?: string }) {
                       >
                         {item.shift_name ?? item.title ?? item.name ?? `${item.kind} #${item.id}`}
                       </Typography>
+                      {item.kind === "Shift" && hasPermission("shift.view") &&
+                        hasPermission("shift.schedule.adjust") && isAdjustableShiftStatus(item.status) && (
+                          <Button size="small" variant="outlined"
+                            aria-label={t("shiftAdjustment.changeFor", {
+                              name: item.employee_name ?? item.shift_name ?? item.id,
+                              defaultValue: "Change shift for {{name}}",
+                            })}
+                            onClick={() => setAdjustingShift(item)}
+                            sx={{ py: 0, px: 0.75, minWidth: 0, flexShrink: 0, fontSize: "0.75rem" }}>
+                            {t("shiftAdjustment.action")}
+                          </Button>
+                        )}
                       {shiftTiming && (
                         <Chip
                           size="small"
@@ -514,6 +530,13 @@ export function HomePlanner({ today }: { today?: string }) {
       </Box>
       {!items.length && !shifts.isLoading && !operations.isLoading && (
         <Alert severity="info">No shifts or operations in this period.</Alert>
+      )}
+      {adjustingShift && (
+        <ShiftScheduleAdjustmentDialog
+          initialShiftId={adjustingShift.id}
+          initialDate={isoDate(new Date(adjustingShift.starts_at))}
+          onClose={() => setAdjustingShift(null)}
+        />
       )}
       <Dialog
         open={selectedOperation !== null}

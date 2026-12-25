@@ -394,12 +394,6 @@ export function SimpleChecklistWorkspace({ monitor }: { monitor?: boolean }) {
       );
     }
   };
-  const openHistory = (schedule: Schedule) => {
-    setHistorySchedule(schedule);
-    setTransferUserId(String(schedule.assigned_user_id ?? ""));
-    setHistoryFrom("");
-    setHistoryTo("");
-  };
   const save = useMutation({
     mutationFn: async ({ complete }: { complete: boolean }) => {
       if (!selected || (complete && draftItems.some(taskIssue))) throw new Error("Finish recording the checklist results before submitting.");

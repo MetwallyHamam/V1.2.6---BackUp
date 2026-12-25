@@ -20,6 +20,7 @@ from app.core.logging import configure_logging
 from app.db.compatibility import DatabaseCompatibility, check_database_compatibility
 from app.db.session import SessionLocal, engine, refresh_server_clock
 from app.modules.audit.routes import router as audit_router
+from app.modules.bugs.routes import router as bugs_router
 from app.modules.client_portal.routes import router as client_portal_router
 from app.modules.clients.routes import catalog_router
 from app.modules.clients.routes import router as clients_router
@@ -389,6 +390,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     app.include_router(catalog_router, prefix="/api/v1")
     app.include_router(customer_structure_router, prefix="/api/v1")
     app.include_router(tickets_router, prefix="/api/v1")
+    app.include_router(bugs_router, prefix="/api/v1")
     app.include_router(local_ai_router, prefix="/api/v1")
     app.include_router(news_router, prefix="/api/v1")
     app.include_router(pre_tickets_router, prefix="/api/v1")

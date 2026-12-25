@@ -1,6 +1,7 @@
 import json
 from datetime import date, timedelta
 
+import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -242,7 +243,10 @@ def test_pre_ticket_form_settings_allow_optional_fields_but_never_hide_them(
     assert ticket.product_module_id == module.id and ticket.service_id == service.id
 
 
-def test_pre_ticket_submit_and_confirm_creates_one_self_assigned_ticket(client, admin_headers, database: Session) -> None:
+@pytest.mark.parametrize("fail_before_commit", [False, True])
+def test_pre_ticket_submit_and_confirm_creates_one_self_assigned_ticket(
+    client, admin_headers, database: Session, monkeypatch: pytest.MonkeyPatch, fail_before_commit: bool,
+) -> None:
     actor = database.scalar(select(User).where(User.username == "admin"))
     status = database.scalar(select(ClientStatus).where(ClientStatus.code == "ACTIVE"))
     assert actor and status
@@ -275,7 +279,21 @@ def test_pre_ticket_submit_and_confirm_creates_one_self_assigned_ticket(client, 
     assert second.status_code == 201, second.text
     assert second.json()["id"] != created["id"]
     assert second.json()["resulting_ticket_id"] is None
-    confirmed = client.post(f"/api/v1/pre-tickets/{created['id']}/confirm", headers=admin_headers, json={"expected_version": created["version"], "conversion_idempotency_key": "pre-ticket-confirm-001"})
+    path = f"/api/v1/pre-tickets/{created['id']}/confirm"
+    conversion = {"expected_version": created["version"], "conversion_idempotency_key": "pre-ticket-confirm-001"}
+    if fail_before_commit:
+        from app.modules.pre_tickets import routes
+
+        def fail_audit(*_args, **_kwargs):
+            raise RuntimeError("Injected conversion audit failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(routes, "_audit", fail_audit)
+            with pytest.raises(RuntimeError, match="Injected conversion audit failure"):
+                client.post(path, headers=admin_headers, json=conversion)
+        assert database.scalar(select(Ticket.id).where(Ticket.subject == payload["title"])) is None
+        conversion["conversion_idempotency_key"] = "pre-ticket-confirm-retry"
+    confirmed = client.post(path, headers=admin_headers, json=conversion)
     assert confirmed.status_code == 200, confirmed.text
     converted = confirmed.json()
     assert converted["status"] == "CONVERTED"

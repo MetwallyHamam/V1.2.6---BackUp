@@ -1181,6 +1181,14 @@ def delete_client(
         "ticket_tasks",
     ):
         db.execute(delete(tables[name]).where(tables[name].c.ticket_id.in_(ticket_ids)))
+    db.execute(delete(tables["portal_bug_reports"]).where(tables["portal_bug_reports"].c.ticket_id.in_(ticket_ids)))
+    bugs = tables["bugs"]
+    bug_ids = select(bugs.c.id).where(bugs.c.client_id == client_id)
+    links = tables["bug_tickets"]
+    db.execute(delete(links).where(or_(links.c.bug_id.in_(bug_ids), links.c.ticket_id.in_(ticket_ids))))
+    db.execute(delete(tables["bug_events"]).where(tables["bug_events"].c.bug_id.in_(bug_ids)))
+    db.execute(delete(bugs).where(bugs.c.client_id == client_id))
+    db.execute(update(bugs).where(bugs.c.change_request_id.in_(ticket_ids)).values(change_request_id=None))
     db.execute(delete(tickets).where(tickets.c.client_id == client_id))
 
     db.execute(

@@ -13,7 +13,7 @@ import {
   expireSessionByPolicy,
   persistTokens,
   recordSessionEnd,
-  restoreAccessToken,
+  prepareSessionRestore,
   storedRefreshToken,
   storedSessionExpiry,
 } from "../api/client";
@@ -88,6 +88,7 @@ type AuthValue = {
     profile_picture_url: string | null;
     preferred_language?: "en" | "ar";
   }) => Promise<void>;
+  updateProfileAppearance: (preferences: Pick<User, "theme_mode" | "profile_picture_url">) => Promise<void>;
   updateLanguage: (language: "en" | "ar") => Promise<void>;
   uploadProfilePicture: (file: File) => Promise<User>;
 };
@@ -101,15 +102,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
+    const request = new AbortController();
+    const slowRestore = window.setTimeout(() => {
+      if (!cancelled) setReconnecting(true);
+    }, 8_000);
     const restoreSession = async () => {
       if (!storedRefreshToken()) {
         setInitializing(false);
         return;
       }
-      restoreAccessToken();
       while (!cancelled && storedRefreshToken()) {
         try {
-          const response = await api.get<User>("/auth/me");
+          await prepareSessionRestore();
+          if (cancelled) return;
+          const response = await api.get<User>("/auth/me", { signal: request.signal, timeout: 12_000 });
           if (cancelled) return;
           setUser(response.data);
           setPermissions(response.data.permissions);
@@ -117,6 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setInitializing(false);
           return;
         } catch {
+          if (cancelled) return;
           if (!storedRefreshToken()) {
             setUser(null);
             setReconnecting(false);
@@ -127,10 +134,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           await new Promise((resolve) => window.setTimeout(resolve, 5000));
         }
       }
+      if (!cancelled) {
+        setReconnecting(false);
+        setInitializing(false);
+      }
     };
-    void restoreSession();
+    void restoreSession().finally(() => window.clearTimeout(slowRestore));
     return () => {
       cancelled = true;
+      request.abort();
+      window.clearTimeout(slowRestore);
     };
   }, []);
 
@@ -224,6 +237,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setPermissions(response.data.permissions);
   }
 
+  async function updateProfileAppearance(preferences: Pick<User, "theme_mode" | "profile_picture_url">) {
+    const { data } = await api.put<User>("/auth/me/appearance", preferences);
+    setUser((current) => current?.id === data.id
+      ? { ...current, theme_mode: data.theme_mode, profile_picture_url: data.profile_picture_url }
+      : current);
+  }
+
   async function updateLanguage(language: "en" | "ar") {
     const response = await api.put<User>("/auth/me/language", {
       preferred_language: language,
@@ -257,6 +277,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       changePassword,
       logout,
       updateProfilePreferences,
+      updateProfileAppearance,
       updateLanguage,
       uploadProfilePicture,
       refreshPermissions,

@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, test, vi } from "vitest";
+import "../i18n/config";
 import { ClientWorkspace } from "../pages/ClientWorkspace";
 
 vi.mock("../auth/AuthContext", () => ({ useAuth: () => ({ hasPermission: () => false }) }));

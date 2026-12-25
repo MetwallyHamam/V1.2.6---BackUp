@@ -5,3 +5,10 @@ export function todayInputDate() {
   const day = String(today.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
 }
+
+export function startOfShiftWeek(date: Date): Date {
+  const sunday = new Date(date)
+  sunday.setHours(0, 0, 0, 0)
+  sunday.setDate(sunday.getDate() - sunday.getDay())
+  return sunday
+}

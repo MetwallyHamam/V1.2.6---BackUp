@@ -10,6 +10,7 @@ type DutyShift = {
   id: number
   shift_type_id: number
   shift_name: string
+  shift_type_code: string
   shift_color: string
   shift_icon?: string | null
   employee_name: string
@@ -52,10 +53,10 @@ export function ShiftDutyOverview() {
   })
   const rows = shifts.data ?? []
   const onDuty = rows.filter((shift) =>
-    ['PUBLISHED', 'APPROVED'].includes(shift.status) && Date.parse(shift.starts_at) <= now && Date.parse(shift.ends_at) > now,
+    shift.shift_type_code !== 'LEAVE' && ['PUBLISHED', 'APPROVED'].includes(shift.status) && Date.parse(shift.starts_at) <= now && Date.parse(shift.ends_at) > now,
   )
   const upcoming = rows.filter((shift) =>
-    !['CANCELLED', 'COMPLETED'].includes(shift.status) && Date.parse(shift.starts_at) > now,
+    shift.shift_type_code !== 'LEAVE' && !['CANCELLED', 'COMPLETED'].includes(shift.status) && Date.parse(shift.starts_at) > now,
   )
   const dateTime = (value: string) => new Date(value).toLocaleString(i18n.resolvedLanguage, {
     weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',

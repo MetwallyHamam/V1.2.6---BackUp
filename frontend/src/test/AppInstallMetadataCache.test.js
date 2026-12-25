@@ -19,10 +19,11 @@ function serviceWorker() {
     },
     caches: { open: async () => cache },
   });
-  function request(path) {
+  function request(path, mode) {
     let result;
     listeners.get("fetch")?.({
-      request: new Request(new URL(path, scope)),
+      request: mode ? { url: new URL(path, scope).href, mode, method: "GET", headers: new Headers() }
+        : new Request(new URL(path, scope)),
       respondWith: (response) => { result = response; },
     });
     if (!result) throw new Error("Service worker did not handle the request");
@@ -42,6 +43,19 @@ test.each(["mihub.webmanifest", "manifest.webmanifest", "mihub-brand-icon-512.pn
     expect(await worker.request(path)).toBe(worker.cached);
   },
 );
+
+test("preserves the offline Assistant shell after an HTTP maintenance response", async () => {
+  const worker = serviceWorker();
+  const shell = new Response("Assistant shell", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  worker.fetch.mockResolvedValueOnce(shell);
+  expect(await worker.request("support-assistant-app", "navigate")).toBe(shell);
+  await vi.waitFor(() => expect(worker.cache.put).toHaveBeenCalledTimes(1));
+  worker.fetch.mockResolvedValueOnce(new Response("Maintenance", { status: 503, headers: { "Content-Type": "text/html" } }));
+  expect((await worker.request("support-assistant-app", "navigate")).status).toBe(503);
+  worker.fetch.mockRejectedValueOnce(new Error("offline"));
+  expect(await worker.request("support-assistant-app", "navigate")).toBe(worker.cached);
+  expect(worker.cache.put).toHaveBeenCalledTimes(1);
+});
 
 test("keeps versioned JavaScript bundles cache-first", async () => {
   const worker = serviceWorker();

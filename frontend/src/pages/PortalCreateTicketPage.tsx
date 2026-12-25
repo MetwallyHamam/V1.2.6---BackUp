@@ -13,7 +13,6 @@ import {
   DialogContent,
   DialogTitle,
   Grid,
-  MenuItem,
   Paper,
   Skeleton,
   Stack,
@@ -212,6 +211,8 @@ export function PortalCreateTicketPage() {
   const [priority, setPriority] = useState("");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
+  const [bugExpected, setBugExpected] = useState("");
+  const reportBug = searchParams.get("report") === "bug";
   const [reviewing, setReviewing] = useState(false);
   const [callerId, setCallerId] = useState("");
   const [callerDialog, setCallerDialog] = useState(false);
@@ -439,6 +440,7 @@ export function PortalCreateTicketPage() {
       urgency: "MEDIUM",
       subject,
       description,
+      ...(reportBug ? { bug_expected: bugExpected.trim() } : {}),
     };
   }
   function submitCaller(event: FormEvent<HTMLFormElement>) {
@@ -504,6 +506,10 @@ export function PortalCreateTicketPage() {
       setError(
         t(mosaic ? "portalCreate.completePath" : "portalCreate.selectClient"),
       );
+      return;
+    }
+    if (reportBug && !bugExpected.trim()) {
+      setError("Describe what you expected to happen.");
       return;
     }
     const body = payload();
@@ -657,6 +663,9 @@ export function PortalCreateTicketPage() {
         }}
         inputProps={{ minLength: 10 }}
       />
+      {reportBug && <TextField required label="What did you expect to happen?" multiline minRows={2}
+        value={bugExpected} onChange={(event) => { setReviewing(false); setBugExpected(event.target.value); }}
+        inputProps={{ maxLength: 12000 }} />}
       <Button
         component="label"
         variant="outlined"
@@ -726,8 +735,9 @@ export function PortalCreateTicketPage() {
         sx={{ p: { xs: 2, md: 3 }, maxWidth: mosaic ? 1100 : 1000, mx: "auto" }}
       >
         <Typography variant="h4" fontWeight={900}>
-          {t(mosaic ? "portalCreate.createMosaic" : "portalCreate.title")}
+          {reportBug ? "Report a bug" : t(mosaic ? "portalCreate.createMosaic" : "portalCreate.title")}
         </Typography>
+        {reportBug && <Alert severity="info" sx={{ mt: 1 }}>We will open a support ticket and review whether the issue is a bug.</Alert>}
         <Typography color="text.secondary">
           {mosaic
             ? t("portalCreate.mosaicSubtitle")

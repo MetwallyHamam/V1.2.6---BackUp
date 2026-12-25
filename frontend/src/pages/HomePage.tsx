@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ShiftScheduleAdjustmentDialog } from "../components/ShiftScheduleAdjustmentDialog";
 import { ServiceManagementWidget } from "../components/ServiceManagementCards";
 import {
   AccountTree,
@@ -308,6 +311,8 @@ const cards = [
 
 export function HomePage() {
   const { user, hasPermission } = useAuth();
+  const { t } = useTranslation();
+  const [shiftAdjustmentOpen, setShiftAdjustmentOpen] = useState(false);
   const snapshot = useQuery({
     queryKey: ["operational-home"],
     queryFn: async () => (await api.get<Snapshot>("/home/snapshot")).data,
@@ -721,7 +726,7 @@ export function HomePage() {
               </Box>
             )}
           </Box>
-          <Stack direction="row" alignItems="center" spacing={2}>
+          <Stack direction="row" alignItems="center" gap={1.5} useFlexGap flexWrap="wrap">
             <Box textAlign="right">
               <Typography variant="h4" fontWeight={900}>
                 {data.tickets.total.toLocaleString()}
@@ -744,6 +749,11 @@ export function HomePage() {
             >
               Our Organization
             </Button>
+            {hasPermission("shift.schedule.adjust") && hasPermission("shift.view") && (
+              <Button color="inherit" variant="outlined" startIcon={<Schedule />} onClick={() => setShiftAdjustmentOpen(true)}>
+                {t("shiftAdjustment.title")}
+              </Button>
+            )}
             <Button
               variant="contained"
               startIcon={<Refresh />}
@@ -762,6 +772,7 @@ export function HomePage() {
         </Stack>
       </Paper>
 
+      {shiftAdjustmentOpen && <ShiftScheduleAdjustmentDialog onClose={() => setShiftAdjustmentOpen(false)} />}
       <PersonalDashboardGrid
         tiles={tiles}
         storageKey={`supporthub-dashboard-layout-${user?.id ?? "anonymous"}-SUPPORT_NOW`}

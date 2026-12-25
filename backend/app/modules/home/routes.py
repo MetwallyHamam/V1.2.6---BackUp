@@ -27,12 +27,17 @@ from app.modules.service_checklists.models import (
     ServiceChecklistOccurrence,
     ServiceChecklistOccurrenceItem,
 )
-from app.modules.shifts.models import Shift
+from app.modules.shifts.models import Shift, ShiftType
 from app.modules.sla.service import resolution_sla_results
-from app.modules.tickets.models import SupportAssistantPreference, Ticket, TicketStatus, TicketWorklog
+from app.modules.tickets.models import (
+    SupportAssistantPreference,
+    Ticket,
+    TicketStatus,
+    TicketWorklog,
+)
 from app.modules.tickets.service import (
-    resolution_sla_risk_tickets,
     apply_ticket_filters,
+    resolution_sla_risk_tickets,
     visible_ticket_query,
 )
 from app.modules.visits.models import ClientVisitAssignment, ClientVisitOccurrence
@@ -227,6 +232,7 @@ def unified_attention(
             .where(
                 Shift.user_id == user.id,
                 Shift.status.not_in(["CANCELLED", "COMPLETED"]),
+                Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")),
                 Shift.starts_at >= now,
                 Shift.starts_at <= soon,
             )
@@ -706,6 +712,7 @@ def operational_snapshot(
                         Shift.starts_at <= now,
                         Shift.ends_at >= now,
                         Shift.status.not_in(["DRAFT", "CANCELLED"]),
+                        Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")),
                     )
                 )
                 or 0

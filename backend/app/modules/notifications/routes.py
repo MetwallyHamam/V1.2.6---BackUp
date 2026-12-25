@@ -4,10 +4,10 @@ from datetime import date, datetime, time, timedelta
 
 from fastapi import APIRouter, Depends, Query, Response, WebSocket, WebSocketDisconnect
 from sqlalchemy import Select, and_, case, false, func, or_, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import current_user, require_permission
+from app.api.dependencies import current_employee, current_user, require_permission
 from app.core.clock import server_now, server_timezone
 from app.core.config import Settings, get_settings
 from app.core.exceptions import ConflictError, NotFoundError
@@ -35,6 +35,7 @@ from app.modules.notifications.schemas import (
 from app.modules.notifications.sms_service import process_sms_outbox
 from app.modules.notifications.teams_service import process_teams_outbox
 from app.modules.notifications.web_push import public_key, register_device, remove_device
+from app.modules.tickets.grid_revision import cached_grid_revision
 
 router = APIRouter(tags=["notifications and escalations"])
 router.add_api_route("/notification-push/device", register_device, methods=["PUT"])
@@ -390,6 +391,23 @@ def create_realtime_ticket(user: User = Depends(current_user)) -> RealtimeTicket
     return RealtimeTicketRead(ticket=realtime_tickets.issue(user.id), expires_in=30)
 
 
+@router.get("/notifications/ticket-grid-revision")
+def get_ticket_grid_revision(
+    response: Response, db: Session = Depends(get_db), _: User = Depends(current_employee),
+) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    return {"revision": cached_grid_revision(db)}
+
+
+def employee_grid_revision(user_id: int, check_access: bool) -> str | None:
+    with SessionLocal() as db:
+        if check_access:
+            actor = db.get(User, user_id)
+            if not actor or not actor.is_active or actor.user_type != "EMPLOYEE":
+                return None
+        return cached_grid_revision(db)
+
+
 @router.websocket("/notifications/ws")
 async def notification_socket(websocket: WebSocket, ticket: str = "") -> None:
     user_id = realtime_tickets.consume(ticket)
@@ -398,21 +416,45 @@ async def notification_socket(websocket: WebSocket, ticket: str = "") -> None:
         return
     await websocket.accept()
     previous: dict[str, int] | None = None
+    previous_grid: str | None = None
+    subscribed = False
+    loop = asyncio.get_running_loop()
+    next_notifications = next_grid = loop.time()
     try:
         while True:
-            snapshot = await asyncio.to_thread(notification_snapshot, user_id)
-            if snapshot != previous:
-                await websocket.send_json({"type": "notifications.changed", **snapshot})
-                previous = snapshot
-            # Detect idle disconnects immediately. Client messages do not reset the polling interval.
+            if loop.time() >= next_notifications:
+                snapshot = await asyncio.to_thread(notification_snapshot, user_id)
+                if snapshot != previous:
+                    await websocket.send_json({"type": "notifications.changed", **snapshot})
+                    previous = snapshot
+                next_notifications = loop.time() + 60
+            if subscribed and loop.time() >= next_grid:
+                try:
+                    revision = await asyncio.to_thread(employee_grid_revision, user_id, previous_grid is None)
+                except SQLAlchemyError:
+                    await websocket.send_json({"type": "tickets.unavailable"})
+                    previous_grid = None
+                else:
+                    if revision is None:
+                        subscribed = False
+                    elif revision != previous_grid:
+                        await websocket.send_json({"type": "tickets.changed", "revision": revision})
+                        previous_grid = revision
+                next_grid = loop.time() + 10
+            deadline = min(next_notifications, next_grid) if subscribed else next_notifications
             try:
-                async with asyncio.timeout(60):
-                    while True:
-                        incoming = await websocket.receive()
-                        if incoming["type"] == "websocket.disconnect":
-                            return
+                async with asyncio.timeout_at(deadline):
+                    incoming = await websocket.receive()
             except TimeoutError:
-                pass
+                continue
+            if incoming["type"] == "websocket.disconnect":
+                return
+            if incoming.get("text") == "tickets.subscribe" and not subscribed:
+                subscribed = True
+                previous_grid = None
+                next_grid = loop.time()
+            elif incoming.get("text") == "tickets.unsubscribe":
+                subscribed = False
     except WebSocketDisconnect:
         return
 

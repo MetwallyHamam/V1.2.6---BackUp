@@ -265,19 +265,16 @@ export function authoritativeSessionEndReason(error: unknown) {
   return null;
 }
 
-function accessAppearsUnexpired() {
+function storedAccessExpiry(): number | undefined {
   try {
     const raw = tokenStorage().getItem(accessTokenKey);
-    if (!raw) return false;
+    if (!raw) return undefined;
     const payload = JSON.parse(
       atob(raw.split(".")[1].replaceAll("-", "+").replaceAll("_", "/")),
     ) as { exp?: number };
-    return (
-      typeof payload.exp === "number" &&
-      payload.exp * 1000 > Date.now() + 60_000
-    );
+    return typeof payload.exp === "number" ? payload.exp * 1000 : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -306,7 +303,7 @@ async function rotateToken(refreshToken: string) {
       const response = await axios.post<Tokens>(
         `${api.defaults.baseURL}/auth/refresh`,
         { refresh_token: current },
-        { timeout: 30_000 },
+        { timeout: 12_000 },
       );
       persistTokens(response.data);
       diagnostic("REFRESH_SUCCEEDED");
@@ -344,6 +341,34 @@ export async function refreshSession(refreshToken: string) {
     );
   }
   return rotateToken(refreshToken);
+}
+
+async function refreshForRequest(refreshToken: string) {
+  try {
+    refreshRequest ??= refreshSession(refreshToken).finally(() => { refreshRequest = null; });
+    return await refreshRequest;
+  } catch (error) {
+    const reason = authoritativeSessionEndReason(error);
+    if (reason) {
+      if (!storedSessionEndReason()) recordSessionEnd(reason);
+      clearStoredTokens();
+      window.dispatchEvent(new CustomEvent("support-hub-session-expired", { detail: { reason } }));
+    } else {
+      window.dispatchEvent(new CustomEvent("support-hub-session-unavailable", {
+        detail: { reason: "network_or_server" },
+      }));
+    }
+    throw error;
+  }
+}
+
+export async function prepareSessionRestore() {
+  const refreshToken = storedRefreshToken();
+  const accessToken = restoreAccessToken();
+  const expiresAt = storedAccessExpiry();
+  if (refreshToken && (!accessToken || (expiresAt !== undefined && expiresAt <= Date.now()))) {
+    await refreshForRequest(refreshToken);
+  }
 }
 
 export function setAccessToken(token: string | null) {
@@ -397,7 +422,7 @@ api.interceptors.response.use(
       !request._retriedAfterRefresh &&
       !requestUrl.includes("/auth/login") &&
       !requestUrl.includes("/auth/refresh");
-    if (canRefresh && accessAppearsUnexpired())
+    if (canRefresh && (storedAccessExpiry() ?? 0) > Date.now() + 60_000)
       diagnostic("CLOCK_SKEW_OR_SERVER_REJECTION", 401);
     const refreshToken = storedRefreshToken();
     if (!canRefresh || !refreshToken) {
@@ -422,30 +447,10 @@ api.interceptors.response.use(
     }
     request._retriedAfterRefresh = true;
     try {
-      refreshRequest ??= refreshSession(refreshToken).finally(() => {
-        refreshRequest = null;
-      });
-      const tokens = await refreshRequest;
-      persistTokens(tokens);
+      const tokens = await refreshForRequest(refreshToken);
       request.headers.Authorization = `Bearer ${tokens.access_token}`;
       return api(request);
     } catch (refreshError) {
-      const reason = authoritativeSessionEndReason(refreshError);
-      if (reason) {
-        if (!storedSessionEndReason()) recordSessionEnd(reason);
-        clearStoredTokens();
-        window.dispatchEvent(
-          new CustomEvent("support-hub-session-expired", {
-            detail: { reason },
-          }),
-        );
-      } else {
-        window.dispatchEvent(
-          new CustomEvent("support-hub-session-unavailable", {
-            detail: { reason: "network_or_server" },
-          }),
-        );
-      }
       return Promise.reject(refreshError);
     }
   },

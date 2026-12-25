@@ -520,6 +520,28 @@ def test_ticket_list_includes_caller_contact_details(
     )
     assert caller_tickets.status_code == 200, caller_tickets.text
     assert {item["id"] for item in caller_tickets.json()} == {created.json()["id"]}
+    callers_url = "/api/v1/tickets/filter-callers"
+    phone_search = client.get(
+        callers_url,
+        headers=admin_headers,
+        params={"query": "001234", "client_id": client_id},
+    )
+    assert phone_search.status_code == 200, phone_search.text
+    assert phone_search.json() == [
+        {"id": caller.json()["id"], "name": "Mona Caller", "phone": "+201001234567"}
+    ]
+    selected = client.get(
+        callers_url, headers=admin_headers, params={"contact_id": caller.json()["id"]}
+    )
+    assert selected.status_code == 200, selected.text
+    assert selected.json() == phone_search.json()
+    other_scope = client.get(
+        callers_url,
+        headers=admin_headers,
+        params={"query": "Mona", "branch_id": 999999},
+    )
+    assert other_scope.status_code == 200, other_scope.text
+    assert other_scope.json() == []
 
 
 def test_ticket_can_be_saved_and_found_as_keyword_template(
@@ -780,6 +802,43 @@ def test_support_assistant_preferences_are_user_scoped_and_audited(
     assert stale_pin_save.status_code == 200, stale_pin_save.text
     assert stale_pin_save.json()["pinned_ticket_ids"] == [ticket_id]
     assert stale_pin_save.json()["default_tab"] == "backlog"
+    stale_edit = client.put(
+        "/api/v1/tickets/support-assistant/preferences", headers=admin_headers,
+        json={**saved_preferences, "expected_revision": saved_preferences["revision"], "default_tab": "ops"},
+    )
+    assert stale_edit.status_code == 409, stale_edit.text
+    merged = client.put(
+        "/api/v1/tickets/support-assistant/preferences", headers=admin_headers,
+        json={
+            **saved_preferences,
+            "expected_revision": saved_preferences["revision"], "base_preferences": saved_preferences,
+            "workspace_state": {**saved_preferences["workspace_state"], "density": "dense"},
+        },
+    )
+    assert merged.status_code == 200, merged.text
+    assert merged.json()["default_tab"] == "backlog"
+    assert merged.json()["workspace_state"]["density"] == "dense"
+    competing = client.put(
+        "/api/v1/tickets/support-assistant/preferences", headers=admin_headers,
+        json={
+            **saved_preferences, "expected_revision": saved_preferences["revision"],
+            "base_preferences": saved_preferences, "default_tab": "ops",
+        },
+    )
+    assert competing.status_code == 409, competing.text
+    stored = database.scalar(select(SupportAssistantPreference))
+    assert stored is not None
+    stored.workspace_state_json = "{broken"
+    database.commit()
+    repaired_base = client.get("/api/v1/tickets/support-assistant/preferences", headers=admin_headers).json()
+    assert repaired_base["default_tab"] == "backlog"
+    assert repaired_base["custom_tabs"][0]["name"] == "Urgent Mine"
+    repaired = client.put(
+        "/api/v1/tickets/support-assistant/preferences", headers=admin_headers,
+        json={**repaired_base, "expected_revision": repaired_base["revision"]},
+    )
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["pinned_ticket_ids"] == [ticket_id]
 
     workspace = client.put(
         "/api/v1/tickets/my-workspace",

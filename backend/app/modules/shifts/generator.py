@@ -123,7 +123,10 @@ def build_shift_preview(db:Session,data:ShiftGeneratorRequest)->ShiftGeneratorPr
         for shift in shifts:
             if shift.user_id in user_map and shift.shift_type_id==recipe_row.shift_type_id and _utc(shift.starts_at)<=start and _utc(shift.ends_at)>=end:
                 if not shift_type.enforce_employee_eligibility or elig.get((shift.user_id,recipe_row.shift_type_id)) is True: existing_ids.append(shift.user_id)
-        assigned=list(dict.fromkeys(existing_ids))[:recipe_row.required_headcount]
+        covered_ids = existing_ids
+        if strategy in {"FIXED", "MANUAL"} and recipe_row.fixed_user_ids:
+            covered_ids = [employee_id for employee_id in recipe_row.fixed_user_ids if employee_id in existing_ids]
+        assigned = list(dict.fromkeys(covered_ids))[:recipe_row.required_headcount]
         candidate_rows=[]
         for user in users:
             eligible_flag=not shift_type.enforce_employee_eligibility or elig.get((user.id,recipe_row.shift_type_id)) is True

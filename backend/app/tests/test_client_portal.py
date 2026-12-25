@@ -1,4 +1,4 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -6,9 +6,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.core.clock import server_now
+from app.core.clock import as_server_time, server_now
 from app.modules.clients.models import ClientStatus, ClientWorkActivity
-from app.modules.contracts.models import BusinessCalendar, SlaPolicy, SlaTarget
+from app.modules.contracts.models import BusinessCalendar, BusinessCalendarDay, SlaPolicy, SlaTarget, TicketSlaClock
+from app.modules.contracts.service import calculate_working_minutes
 from app.modules.iam.models import (
     AuditLog,
     Department,
@@ -85,6 +86,54 @@ def create_portal_user(database: Session, client_id: int) -> User:
     database.add(UserClientScope(user_id=user.id, client_id=client_id))
     database.commit()
     return user
+
+
+def test_portal_contract_controls_after_hours_intake_and_sla(client, admin_headers, database, monkeypatch):
+    client_id = create_client_record(client, admin_headers, database, "AFTER-HOURS")
+    portal = create_portal_user(database, client_id)
+    login = client.post("/api/v1/auth/login", json={"login": portal.username, "password": "PortalPassword!123"})
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    today = server_now().date()
+    monday = today + timedelta(days=(-today.weekday()) % 7)
+    after_hours = datetime.combine(monday, time(2), UTC)
+    opening = datetime.combine(monday, time(9), UTC)
+    calendar = BusinessCalendar(code="AFTER_HOURS_TEST", name="Contract working hours", timezone="UTC")
+    database.add(calendar)
+    database.flush()
+    database.add(BusinessCalendarDay(
+        calendar_id=calendar.id, weekday=0, is_working_day=True, start_time=time(9), end_time=time(17),
+    ))
+    database.commit()
+    contract = client.post("/api/v1/contracts", headers=admin_headers, json={
+        "contract_number": "AFTER-HOURS", "name": "After hours contract", "client_id": client_id,
+        "start_date": str(today - timedelta(days=1)), "end_date": str(today + timedelta(days=30)),
+        "calendar_id": calendar.id, "coverage_validation_level": "CONTRACT",
+        "allow_after_hours_tickets": False,
+    })
+    assert contract.status_code == 201, contract.text
+    monkeypatch.setattr("app.modules.tickets.service.server_now", lambda: after_hours)
+    ticket_data = {
+        "client_id": client_id, "ticket_type_id": database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT")),
+        "subject": "After-hours support request", "description": "Report sent before contract working hours.",
+        "impact": "MEDIUM", "urgency": "MEDIUM", "priority": "P2",
+    }
+    denied = client.post("/api/v1/portal/tickets", headers=headers, json=ticket_data)
+    assert denied.status_code == 409 and denied.json()["error"]["code"] == "CONTRACT_OUTSIDE_WORKING_HOURS"
+    assert database.scalar(select(Ticket.id).where(Ticket.client_id == client_id)) is None
+
+    saved = client.patch(f"/api/v1/contracts/{contract.json()['id']}", headers=admin_headers, json={
+        "allow_after_hours_tickets": True,
+    })
+    assert saved.status_code == 200 and saved.json()["allow_after_hours_tickets"] is True
+    created = client.post("/api/v1/portal/tickets", headers=headers, json=ticket_data)
+    assert created.status_code == 201, created.text
+    assert created.json()["entitlement_status"] == "COVERED"
+    clocks = list(database.scalars(select(TicketSlaClock).where(TicketSlaClock.ticket_id == created.json()["id"])))
+    assert {clock.clock_type for clock in clocks} == {"FIRST_RESPONSE", "RESOLUTION"}
+    assert all(clock.calendar_id == calendar.id for clock in clocks)
+    assert all(as_server_time(clock.due_at).astimezone(UTC) == opening + timedelta(minutes=clock.target_minutes) for clock in clocks)
+    assert calculate_working_minutes(database, calendar.id, after_hours, opening) == 0
+    assert calculate_working_minutes(database, calendar.id, after_hours, opening + timedelta(minutes=15)) == 15
 
 
 def test_service_dashboard_cards_scope_portal_records_and_hide_problem_notes(

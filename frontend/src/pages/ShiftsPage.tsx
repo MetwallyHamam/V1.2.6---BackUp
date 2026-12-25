@@ -45,6 +45,14 @@ import { SmartScheduleBuilder } from "./SmartScheduleBuilder";
 import { WeeklyPlannerDialog } from "./WeeklyPlannerDialog";
 import { getLocalizedName } from "../i18n/localizedMasterData";
 import { serverDateInput, serverDateTimeInput } from "../utils/serverTime";
+import { startOfShiftWeek } from "../utils/date";
+import {
+  ShiftCopyPreview,
+  type ShiftCopyOverride,
+  type ShiftCopyPreviewData,
+} from "../components/ShiftCopyPreview";
+import { ShiftScheduleAdjustmentDialog } from "../components/ShiftScheduleAdjustmentDialog";
+import { ShiftCopyBatchesDialog } from "../components/ShiftCopyBatchesDialog";
 
 import { ShiftTypeIcon } from "../components/ShiftTypeIcon";
 
@@ -120,42 +128,25 @@ type CoverageSlot = {
 type Rotation = { id: number; name: string; is_active: boolean };
 type CopyRequest = {
   source_week_start: string;
+  source_week_end: string;
   target_week_starts: string[];
   assignment_mode: "KEEP_ENGINEERS" | "ROTATE_ENGINEERS" | "AUTO_BALANCE";
   rotation_id: number | null;
   skip_conflicts: boolean;
-};
-type CopyPreview = {
-  preview_hash: string;
-  source_count: number;
-  target_week_count: number;
-  ready: number;
-  conflicts: number;
-  unassigned: number;
-  items: {
-    source_shift_id: number;
-    starts_at: string;
-    assigned_user_name: string | null;
-    status: string;
-    reason: string;
-  }[];
+  overrides: ShiftCopyOverride[];
 };
 type ViewMode = "DAY" | "WEEK" | "MONTH" | "EMPLOYEE";
 
 const dayKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-const startOfWeek = (date: Date) => {
-  const result = new Date(date);
-  result.setHours(0, 0, 0, 0);
-  result.setDate(result.getDate() - ((result.getDay() + 6) % 7));
-  return result;
-};
 const addDays = (date: Date, days: number) => {
   const result = new Date(date);
   result.setDate(result.getDate() + days);
   return result;
 };
 const localInput = (value: string) => serverDateTimeInput(value);
+const copyDatePlus = (date: string, days: number) =>
+  date ? dayKey(addDays(new Date(`${date}T12:00:00`), days)) : "";
 
 export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}) {
   const { t, i18n } = useTranslation();
@@ -176,6 +167,7 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
   const [quickTypeId, setQuickTypeId] = useState<number | undefined>();
   const [quickTeam, setQuickTeam] = useState<string | null>(null);
   const [editing, setEditing] = useState<Shift | null>(null);
+  const [adjusting, setAdjusting] = useState<Shift | null>(null);
   const [error, setError] = useState("");
   const [view, setView] = useState<ViewMode>(() =>
     typeof window !== "undefined" &&
@@ -195,12 +187,19 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [weeklyPlannerOpen, setWeeklyPlannerOpen] = useState(false);
   const [duplicateOpen, setDuplicateOpen] = useState(false);
+  const [copyBatchesOpen, setCopyBatchesOpen] = useState(false);
   const [copyMode, setCopyMode] = useState<"NEXT" | "SELECTED" | "MULTIPLE">(
     "NEXT",
   );
   const [copyAssignment, setCopyAssignment] =
     useState<CopyRequest["assignment_mode"]>("KEEP_ENGINEERS");
   const [copyRotation, setCopyRotation] = useState("");
+  const [copySourceFrom, setCopySourceFrom] = useState("");
+  const [copySourceTo, setCopySourceTo] = useState("");
+  const [copyTargetDate, setCopyTargetDate] = useState("");
+  const [copyWeekCount, setCopyWeekCount] = useState(2);
+  const [copyEdits, setCopyEdits] = useState<Record<string, ShiftCopyOverride>>({});
+  const [lastCopyPreview, setLastCopyPreview] = useState<ShiftCopyPreviewData>();
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [notice, setNotice] = useState("");
@@ -217,8 +216,8 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
   const [calendarFilter, setCalendarFilter] = useState<
     "ALL" | "SHIFTS" | "OPERATIONS" | "VISITS"
   >(shiftsOnly ? "SHIFTS" : "ALL");
-  const weekStart = startOfWeek(focus);
-  const monthGridStart = startOfWeek(
+  const weekStart = startOfShiftWeek(focus);
+  const monthGridStart = startOfShiftWeek(
     new Date(focus.getFullYear(), focus.getMonth(), 1),
   );
   const rangeStart =
@@ -373,12 +372,12 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
   });
   const copyPreview = useMutation({
     mutationFn: async (payload: CopyRequest) =>
-      (await api.post<CopyPreview>("/shifts/duplicate-week/preview", payload))
-        .data,
+      (await api.post<ShiftCopyPreviewData>("/shifts/duplicate-week/preview", payload)).data,
+    onSuccess: setLastCopyPreview,
   });
   const duplicate = useMutation({
     mutationFn: async () =>
-      api.post<{ created: number; skipped: number }>("/shifts/duplicate-week", {
+      api.post<{ created: number; skipped: number; batch_id: number | null }>("/shifts/duplicate-week", {
         ...copyPreview.variables,
         preview_hash: copyPreview.data?.preview_hash,
       }),
@@ -401,6 +400,28 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
     deletable: number;
     shift_ids: number[];
   };
+  const clearCopyPreview = () => {
+    setCopyEdits({});
+    setLastCopyPreview(undefined);
+    copyPreview.reset();
+    duplicate.reset();
+  };
+  const closeCopyDialog = () => {
+    if (duplicate.isPending) return;
+    setDuplicateOpen(false);
+    clearCopyPreview();
+  };
+  const copyRangeDays = (Date.parse(copySourceTo) - Date.parse(copySourceFrom)) / 86_400_000 + 1;
+  const copyRangeValid = copyRangeDays >= 1 && copyRangeDays <= 7;
+  const copyTargetStart = copyMode === "NEXT" ? copyDatePlus(copySourceFrom, 7) : copyTargetDate;
+  const copyTargetEnd = copyRangeValid
+    ? copyDatePlus(copyTargetStart, copyRangeDays - 1 + (copyMode === "MULTIPLE" ? (copyWeekCount - 1) * 7 : 0))
+    : "";
+  const copyOverrideRows = Object.values(copyEdits);
+  const copyNeedsReview = JSON.stringify(copyOverrideRows) !== JSON.stringify(copyPreview.variables?.overrides ?? []);
+  const copyPreviewData = copyPreview.data ?? lastCopyPreview;
+  const copyPending = copyPreview.isPending || duplicate.isPending;
+
   type BulkFilter = {
     user_id: number;
     starts_at: string;
@@ -497,25 +518,20 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
         ? new Date(current.getFullYear(), current.getMonth() + direction, 1)
         : addDays(current, direction * (view === "DAY" ? 1 : 7)),
     );
-  const copyRequest = (targetDate: string, count: number): CopyRequest => {
-    const first =
-      copyMode === "NEXT"
-        ? addDays(weekStart, 7)
-        : startOfWeek(new Date(`${targetDate}T12:00:00`));
-    const targets = Array.from(
-      {
-        length: copyMode === "MULTIPLE" ? Math.max(1, Math.min(count, 12)) : 1,
-      },
-      (_, index) => addDays(first, index * 7).toISOString(),
-    );
-    return {
-      source_week_start: weekStart.toISOString(),
-      target_week_starts: targets,
+  const previewCopy = () => {
+    duplicate.reset();
+    copyPreview.mutate({
+      source_week_start: `${copySourceFrom}T00:00:00`,
+      source_week_end: `${copyDatePlus(copySourceTo, 1)}T00:00:00`,
+      target_week_starts: Array.from(
+        { length: copyMode === "MULTIPLE" ? copyWeekCount : 1 },
+        (_, index) => `${copyDatePlus(copyTargetStart, index * 7)}T00:00:00`,
+      ),
       assignment_mode: copyAssignment,
-      rotation_id:
-        copyAssignment === "ROTATE_ENGINEERS" ? Number(copyRotation) : null,
+      rotation_id: copyAssignment === "ROTATE_ENGINEERS" ? Number(copyRotation) : null,
       skip_conflicts: true,
-    };
+      overrides: copyOverrideRows,
+    });
   };
   const canEdit = (item: Shift) =>
     hasPermission("shift.edit.all") ||
@@ -638,6 +654,11 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
             )}
           </Typography>
         </Box>
+        {hasPermission("shift.schedule.adjust") && ["DRAFT", "PUBLISHED", "APPROVED"].includes(item.status) && (
+          <Button size="small" onClick={() => setAdjusting(item)}>
+            {t("shiftAdjustment.action")}
+          </Button>
+        )}
         {canEdit(item) && (
           <Button
             size="small"
@@ -808,10 +829,21 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
               </Button>
               <Button
                 startIcon={<ContentCopy />}
-                onClick={() => setDuplicateOpen(true)}
+                onClick={() => {
+                  setCopySourceFrom(dayKey(weekStart));
+                  setCopySourceTo(dayKey(addDays(weekStart, 6)));
+                  setCopyTargetDate(dayKey(addDays(weekStart, 7)));
+                  clearCopyPreview();
+                  setDuplicateOpen(true);
+                }}
               >
                 {t("shiftsPage.copyWeek")}
               </Button>
+              {hasPermission("shift.delete") && (
+                <Button startIcon={<DeleteSweep />} onClick={() => setCopyBatchesOpen(true)}>
+                  {t("shiftsPage.copyBatches")}
+                </Button>
+              )}
               {hasPermission("shift.delete") && (
                 <Button
                   color="error"
@@ -1845,216 +1877,148 @@ export function ShiftsPage({ shiftsOnly = false }: { shiftsOnly?: boolean } = {}
           </Button>
         </DialogActions>
       </Dialog>
-      <Dialog
-        open={duplicateOpen}
-        onClose={() => {
-          setDuplicateOpen(false);
-          copyPreview.reset();
-        }}
-        fullWidth
-        maxWidth="md"
-      >
-        <Box
-          component="form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const v = Object.fromEntries(new FormData(event.currentTarget));
-            copyPreview.mutate(
-              copyRequest(String(v.target_date), Number(v.week_count || 1)),
-            );
-          }}
-        >
+      {adjusting && (
+        <ShiftScheduleAdjustmentDialog
+          initialShiftId={adjusting.id}
+          initialDate={serverDateInput(new Date(adjusting.starts_at))}
+          onClose={() => setAdjusting(null)}
+        />
+      )}
+      {copyBatchesOpen && (
+        <ShiftCopyBatchesDialog
+          onClose={() => setCopyBatchesOpen(false)}
+          onDeleted={(count) => setNotice(t("shiftsPage.copyBatchDeleted", { count }))}
+        />
+      )}
+      <Dialog open={duplicateOpen} onClose={closeCopyDialog} fullWidth maxWidth="lg">
+        <Box component="form" onSubmit={(event) => {
+          event.preventDefault();
+          previewCopy();
+        }}>
           <DialogTitle>{t("shiftsPage.copyWeek")}</DialogTitle>
-          <DialogContent>
-            <Typography color="text.secondary">
-              {t("shiftsPage.source")}:{" "}
-              {weekStart.toLocaleDateString(
-                i18n.resolvedLanguage === "ar" ? "ar-EG" : "en-GB",
-              )}{" "}
-              —{" "}
-              {addDays(weekStart, 6).toLocaleDateString(
-                i18n.resolvedLanguage === "ar" ? "ar-EG" : "en-GB",
-              )}
-            </Typography>
-            <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
-              <TextField
-                select
-                label={t("shiftsPage.copyDestination")}
-                value={copyMode}
-                onChange={(event) => {
-                  setCopyMode(event.target.value as typeof copyMode);
-                  copyPreview.reset();
-                }}
-                fullWidth
-                margin="normal"
-              >
-                <MenuItem value="NEXT">{t("shiftsPage.nextWeek")}</MenuItem>
-                <MenuItem value="SELECTED">
-                  {t("shiftsPage.selectedWeek")}
-                </MenuItem>
-                <MenuItem value="MULTIPLE">
-                  {t("shiftsPage.multipleWeeks")}
-                </MenuItem>
-              </TextField>
-              {copyMode !== "NEXT" && (
+          <DialogContent dividers>
+            <Stack gap={2}>
+              <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
                 <TextField
-                  required
-                  type="date"
-                  name="target_date"
-                  label={t("shiftsPage.firstTargetWeek")}
-                  defaultValue={dayKey(addDays(weekStart, 7))}
-                  fullWidth
-                  margin="normal"
+                  required fullWidth type="date" label={t("shiftsPage.copySourceFrom")}
+                  value={copySourceFrom} disabled={copyPending}
                   slotProps={{ inputLabel: { shrink: true } }}
+                  onChange={(event) => {
+                    const date = event.target.value;
+                    setCopySourceFrom(date);
+                    setCopySourceTo(copyDatePlus(date, copyRangeValid ? copyRangeDays - 1 : 6));
+                    clearCopyPreview();
+                  }}
                 />
-              )}{" "}
-              {copyMode === "NEXT" && (
-                <input
-                  type="hidden"
-                  name="target_date"
-                  value={dayKey(addDays(weekStart, 7))}
-                />
-              )}{" "}
-              {copyMode === "MULTIPLE" && (
                 <TextField
-                  required
-                  type="number"
-                  name="week_count"
-                  label={t("shiftsPage.numberOfWeeks")}
-                  defaultValue={2}
-                  inputProps={{ min: 1, max: 12 }}
-                  fullWidth
-                  margin="normal"
+                  required fullWidth type="date" label={t("shiftsPage.copySourceTo")}
+                  value={copySourceTo} disabled={copyPending}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  inputProps={{ min: copySourceFrom, max: copyDatePlus(copySourceFrom, 6) }}
+                  helperText={t("shiftsPage.copySourceRangeHint")}
+                  onChange={(event) => {
+                    setCopySourceTo(event.target.value);
+                    clearCopyPreview();
+                  }}
                 />
+              </Stack>
+              <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+                <TextField
+                  select fullWidth label={t("shiftsPage.copyDestination")} value={copyMode}
+                  disabled={copyPending}
+                  onChange={(event) => {
+                    if (copyMode === "NEXT") setCopyTargetDate(copyTargetStart);
+                    setCopyMode(event.target.value as typeof copyMode);
+                    clearCopyPreview();
+                  }}
+                >
+                  <MenuItem value="NEXT">{t("shiftsPage.nextWeek")}</MenuItem>
+                  <MenuItem value="SELECTED">{t("shiftsPage.selectedWeek")}</MenuItem>
+                  <MenuItem value="MULTIPLE">{t("shiftsPage.multipleWeeks")}</MenuItem>
+                </TextField>
+                <TextField
+                  required fullWidth type="date" label={t("shiftsPage.copyTargetFrom")}
+                  value={copyTargetStart} disabled={copyPending || copyMode === "NEXT"}
+                  slotProps={{ inputLabel: { shrink: true } }}
+                  onChange={(event) => {
+                    setCopyTargetDate(event.target.value);
+                    clearCopyPreview();
+                  }}
+                />
+                <TextField
+                  fullWidth type="date" label={t("shiftsPage.copyTargetTo")} value={copyTargetEnd}
+                  slotProps={{ inputLabel: { shrink: true }, input: { readOnly: true } }}
+                />
+                {copyMode === "MULTIPLE" && (
+                  <TextField
+                    required fullWidth type="number" label={t("shiftsPage.numberOfWeeks")}
+                    value={copyWeekCount} disabled={copyPending} inputProps={{ min: 1, max: 12 }}
+                    onChange={(event) => {
+                      setCopyWeekCount(Number(event.target.value));
+                      clearCopyPreview();
+                    }}
+                  />
+                )}
+              </Stack>
+              <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
+                <TextField
+                  select fullWidth label={t("shiftsPage.assignmentMode")}
+                  value={copyAssignment} disabled={copyPending}
+                  onChange={(event) => {
+                    setCopyAssignment(event.target.value as CopyRequest["assignment_mode"]);
+                    clearCopyPreview();
+                  }}
+                >
+                  <MenuItem value="KEEP_ENGINEERS">{t("shiftsPage.keepEngineers")}</MenuItem>
+                  <MenuItem value="ROTATE_ENGINEERS">{t("shiftsPage.rotateEngineers")}</MenuItem>
+                  <MenuItem value="AUTO_BALANCE">{t("shiftsPage.autoBalance")}</MenuItem>
+                </TextField>
+                {copyAssignment === "ROTATE_ENGINEERS" && (
+                  <TextField
+                    required select fullWidth label={t("shiftsPage.assignmentRotation")}
+                    value={copyRotation} disabled={copyPending}
+                    onChange={(event) => {
+                      setCopyRotation(event.target.value);
+                      clearCopyPreview();
+                    }}
+                  >
+                    {rotations.data?.filter((row) => row.is_active).map((row) => (
+                      <MenuItem key={row.id} value={row.id}>{row.name}</MenuItem>
+                    ))}
+                  </TextField>
+                )}
+              </Stack>
+              {copyPreviewData && (
+                <ShiftCopyPreview
+                  preview={copyPreviewData}
+                  edits={copyEdits}
+                  pending={copyPending}
+                  onEdit={(key, edit) => setCopyEdits((current) => ({ ...current, [key]: edit }))}
+                />
+              )}
+              {(copyNeedsReview || !copyPreviewData) && (
+                <Alert severity="info">
+                  {t(copyNeedsReview ? "shiftsPage.copyReviewEdits" : "shiftsPage.copyHint")}
+                </Alert>
+              )}
+              {(copyPreview.isError || duplicate.isError) && (
+                <Alert severity="error">{message(copyPreview.error ?? duplicate.error)}</Alert>
               )}
             </Stack>
-            <TextField
-              select
-              label={t("shiftsPage.assignmentMode")}
-              value={copyAssignment}
-              onChange={(event) => {
-                setCopyAssignment(
-                  event.target.value as CopyRequest["assignment_mode"],
-                );
-                copyPreview.reset();
-              }}
-              fullWidth
-              margin="normal"
-            >
-              <MenuItem value="KEEP_ENGINEERS">
-                {t("shiftsPage.keepEngineers")}
-              </MenuItem>
-              <MenuItem value="ROTATE_ENGINEERS">
-                {t("shiftsPage.rotateEngineers")}
-              </MenuItem>
-              <MenuItem value="AUTO_BALANCE">
-                {t("shiftsPage.autoBalance")}
-              </MenuItem>
-            </TextField>
-            {copyAssignment === "ROTATE_ENGINEERS" && (
-              <TextField
-                required
-                select
-                label={t("shiftsPage.assignmentRotation")}
-                value={copyRotation}
-                onChange={(event) => {
-                  setCopyRotation(event.target.value);
-                  copyPreview.reset();
-                }}
-                fullWidth
-                margin="normal"
-              >
-                {rotations.data
-                  ?.filter((row) => row.is_active)
-                  .map((row) => (
-                    <MenuItem key={row.id} value={row.id}>
-                      {row.name}
-                    </MenuItem>
-                  ))}
-              </TextField>
-            )}
-            <Alert severity="info">{t("shiftsPage.copyHint")}</Alert>
-            {copyPreview.data && (
-              <Paper variant="outlined" sx={{ p: 1.5, mt: 1.5 }}>
-                <Stack direction="row" gap={0.75} flexWrap="wrap">
-                  <Chip
-                    label={t("shiftsPage.sourceShifts", {
-                      count: copyPreview.data.source_count,
-                    })}
-                  />
-                  <Chip
-                    label={t("shiftsPage.targetWeeks", {
-                      count: copyPreview.data.target_week_count,
-                    })}
-                  />
-                  <Chip
-                    color="success"
-                    label={t("shiftsPage.ready", {
-                      count: copyPreview.data.ready,
-                    })}
-                  />
-                  {copyPreview.data.conflicts > 0 && (
-                    <Chip
-                      color="warning"
-                      label={t("shiftsPage.conflicts", {
-                        count: copyPreview.data.conflicts,
-                      })}
-                    />
-                  )}{" "}
-                  {copyPreview.data.unassigned > 0 && (
-                    <Chip
-                      color="error"
-                      label={t("shiftsPage.unassignedCount", {
-                        count: copyPreview.data.unassigned,
-                      })}
-                    />
-                  )}
-                </Stack>
-                {copyPreview.data.items
-                  .filter((row) => row.status !== "READY")
-                  .slice(0, 8)
-                  .map((row) => (
-                    <Typography
-                      key={`${row.source_shift_id}-${row.starts_at}`}
-                      variant="body2"
-                      mt={0.5}
-                    >
-                      {new Date(row.starts_at).toLocaleString(
-                        i18n.resolvedLanguage === "ar" ? "ar-EG" : "en-GB",
-                      )}{" "}
-                      · {row.reason}
-                    </Typography>
-                  ))}
-              </Paper>
-            )}
-            {(copyPreview.isError || duplicate.isError) && (
-              <Alert severity="error" sx={{ mt: 1 }}>
-                {t("shiftsPage.copyFailed")}
-              </Alert>
-            )}
           </DialogContent>
           <DialogActions>
+            <Button onClick={closeCopyDialog} disabled={duplicate.isPending}>{t("shiftsPage.cancel")}</Button>
             <Button
-              onClick={() => {
-                setDuplicateOpen(false);
-                copyPreview.reset();
-              }}
+              type="submit" variant="outlined"
+              disabled={copyPending || !copyRangeValid || !copyTargetStart ||
+                (copyMode === "MULTIPLE" && (!Number.isInteger(copyWeekCount) || copyWeekCount < 1 || copyWeekCount > 12)) ||
+                (copyAssignment === "ROTATE_ENGINEERS" && !copyRotation)}
             >
-              {t("shiftsPage.cancel")}
-            </Button>
-            <Button
-              type="submit"
-              variant="outlined"
-              disabled={
-                (copyAssignment === "ROTATE_ENGINEERS" && !copyRotation) ||
-                copyPreview.isPending
-              }
-            >
-              {t("shiftsPage.previewCopy")}
+              {t(copyPreviewData ? "shiftsPage.copyRecheck" : "shiftsPage.previewCopy")}
             </Button>
             <Button
               variant="contained"
-              disabled={!copyPreview.data || duplicate.isPending}
+              disabled={copyPending || copyNeedsReview || !copyPreview.data?.ready || duplicate.isError}
               onClick={() => duplicate.mutate()}
             >
               {t("shiftsPage.copyDrafts")}

@@ -45,11 +45,12 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { copyText } from "../utils/clipboard";
 
 type Article = {
   id: number;
@@ -93,6 +94,7 @@ type Resource = {
   description?: string;
   external_url?: string;
   original_filename?: string;
+  content_type?: string;
   size_bytes?: number;
   sha256?: string;
   created_at: string;
@@ -150,6 +152,41 @@ export function KnowledgePage() {
   const [moduleFilter, setModuleFilter] = useState("");
   const [clientFilter, setClientFilter] = useState("");
   const [selected, setSelected] = useState<Article | null>(null);
+  const [guide, setGuide] = useState<Resource | null>(null);
+  const [shareLink, setShareLink] = useState<string | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
+  const articleIdParam = searchParams.get("article");
+  const articleId = articleIdParam && /^[1-9][0-9]{0,14}$/.test(articleIdParam) ? Number(articleIdParam) : null;
+  const linkedArticle = useQuery({
+    queryKey: ["knowledge-share-article", user?.id, articleId],
+    enabled: articleId !== null,
+    queryFn: async ({ signal }) => (await api.get<Article>(`/knowledge/articles/${articleId}`, { signal })).data,
+  });
+  const guideContent = useQuery({
+    queryKey: ["knowledge-guide-preview", user?.id, guide?.article_id, guide?.id],
+    enabled: guide !== null,
+    queryFn: async ({ signal }) => (await api.get<string>(
+      `/knowledge/articles/${guide?.article_id}/resources/${guide?.id}/download`,
+      { signal, responseType: "text" },
+    )).data,
+  });
+  useEffect(() => {
+    if (linkedArticle.data?.status === "PUBLISHED") setSelected(linkedArticle.data);
+  }, [linkedArticle.data]);
+  function closeArticle() {
+    setSelected(null);
+    setGuide(null);
+    if (!articleIdParam) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete("article");
+    setSearchParams(next, { replace: true });
+  }
+  function shareArticle(article: Article) {
+    const url = new URL("knowledge", new URL(import.meta.env.BASE_URL, window.location.origin));
+    url.searchParams.set("article", String(article.id));
+    setShareLink(url.toString());
+    setLinkCopied(false);
+  }
   const [editing, setEditing] = useState<Article | null>(null);
   const [historyArticle, setHistoryArticle] = useState<Article | null>(null);
   const [deleting, setDeleting] = useState<Article | null>(null);
@@ -820,6 +857,10 @@ export function KnowledgePage() {
           />
         )}
       </Tabs>
+      {(linkedArticle.isError || (linkedArticle.data && linkedArticle.data.status !== "PUBLISHED")) && (
+        <Alert severity="warning" sx={{ mt: 2 }}>{t("knowledge.sharedUnavailable", { defaultValue: "This shared article is unavailable." })}</Alert>
+      )}
+      {articleId && linkedArticle.isLoading && <CircularProgress size={24} />}
       {error && (
         <Alert severity="error" sx={{ mt: 2 }}>
           {error}
@@ -1836,7 +1877,7 @@ export function KnowledgePage() {
       <Drawer
         anchor="right"
         open={Boolean(selected)}
-        onClose={() => setSelected(null)}
+        onClose={closeArticle}
         slotProps={{
           paper: {
             sx: {
@@ -1871,7 +1912,7 @@ export function KnowledgePage() {
                 {selected?.title}
               </Typography>
             </Box>
-            <IconButton onClick={() => setSelected(null)} aria-label={t("knowledge.close")}>
+            <IconButton onClick={closeArticle} aria-label={t("knowledge.close")}>
               <Close />
             </IconButton>
           </Stack>
@@ -1980,6 +2021,11 @@ export function KnowledgePage() {
                       )}
                     </Typography>
                     <Stack direction="row" mt={1}>
+                      {resource.resource_type === "FILE" && resource.content_type?.split(";")[0] === "text/html" && (
+                        <Button size="small" startIcon={<MenuBook />} onClick={() => setGuide(resource)}>
+                          {t("knowledge.openGuide", { defaultValue: "Open guide" })}
+                        </Button>
+                      )}
                       <Button
                         size="small"
                         startIcon={<Download />}
@@ -2008,22 +2054,63 @@ export function KnowledgePage() {
           gap={1}
           sx={{ position: "sticky", bottom: 0, p: 1.5, bgcolor: "background.paper", borderTop: 1, borderColor: "divider" }}
         >
+          {selected?.status === "PUBLISHED" && (
+            <Button startIcon={<Link />} onClick={() => shareArticle(selected)}>
+              {t("knowledge.shareArticle", { defaultValue: "Share link" })}
+            </Button>
+          )}
           {selected && hasPermission("knowledge.create") && (
             <Button
               startIcon={<Edit />}
               onClick={() => {
                 setEditing(selected);
-                setSelected(null);
+                closeArticle();
               }}
             >
               {t("knowledge.edit")}
             </Button>
           )}
-          <Button onClick={() => setSelected(null)}>
+          <Button onClick={closeArticle}>
             {t("knowledge.close")}
           </Button>
         </Stack>
       </Drawer>
+      <Dialog open={Boolean(guide)} onClose={() => setGuide(null)} fullScreen>
+        <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Box sx={{ flexGrow: 1 }}>{guide?.name}</Box>
+          {selected?.status === "PUBLISHED" && <Button startIcon={<Link />} onClick={() => shareArticle(selected)}>
+            {t("knowledge.shareArticle", { defaultValue: "Share link" })}
+          </Button>}
+          <IconButton onClick={() => setGuide(null)} aria-label={t("knowledge.close")}><Close /></IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ display: "flex", p: 0 }}>
+          {guideContent.isLoading && <CircularProgress sx={{ m: 2 }} />}
+          {guideContent.isError && <Alert severity="error" sx={{ m: 2 }}>{t("knowledge.guideLoadFailed", { defaultValue: "The guide could not be loaded." })}</Alert>}
+          {guideContent.data && <Box component="iframe" title={guide?.name}
+            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
+            referrerPolicy="no-referrer"
+            srcDoc={guideContent.data.replace(/<head>/i, `$&<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">`)}
+            sx={{ width: "100%", flex: 1, border: 0 }} />}
+        </DialogContent>
+      </Dialog>
+      <Dialog open={Boolean(shareLink)} onClose={() => setShareLink(null)} fullWidth maxWidth="sm">
+        <DialogTitle>{t("knowledge.shareArticle", { defaultValue: "Share link" })}</DialogTitle>
+        <DialogContent>
+          <TextField autoFocus fullWidth margin="normal" label={t("knowledge.articleLink", { defaultValue: "Article link" })}
+            value={shareLink ?? ""} slotProps={{ input: { readOnly: true } }}
+            onFocus={(event) => event.target.select()} />
+          <Typography variant="body2" color="text.secondary">
+            {t("knowledge.linkAccess", { defaultValue: "People opening this link must sign in and have access to the article." })}
+          </Typography>
+          {linkCopied && <Alert severity="success" sx={{ mt: 1 }}>{t("knowledge.linkCopied", { defaultValue: "Link copied." })}</Alert>}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setShareLink(null)}>{t("knowledge.close")}</Button>
+          <Button variant="contained" onClick={async () => {
+            if (shareLink) setLinkCopied(await copyText(shareLink));
+          }}>{t("knowledge.copyLink", { defaultValue: "Copy link" })}</Button>
+        </DialogActions>
+      </Dialog>
       <Dialog
         open={resourceOpen === "URL"}
         onClose={() => setResourceOpen(null)}

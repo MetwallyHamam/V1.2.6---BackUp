@@ -191,10 +191,10 @@ export function QuickActions({
     createVisit.mutate(event.currentTarget);
   };
   const actions = [
-    user?.user_type === "EMPLOYEE" && !intakeOnly
+    user?.user_type === "EMPLOYEE"
       ? {
           key: "personal-todo",
-          name: "Add to-do",
+          name: t("quickActions.addTodo"),
           icon: <AddTask />,
           color: "#1565c0",
           run: () => setTodoOpen(true),
@@ -203,7 +203,7 @@ export function QuickActions({
     user?.user_type === "EMPLOYEE"
       ? {
           key: "personal-note",
-          name: "Add note",
+          name: t("quickActions.addNote"),
           icon: <NoteAddOutlined />,
           color: "#9a5a00",
           run: () => navigateNotes("new"),
@@ -212,7 +212,7 @@ export function QuickActions({
     !intakeOnly && hasPermission("work_assignment.create")
       ? {
           key: "work-assignment",
-          name: "Add task",
+          name: t("quickActions.addTask"),
           icon: <AddTask />,
           color: "#2e7d32",
           run: () => goTo("/work-assignments?create=1"),
@@ -221,10 +221,16 @@ export function QuickActions({
     hasPermission("ticket.create")
       ? {
           key: "ticket",
-          name: "Create ticket",
+          name: t("quickActions.createTicket"),
           icon: <ConfirmationNumber />,
           color: "#1976d2",
-          run: () => setDialogAction("ticket"),
+          run: () => {
+            if (user?.user_type === "CLIENT_PORTAL") {
+              goTo("/portal/tickets/create");
+            } else {
+              setDialogAction("ticket");
+            }
+          },
         }
       : null,
     user?.user_type === "CLIENT_PORTAL" && hasPermission("ticket.create")
@@ -239,7 +245,7 @@ export function QuickActions({
     hasPermission("ticket.pre_ticket.create")
       ? {
           key: "pre-ticket",
-          name: "Create Pre-Ticket",
+          name: t("quickActions.createPreTicket"),
           icon: <Description />,
           color: "#7b1fa2",
           run: () => setDialogAction("pre-ticket"),
@@ -248,7 +254,7 @@ export function QuickActions({
     !intakeOnly && hasPermission("visit.field.create.self")
       ? {
           key: "field-visit",
-          name: "Request field visit",
+          name: t("quickActions.requestVisit"),
           icon: <DirectionsCar />,
           color: "#ef6c00",
           run: () => setVisitOpen(true),
@@ -265,7 +271,7 @@ export function QuickActions({
     ].some(hasPermission)
       ? {
           key: "assistant",
-          name: "Support Assistant",
+          name: t("quickActions.assistant"),
           icon: <Assistant />,
           color: "#00897b",
           run: () =>
@@ -276,7 +282,7 @@ export function QuickActions({
       .filter((type) => type.is_active !== false)
       .map((type) => ({
         key: `operation:${type.code}`,
-        name: `Create ${type.name}`,
+        name: t("quickActions.createOperation", { name: type.name }),
         icon:
           type.code === "OUTDOOR_VISIT" ? (
             <DirectionsCar />
@@ -334,8 +340,10 @@ export function QuickActions({
       >
         <Fab
           color="primary"
-          aria-label="Quick actions"
-          title="Drag to move; right-click to customize"
+          aria-label={t("quickActions.title")}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(anchor || settingsAnchor)}
+          title={t("quickActions.moveHint")}
           onContextMenu={(event) => {
             event.preventDefault();
             setAnchor(null);
@@ -388,7 +396,7 @@ export function QuickActions({
           anchorOrigin={{ vertical: "top", horizontal: "right" }}
           transformOrigin={{ vertical: "bottom", horizontal: "right" }}
         >
-          {visibleActions.length === 0 && <MenuItem disabled>No actions selected. Right-click + to customize.</MenuItem>}
+          {visibleActions.length === 0 && <MenuItem disabled>{t("quickActions.noActions")}</MenuItem>}
           {visibleActions.map((action) => (
             <MenuItem
               key={action.key}
@@ -404,6 +412,9 @@ export function QuickActions({
               <ListItemText>{action.name}</ListItemText>
             </MenuItem>
           ))}
+          <MenuItem onClick={() => { setSettingsAnchor(anchor); setAnchor(null); }}>
+            {t("quickActions.customize")}
+          </MenuItem>
         </Menu>
         <Menu
           anchorEl={settingsAnchor}
@@ -412,7 +423,7 @@ export function QuickActions({
           anchorOrigin={{ vertical: "top", horizontal: "right" }}
           transformOrigin={{ vertical: "bottom", horizontal: "right" }}
         >
-          <MenuItem disabled>Show quick actions</MenuItem>
+          <MenuItem disabled>{t("quickActions.showActions")}</MenuItem>
           {actions.map((action) => (
             <MenuItem key={action.key} onClick={() => savePreferences({
               ...preferences,
@@ -426,7 +437,7 @@ export function QuickActions({
           ))}
           <MenuItem onClick={() => { savePreferences({ ...preferences, position: undefined }); setSettingsAnchor(null); }}>
             <ListItemIcon><RestartAlt /></ListItemIcon>
-            <ListItemText>Reset button position</ListItemText>
+            <ListItemText>{t("quickActions.resetPosition")}</ListItemText>
           </MenuItem>
         </Menu>
       </Box>
@@ -439,16 +450,15 @@ export function QuickActions({
       >
         <Box component="form" onSubmit={submit}>
           <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <DirectionsCar color="primary" /> Request field visit
+            <DirectionsCar color="primary" /> {t("quickActions.requestVisit")}
             <Box flex={1} />
-            <Button aria-label="Close" onClick={() => setVisitOpen(false)}>
+            <Button aria-label={t("common.close")} onClick={() => setVisitOpen(false)}>
               <Close />
             </Button>
           </DialogTitle>
           <DialogContent>
             <Alert severity="info" sx={{ mb: 2 }}>
-              The visit will be assigned to {user?.full_name} and submitted for
-              team-leader approval.
+              {t("quickActions.visitApproval", { name: user?.full_name })}
             </Alert>
             {error && (
               <Alert severity="error" sx={{ mb: 2 }}>
@@ -462,7 +472,7 @@ export function QuickActions({
               onChange={(_, value) => setClient(value)}
               getOptionLabel={(item) => `${item.code} — ${item.name}`}
               renderInput={(params) => (
-                <TextField {...params} required label="Client" />
+                <TextField {...params} required label={t("quickActions.client")} />
               )}
             />
             <TextField
@@ -470,7 +480,7 @@ export function QuickActions({
               fullWidth
               type="datetime-local"
               name="date_from"
-              label="Date from"
+              label={t("quickActions.dateFrom")}
               margin="normal"
               slotProps={{ inputLabel: { shrink: true } }}
             />
@@ -479,7 +489,7 @@ export function QuickActions({
               fullWidth
               type="datetime-local"
               name="date_to"
-              label="Date to"
+              label={t("quickActions.dateTo")}
               margin="normal"
               slotProps={{ inputLabel: { shrink: true } }}
             />
@@ -488,19 +498,19 @@ export function QuickActions({
               multiline
               minRows={3}
               name="notes"
-              label="Visit purpose / notes"
+              label={t("quickActions.visitNotes")}
               margin="normal"
               inputProps={{ maxLength: 2000 }}
             />
           </DialogContent>
           <DialogActions sx={{ p: 2 }}>
-            <Button onClick={() => setVisitOpen(false)}>Cancel</Button>
+            <Button onClick={() => setVisitOpen(false)}>{t("common.cancel")}</Button>
             <Button
               type="submit"
               variant="contained"
               disabled={!client || createVisit.isPending}
             >
-              {createVisit.isPending ? "Submitting…" : "Submit for approval"}
+              {t(createVisit.isPending ? "quickActions.submitting" : "quickActions.submitApproval")}
             </Button>
           </DialogActions>
         </Box>
@@ -516,6 +526,7 @@ export function QuickActions({
           <Suspense fallback={<Box sx={{ display: "grid", placeItems: "center", minHeight: 160 }}><CircularProgress size={24} /></Box>}>
             <CreateTicketPage
               key={ticketFormKey}
+              onCancel={() => setDialogAction(null)}
               onCreated={(mode) => {
                 if (intakeOnly) void cache.invalidateQueries({ queryKey: ["call-center-assistant", "recent-tickets"] });
                 if (mode === "close") setDialogAction(null);
@@ -539,7 +550,7 @@ export function QuickActions({
           <PreTicketsPage intakeView={intakeOnly ? "create" : undefined} />
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialogAction(null)}>Close</Button>
+          <Button onClick={() => setDialogAction(null)}>{t("common.close")}</Button>
         </DialogActions>
       </Dialog>
       {operationType && (

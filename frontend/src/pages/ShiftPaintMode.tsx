@@ -1,5 +1,5 @@
 import { serverDateInput } from "../utils/serverTime";
-import { Add, Brush, ExpandMore } from "@mui/icons-material";
+import { Add, Brush, DeleteOutline, ExpandMore } from "@mui/icons-material";
 import {
   Accordion,
   AccordionDetails,
@@ -8,6 +8,7 @@ import {
   Box,
   Button,
   Chip,
+  IconButton,
   MenuItem,
   Paper,
   Snackbar,
@@ -16,7 +17,7 @@ import {
   Typography,
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
 import { TechnicalText } from "../components/TechnicalText";
@@ -54,6 +55,7 @@ type Request = {
     required_headcount: number;
     assignment_strategy: Strategy;
     rotation_id: number | null;
+    fixed_user_ids: number[];
     work_location: string;
   }[];
   recurrence: {
@@ -63,10 +65,25 @@ type Request = {
     specific_dates: string[];
   };
   timezone: string;
-  assignment_strategy: Strategy;
-  rotation_id: number | null;
-  fixed_user_ids: number[];
 };
+type PaintAssignment = {
+  id: number;
+  shiftTypeId: string;
+  startTime: string;
+  endTime: string;
+  headcount: number;
+  strategy: Strategy;
+  rotationId: string;
+  fixedIds: number[];
+};
+const maxPaintAssignments = Math.floor(200 / 7);
+const strategies: Strategy[] = ["MANUAL", "FIXED", "ROTATION", "AUTO_BALANCE", "KEEP_EXISTING"];
+const needsEngineers = (strategy: Strategy) => strategy === "FIXED" || strategy === "MANUAL";
+const emptyAssignment = (id: number): PaintAssignment => ({
+  id, shiftTypeId: "", startTime: "09:00", endTime: "17:00", headcount: 1,
+  strategy: "AUTO_BALANCE", rotationId: "", fixedIds: [],
+});
+
 const today = () => serverDateInput();
 
 export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false }: { onApplied?: () => void; initialDate?: string; defaultExpanded?: boolean }) {
@@ -87,17 +104,14 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
   const formatNumber = (value: number) =>
     new Intl.NumberFormat(locale).format(value);
   const queryClient = useQueryClient();
-  const [shiftTypeId, setShiftTypeId] = useState(""),
-    [startTime, setStartTime] = useState("09:00"),
-    [endTime, setEndTime] = useState("17:00"),
-    [headcount, setHeadcount] = useState(1),
-    [strategy, setStrategy] = useState<Strategy>("AUTO_BALANCE"),
-    [rotationId, setRotationId] = useState(""),
-    [fixedIds, setFixedIds] = useState<number[]>([]),
-    [paintDate, setPaintDate] = useState(today()),
-    [dates, setDates] = useState<string[]>([]),
-    [snapshot, setSnapshot] = useState<Request | null>(null),
-    [notice, setNotice] = useState("");
+  const nextAssignmentId = useRef(1);
+  const [assignments, setAssignments] = useState<PaintAssignment[]>(() => [emptyAssignment(0)]);
+  const [paintDate, setPaintDate] = useState(today());
+  const [dates, setDates] = useState<string[]>([]);
+  const [snapshot, setSnapshot] = useState<Request | null>(null);
+  const [notice, setNotice] = useState("");
+  const updateAssignment = (id: number, changes: Partial<PaintAssignment>) =>
+    setAssignments((current) => current.map((row) => row.id === id ? { ...row, ...changes } : row));
   const types = useQuery({
       queryKey: ["shift-types", language],
       queryFn: async () =>
@@ -122,23 +136,20 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
     }
   }, [initialDate]);
   const request = useMemo<Request | null>(() => {
-    if (!dates.length || !shiftTypeId) return null;
-    const weekdays = [
-      ...new Set(
-        dates.map((date) => (new Date(`${date}T12:00:00`).getDay() + 6) % 7),
-      ),
-    ];
+    if (!dates.length || assignments.some((row) => !row.shiftTypeId)) return null;
+    const weekdays = [...new Set(dates.map((date) => (new Date(`${date}T12:00:00`).getDay() + 6) % 7))];
     return {
-      rows: weekdays.map((weekday) => ({
+      rows: weekdays.flatMap((weekday) => assignments.map((row) => ({
         weekday,
-        shift_type_id: Number(shiftTypeId),
-        start_time: startTime,
-        end_time: endTime,
-        required_headcount: headcount,
-        assignment_strategy: strategy,
-        rotation_id: rotationId ? Number(rotationId) : null,
+        shift_type_id: Number(row.shiftTypeId),
+        start_time: row.startTime,
+        end_time: row.endTime,
+        required_headcount: row.headcount,
+        assignment_strategy: row.strategy,
+        rotation_id: row.strategy === "ROTATION" ? Number(row.rotationId) : null,
+        fixed_user_ids: needsEngineers(row.strategy) ? row.fixedIds : [],
         work_location: "OFFICE",
-      })),
+      }))),
       recurrence: {
         frequency: "SPECIFIC_DATES",
         date_from: dates[0],
@@ -146,20 +157,8 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
         specific_dates: dates,
       },
       timezone: "Africa/Cairo",
-      assignment_strategy: strategy,
-      rotation_id: rotationId ? Number(rotationId) : null,
-      fixed_user_ids: fixedIds,
     };
-  }, [
-    dates,
-    shiftTypeId,
-    startTime,
-    endTime,
-    headcount,
-    strategy,
-    rotationId,
-    fixedIds,
-  ]);
+  }, [dates, assignments]);
   const preview = useMutation({
     mutationFn: async (payload: Request) =>
       (await api.post<Preview>("/shifts/generator/preview", payload)).data,
@@ -187,16 +186,13 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
       onApplied?.();
     },
   });
-  const changed = Boolean(
-      snapshot &&
-      request &&
-      JSON.stringify(snapshot) !== JSON.stringify(request),
-    ),
-    valid = Boolean(
-      request &&
-      (!(strategy === "FIXED" || strategy === "MANUAL") || fixedIds.length) &&
-      (strategy !== "ROTATION" || rotationId),
-    );
+  const changed = Boolean(snapshot && JSON.stringify(snapshot) !== JSON.stringify(request));
+  const valid = Boolean(request) && assignments.every((row) =>
+    row.startTime && row.endTime && row.startTime !== row.endTime &&
+    Number.isInteger(row.headcount) && row.headcount >= 1 && row.headcount <= 100 &&
+    (!needsEngineers(row.strategy) || row.fixedIds.length) &&
+    (row.strategy !== "ROTATION" || row.rotationId),
+  );
   function addDate() {
     if (paintDate && !dates.includes(paintDate)) {
       setDates((current) => [...current, paintDate].sort());
@@ -218,127 +214,121 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
       </AccordionSummary>
       <AccordionDetails>
         <Stack spacing={1.5}>
-          <Stack direction={{ xs: "column", md: "row" }} gap={1}>
-            <TextField
-              select
-              label={t("shiftPaint.shiftType")}
-              value={shiftTypeId}
-              onChange={(event) => {
-                const selected = types.data?.find((row) => row.id === Number(event.target.value));
-                setShiftTypeId(event.target.value);
-                if (selected) {
-                  setStartTime(selected.default_start_time.slice(0, 5));
-                  setEndTime(selected.default_end_time.slice(0, 5));
-                  setHeadcount(selected.default_required_headcount);
-                }
-                preview.reset();
-              }}
-              fullWidth
-            >
-              {types.data?.map((row) => (
-                <MenuItem key={row.id} value={row.id}>
-                  {row.name}
-                </MenuItem>
-              ))}
-            </TextField>
-            <TextField
-              type="time"
-              label={t("shiftPaint.starts")}
-              value={startTime}
-              onChange={(event) => setStartTime(event.target.value)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { dir: "ltr" },
-              }}
-            />
-            <TextField
-              type="time"
-              label={t("shiftPaint.ends")}
-              value={endTime}
-              onChange={(event) => setEndTime(event.target.value)}
-              slotProps={{
-                inputLabel: { shrink: true },
-                htmlInput: { dir: "ltr" },
-              }}
-            />
-            <TextField
-              type="number"
-              label={t("shiftPaint.required")}
-              value={headcount}
-              onChange={(event) => setHeadcount(Number(event.target.value))}
-              inputProps={{ min: 1, max: 100 }}
-            />
-            <TextField
-              select
-              label={t("shiftPaint.assignment")}
-              value={strategy}
-              onChange={(event) => setStrategy(event.target.value as Strategy)}
-              sx={{ minWidth: 190 }}
-            >
-              {(
-                [
-                  "MANUAL",
-                  "FIXED",
-                  "ROTATION",
-                  "AUTO_BALANCE",
-                  "KEEP_EXISTING",
-                ] as Strategy[]
-              ).map((value) => (
-                <MenuItem key={value} value={value}>
-                  {t(`shiftPaint.strategies.${value}`)}
-                </MenuItem>
-              ))}
-            </TextField>
-          </Stack>
-          {strategy === "ROTATION" && (
-            <TextField
-              select
-              label={t("shiftPaint.rotation")}
-              value={rotationId}
-              onChange={(event) => setRotationId(event.target.value)}
-              fullWidth
-            >
-              {rotations.data
-                ?.filter((row) => row.is_active)
-                .map((row) => (
-                  <MenuItem key={row.id} value={row.id}>
-                    {row.name}
-                  </MenuItem>
-                ))}
-            </TextField>
-          )}
-          {(strategy === "FIXED" || strategy === "MANUAL") && (
-            <TextField
-              select
-              label={t("shiftPaint.engineers")}
-              value={fixedIds}
-              onChange={(event) => {
-                const value = event.target.value;
-                setFixedIds(
-                  typeof value === "string"
-                    ? value.split(",").map(Number)
-                    : value,
-                );
-              }}
-              slotProps={{ select: { multiple: true } }}
-              fullWidth
-            >
-              {employees.data?.map((row) => (
-                <MenuItem key={row.id} value={row.id}>
-                  {row.full_name}
-                </MenuItem>
-              ))}
-            </TextField>
-          )}
+          {assignments.map((row) => {
+            const selectedType = types.data?.find((type) => type.id === Number(row.shiftTypeId));
+            return (
+              <Paper key={row.id} variant="outlined" sx={{ p: 1.5 }}>
+                <Stack gap={1.25}>
+                  <Stack direction={{ xs: "column", md: "row" }} gap={1}>
+                    <TextField
+                      select fullWidth label={t("shiftPaint.shiftType")} value={row.shiftTypeId}
+                      disabled={apply.isPending}
+                      onChange={(event) => {
+                        const type = types.data?.find((item) => item.id === Number(event.target.value));
+                        if (type) updateAssignment(row.id, {
+                          shiftTypeId: String(type.id),
+                          startTime: type.default_start_time.slice(0, 5),
+                          endTime: type.default_end_time.slice(0, 5),
+                          headcount: needsEngineers(row.strategy) && row.fixedIds.length
+                            ? row.fixedIds.length : type.default_required_headcount,
+                        });
+                      }}
+                    >
+                      {types.data?.map((type) => <MenuItem key={type.id} value={type.id}>{type.name}</MenuItem>)}
+                    </TextField>
+                    <TextField
+                      type="time" label={t("shiftPaint.starts")} value={row.startTime}
+                      disabled={apply.isPending}
+                      onChange={(event) => updateAssignment(row.id, { startTime: event.target.value })}
+                      slotProps={{ inputLabel: { shrink: true }, htmlInput: { dir: "ltr" } }}
+                    />
+                    <TextField
+                      type="time" label={t("shiftPaint.ends")} value={row.endTime}
+                      disabled={apply.isPending}
+                      onChange={(event) => updateAssignment(row.id, { endTime: event.target.value })}
+                      slotProps={{ inputLabel: { shrink: true }, htmlInput: { dir: "ltr" } }}
+                    />
+                    <TextField
+                      type="number" label={t("shiftPaint.required")} value={row.headcount}
+                      disabled={apply.isPending}
+                      onChange={(event) => updateAssignment(row.id, { headcount: Number(event.target.value) })}
+                      inputProps={{ min: 1, max: 100 }} sx={{ minWidth: 92 }}
+                    />
+                    <TextField
+                      select label={t("shiftPaint.assignment")} value={row.strategy} sx={{ minWidth: 175 }}
+                      disabled={apply.isPending}
+                      onChange={(event) => {
+                        const strategy = event.target.value as Strategy;
+                        updateAssignment(row.id, {
+                          strategy,
+                          ...(needsEngineers(strategy) && row.fixedIds.length ? { headcount: row.fixedIds.length } : {}),
+                        });
+                      }}
+                    >
+                      {strategies.map((strategy) => (
+                        <MenuItem key={strategy} value={strategy}>{t(`shiftPaint.strategies.${strategy}`)}</MenuItem>
+                      ))}
+                    </TextField>
+                    {assignments.length > 1 && (
+                      <IconButton
+                        aria-label={t("shiftPaint.removeShiftType", { name: selectedType?.name ?? t("shiftPaint.shiftType") })}
+                        disabled={apply.isPending}
+                        sx={{ alignSelf: { xs: "flex-end", md: "center" } }}
+                        onClick={() => setAssignments((current) => current.filter((item) => item.id !== row.id))}
+                      >
+                        <DeleteOutline />
+                      </IconButton>
+                    )}
+                  </Stack>
+                  {row.strategy === "ROTATION" && (
+                    <TextField
+                      select fullWidth label={t("shiftPaint.rotation")} value={row.rotationId}
+                      disabled={apply.isPending}
+                      onChange={(event) => updateAssignment(row.id, { rotationId: event.target.value })}
+                    >
+                      {rotations.data?.filter((rotation) => rotation.is_active).map((rotation) => (
+                        <MenuItem key={rotation.id} value={rotation.id}>{rotation.name}</MenuItem>
+                      ))}
+                    </TextField>
+                  )}
+                  {needsEngineers(row.strategy) && (
+                    <TextField
+                      select fullWidth label={t("shiftPaint.engineers")} value={row.fixedIds}
+                      disabled={apply.isPending} slotProps={{ select: { multiple: true } }}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        const fixedIds = typeof value === "string" ? value.split(",").filter(Boolean).map(Number) : value;
+                        updateAssignment(row.id, { fixedIds, headcount: Math.max(1, fixedIds.length) });
+                      }}
+                    >
+                      {employees.data?.map((employee) => (
+                        <MenuItem key={employee.id} value={employee.id}>{employee.full_name}</MenuItem>
+                      ))}
+                    </TextField>
+                  )}
+                </Stack>
+              </Paper>
+            );
+          })}
+          <Button
+            startIcon={<Add />} sx={{ alignSelf: "flex-start" }}
+            disabled={apply.isPending || assignments.length >= maxPaintAssignments}
+            onClick={() => {
+              const row = emptyAssignment(nextAssignmentId.current++);
+              setAssignments((current) => [...current, row]);
+            }}
+          >
+            {t("shiftPaint.addShiftType")}
+          </Button>
           <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
             <TextField
               type="date"
               label={t("shiftPaint.calendarDate")}
-              value={paintDate}
+              value={paintDate} disabled={apply.isPending}
               onChange={(event) => setPaintDate(event.target.value)}
               slotProps={{ inputLabel: { shrink: true } }}
             />
-            <Button startIcon={<Add />} onClick={addDate}>
+            <Button startIcon={<Add />} onClick={addDate} disabled={apply.isPending}>
               {t("shiftPaint.paintDate")}
             </Button>
           </Stack>
@@ -347,6 +337,7 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
               <Chip
                 key={date}
                 label={formatDate(date)}
+                disabled={apply.isPending}
                 onDelete={() => {
                   setDates((current) =>
                     current.filter((value) => value !== date),
@@ -363,7 +354,7 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
           </Stack>
           <Button
             variant="outlined"
-            disabled={!valid || preview.isPending}
+            disabled={!valid || preview.isPending || apply.isPending}
             onClick={() => request && preview.mutate(request)}
           >
             {t("shiftPaint.preview")}
@@ -396,6 +387,7 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
                   <TechnicalText component="b">
                     {formatDateTime(slot.starts_at)}
                   </TechnicalText>{" "}
+                  · {slot.shift_type_name}{" "}
                   ·{" "}
                   {slot.assigned_user_names.join("، ") ||
                     t("shiftPaint.unassigned")}{" "}
@@ -414,7 +406,7 @@ export function ShiftPaintMode({ onApplied, initialDate, defaultExpanded = false
                 variant="contained"
                 color="success"
                 sx={{ mt: 1 }}
-                disabled={changed || apply.isPending}
+                disabled={!valid || changed || preview.isPending || apply.isPending}
                 onClick={() => apply.mutate()}
               >
                 {t("shiftPaint.generate")}

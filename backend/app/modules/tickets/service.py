@@ -33,6 +33,7 @@ from app.modules.configuration.models import SiteSetting
 from app.modules.configuration.policy_service import resolve_feature_policy
 from app.modules.configuration.ticket_form import validate_required_ticket_fields
 from app.modules.contracts.models import (
+    BusinessCalendarDay,
     Contract,
     ContractCoverage,
     SlaPolicy,
@@ -47,6 +48,7 @@ from app.modules.contracts.service import (
     calculate_due_at,
     calculate_working_minutes,
     evaluate_entitlement,
+    is_within_business_hours,
     resolve_product_scoped_sla_target,
 )
 from app.modules.entitlements.models import (
@@ -165,6 +167,17 @@ PENDING_RESPONSIBLE_PARTIES = {
 }
 
 
+def portal_sla_calendar_id(db: Session, contract: Contract | None, policy: SlaPolicy) -> int:
+    if contract and contract.allow_after_hours_tickets and db.scalar(
+        select(BusinessCalendarDay.id).where(
+            BusinessCalendarDay.calendar_id == contract.calendar_id,
+            BusinessCalendarDay.is_working_day.in_([True]),
+        ).limit(1)
+    ) is not None:
+        return contract.calendar_id
+    return policy.calendar_id
+
+
 def first_response_start_mode(db: Session) -> str:
     row = db.get(SiteSetting, "first_response_start_mode")
     if row and row.value == FIRST_RESPONSE_START_DEDICATED_ASSIGNMENT:
@@ -259,7 +272,7 @@ def apply_first_dedicated_assignment(
             resolution.started_at = assigned_at
             resolution.start_anchor_at = assigned_at
             resolution.due_at = calculate_due_at(
-                db, policy.calendar_id, assigned_at, resolution.target_minutes
+                db, resolution.calendar_id or policy.calendar_id, assigned_at, resolution.target_minutes
             )
             resolution.state = running_state
             keep_resolution_flag_pause(db, resolution)
@@ -507,6 +520,11 @@ def reevaluate_ticket_sla(
             "The edited ticket context has no unambiguous active SLA target.",
         )
     published_version_id = current_sla_version_id(db, policy)
+    calendar_id = (
+        portal_sla_calendar_id(db, contract, policy)
+        if ticket.source_channel in {"CLIENT_PORTAL", "MOSAIC"}
+        else policy.calendar_id
+    )
     inquiry = db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id)))
     dedicated = is_dedicated_assignee(db, ticket.assigned_user_id)
     for clock_type, minutes in (
@@ -528,7 +546,7 @@ def reevaluate_ticket_sla(
         clock.contract_id = contract.id if contract else None
         clock.policy_id = policy.id
         clock.target_id = target.id
-        clock.calendar_id = policy.calendar_id
+        clock.calendar_id = calendar_id
         clock.policy_version = policy.version
         clock.policy_version_id = published_version_id
         clock.policy_code_snapshot = policy.code
@@ -540,7 +558,7 @@ def reevaluate_ticket_sla(
         clock.target_minutes = minutes
         clock.warning_percent = target.warning_percent
         clock.started_at = effective_at
-        clock.due_at = calculate_due_at(db, policy.calendar_id, effective_at, minutes)
+        clock.due_at = calculate_due_at(db, calendar_id, effective_at, minutes)
         clock.state = (INQUIRY_CLOCK_STATE if inquiry else "RUNNING") if running else "PAUSED"
         clock.breached_at = None
         clock.completed_at = None
@@ -1322,6 +1340,8 @@ def create_ticket(
     creation_fingerprint = None
     if data.creation_idempotency_key:
         fingerprint_exclusions = {"creation_idempotency_key", "submission_idempotency_key"}
+        if getattr(data, "bug_expected", None) is None:
+            fingerprint_exclusions.add("bug_expected")
         if actor.user_type == "EMPLOYEE" and data.change_request is None:
             fingerprint_exclusions.add("change_request")
         creation_fingerprint = sha256(
@@ -1439,6 +1459,17 @@ def create_ticket(
             ticket_type_id=data.ticket_type_id,
             preferred_contract_id=data.contract_id,
         )
+    if (
+        actor.user_type == "CLIENT_PORTAL"
+        and entitled_contract
+        and entitlement_status in {"COVERED", "GRACE_COVERAGE"}
+        and not entitled_contract.allow_after_hours_tickets
+        and not is_within_business_hours(db, entitled_contract.calendar_id, server_now())
+    ):
+        raise ConflictError(
+            "CONTRACT_OUTSIDE_WORKING_HOURS",
+            "This contract accepts portal tickets during working hours. Submit the ticket when the support window opens.",
+        )
     if entitled_contract:
         required_context = (
             ("product", "product_id", entitled_contract.require_product_on_ticket, data.product_id),
@@ -1500,6 +1531,7 @@ def create_ticket(
                 "entitlement_approval_justification",
                 "submission_idempotency_key",
                 "creation_method",
+                "bug_expected",
                 "change_request",
                 "estimated_effort_minutes",
             }
@@ -1680,6 +1712,11 @@ def create_ticket(
             raise ConflictError("SLA_TARGET_NOT_FOUND", f"No unambiguous active SLA target matches this ticket ({match_reason}).")
         if target:
             started = server_now()
+            calendar_id = (
+                portal_sla_calendar_id(db, contract, policy)
+                if actor.user_type == "CLIENT_PORTAL"
+                else policy.calendar_id
+            )
             dedicated_at_creation = is_dedicated_assignee(db, ticket.assigned_user_id)
             response_mode = first_response_start_mode(db)
             for clock_type, minutes in (
@@ -1692,7 +1729,7 @@ def create_ticket(
                         contract_id=contract.id if contract else None,
                         policy_id=policy.id,
                         target_id=target.id,
-                        calendar_id=policy.calendar_id,
+                        calendar_id=calendar_id,
                         policy_version=policy.version,
                         policy_version_id=published_version_id,
                         policy_code_snapshot=policy.code,
@@ -1719,7 +1756,7 @@ def create_ticket(
                         target_minutes=minutes,
                         warning_percent=target.warning_percent,
                         started_at=started,
-                        due_at=calculate_due_at(db, policy.calendar_id, started, minutes),
+                        due_at=calculate_due_at(db, calendar_id, started, minutes),
                         state=(
                             "RUNNING"
                             if clock_type == "FIRST_RESPONSE"
@@ -2603,7 +2640,7 @@ def restart_resolution_sla(db: Session, ticket: Ticket) -> None:
         return
     restarted_at = server_now()
     clock.started_at = restarted_at
-    clock.due_at = calculate_due_at(db, policy.calendar_id, restarted_at, clock.target_minutes)
+    clock.due_at = calculate_due_at(db, clock.calendar_id or policy.calendar_id, restarted_at, clock.target_minutes)
     clock.state = INQUIRY_CLOCK_STATE if db.scalar(select(Ticket.id).where(Ticket.id == ticket.id, inquiry_sla_exempt(Ticket.id))) else "RUNNING"
     clock.breached_at = None
     clock.completed_at = None

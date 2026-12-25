@@ -427,8 +427,9 @@ export function PreTicketsPage({ intakeView }: { intakeView?: IntakeView } = {})
               getOptionDisabled={(x) =>
                 !x.is_active || !x.ticket_creation_allowed
               }
-              renderOption={(props, option) => (
+              renderOption={({ key, ...props }, option) => (
                 <li
+                  key={key}
                   {...props}
                   style={{
                     ...props.style,

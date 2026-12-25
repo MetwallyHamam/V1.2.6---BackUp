@@ -3,17 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api } from "../api/client";
-import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection } from "../utils/resolutionDefaults";
+import { defaultResolutionRootCause, defaultResolutionService, resolutionSelection, type TicketResolutionFields } from "../utils/resolutionDefaults";
 
-export type TicketResolutionFields = {
-  resolution_summary?: string | null;
-  root_cause_summary?: string | null;
-  root_cause_ids?: number[];
-  resolution_service_ids?: number[];
-  resolution_outcome_id?: number | null;
-  permanent_fix_status?: string | null;
-  permanent_fix_summary?: string | null;
-};
+export type { TicketResolutionFields } from "../utils/resolutionDefaults";
 
 export type TicketResolutionSnapshot = TicketResolutionFields & {
   client_id?: number;

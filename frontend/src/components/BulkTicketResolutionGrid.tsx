@@ -1,5 +1,5 @@
-﻿import {
-  Alert, Box, Button, MenuItem, Stack, Table, TableBody, TableCell,
+import {
+  Alert, Button, MenuItem, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 import { useState } from "react";
@@ -51,21 +51,30 @@ function ids(value: string | number[]) {
 }
 
 export function BulkTicketResolutionGrid({
-  tickets, drafts, causes, issues, failures, changeRequest, onUpdate, onApplyCause, onRefresh, pending,
+  tickets, drafts, defaultResolutionText = "", causes, issues, failures,
+  changeRequest, onUpdate, onApplyCause, onApplyResolution, onRefresh, pending,
 }: {
   tickets: BulkResolutionTicket[];
   drafts: Record<number, TicketResolutionFields>;
+  defaultResolutionText?: string;
   causes: Cause[];
   issues: Record<number, string[]>;
   failures: Record<number, BulkResolutionFailure>;
   changeRequest: (ticket: BulkResolutionTicket) => boolean;
   onUpdate: (ticketId: number, draft: TicketResolutionFields) => void;
   onApplyCause: (causeIds: number[]) => void;
+  onApplyResolution: (summary: string) => void;
   onRefresh: (ticket: BulkResolutionTicket) => void;
   pending: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const [commonCause, setCommonCause] = useState<number[]>([]);
+  const [resolutionOverride, setResolutionOverride] = useState<string | null>(null);
+  const commonResolution = resolutionOverride ?? defaultResolutionText;
+  const canFillResolution = tickets.some((ticket) =>
+    failures[ticket.id]?.code !== "CONCURRENT_UPDATE" &&
+    !(drafts[ticket.id] ?? ticket).resolution_summary?.trim(),
+  );
   const [editingId, setEditingId] = useState<number | null>(null);
   const editing = tickets.find((ticket) => ticket.id === editingId);
   const name = (option: Option) => i18n.language.startsWith("ar") && option.name_ar ? option.name_ar : option.name;
@@ -89,6 +98,23 @@ export function BulkTicketResolutionGrid({
           onClick={() => onApplyCause(commonCause)}
         >
           {t("ticketsList.bulkApplyRootCause")}
+        </Button>
+      </Stack>
+      <Stack direction={{ xs: "column", sm: "row" }} gap={1} alignItems={{ sm: "center" }}>
+        <TextField
+          fullWidth multiline minRows={2} size="small"
+          label={t("ticketsList.bulkSharedResolution")}
+          value={commonResolution}
+          inputProps={{ maxLength: 10000 }}
+          onChange={(event) => setResolutionOverride(event.target.value)}
+          disabled={pending}
+        />
+        <Button
+          variant="outlined" sx={{ flexShrink: 0 }}
+          disabled={pending || !canFillResolution || commonResolution.trim().length < 5}
+          onClick={() => onApplyResolution(commonResolution.trim())}
+        >
+          {t("ticketsList.bulkApplyResolution")}
         </Button>
       </Stack>
       <TableContainer>

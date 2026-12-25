@@ -1,21 +1,22 @@
 import json
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, Query, status
-from sqlalchemy import Select, or_, select
+from sqlalchemy import Select, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.api.dependencies import current_user, require_permission
-from app.core.clock import server_now, server_timezone
+from app.core.clock import as_server_time, server_now, server_timezone
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
 from app.modules.clients.models import SupportTeamMember
 from app.modules.iam.models import AuditLog, Department, User
 from app.modules.iam.service import effective_permissions
+from app.modules.internal_operations.models import InternalOperation, InternalOperationAssignee
 from app.modules.notifications.models import Notification
 from app.modules.shifts.availability import scheduling_availability
 from app.modules.shifts.copy_week import build_copy_week_preview
@@ -51,6 +52,8 @@ from app.modules.shifts.schemas import (
     ShiftBulkDeleteRequest,
     ShiftBulkDeleteResult,
     ShiftCalendarRead,
+    ShiftCopyBatchDelete,
+    ShiftCopyBatchRead,
     ShiftCoverageBulkDeleteRequest,
     ShiftCoverageBulkDeleteResult,
     ShiftCoverageSlotRead,
@@ -76,12 +79,14 @@ from app.modules.shifts.schemas import (
     ShiftRosterRowRead,
     ShiftRosterTemplateRead,
     ShiftRosterTemplateWrite,
+    ShiftScheduleAdjustment,
     ShiftStatusUpdate,
     ShiftTypeRead,
     ShiftTypeWrite,
     ShiftUpdate,
 )
 from app.modules.shifts.workload import scheduling_workload
+from app.modules.visits.models import ClientVisitAssignment
 
 router = APIRouter(tags=["workforce"])
 
@@ -209,7 +214,7 @@ def coverage_slots_read(db:Session,slots:list[ShiftCoverageSlot])->list[ShiftCov
     type_ids={row.shift_type_id for row in slots};types={row.id:row for row in db.scalars(select(ShiftType).where(ShiftType.id.in_(type_ids)))}
     configured={(row.employee_id,row.shift_type_id):row.is_eligible for row in db.scalars(select(EmployeeShiftEligibility).where(EmployeeShiftEligibility.shift_type_id.in_(type_ids)))}
     range_start=min(row.starts_at for row in slots);range_end=max(row.ends_at for row in slots)
-    candidates=list(db.execute(select(Shift,User).join(User,User.id==Shift.user_id).where(Shift.shift_type_id.in_(type_ids),Shift.status!="CANCELLED",Shift.starts_at<range_end,Shift.ends_at>range_start,User.is_active.in_([True]),User.participates_in_shifts.in_([True]))))
+    candidates=list(db.execute(select(Shift,User).join(User,User.id==Shift.user_id).where(Shift.shift_type_id.in_(type_ids),Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")),Shift.status != "CANCELLED",Shift.starts_at<range_end,Shift.ends_at>range_start,User.is_active.in_([True]),User.participates_in_shifts.in_([True]))))
     def utc(value:datetime)->datetime:return value.replace(tzinfo=server_timezone()) if value.tzinfo is None else value.astimezone(server_timezone())
     result=[]
     for slot in slots:
@@ -439,7 +444,7 @@ def apply_shift_generator(data:ShiftGeneratorApply,db:Session=Depends(get_db),ac
         else:
             coverage.required_headcount=slot.required_headcount;coverage.timezone=timezone;coverage.notes=slot.notes;coverage.source_type="GENERATOR";coverage.source_id=batch.id
         for user_id in slot.assigned_user_ids:
-            existing=db.scalar(select(Shift.id).where(Shift.user_id==user_id,Shift.shift_type_id==slot.shift_type_id,Shift.status!="CANCELLED",Shift.starts_at<=slot.starts_at,Shift.ends_at>=slot.ends_at))
+            existing=db.scalar(select(Shift.id).where(Shift.user_id==user_id,Shift.shift_type_id==slot.shift_type_id,Shift.status != "CANCELLED",Shift.starts_at<=slot.starts_at,Shift.ends_at>=slot.ends_at))
             if existing: skipped+=1;continue
             validate_shift_assignment(db,user_id,slot.shift_type_id)
             conflict=db.scalar(select(Shift.id).where(Shift.user_id==user_id,Shift.status!="CANCELLED",Shift.starts_at<slot.ends_at,Shift.ends_at>slot.starts_at))
@@ -857,7 +862,7 @@ def shift_calendar(
     active_cutoff = now - timedelta(minutes=2)
     idle_cutoff = now - timedelta(minutes=15)
     visible_ids = visible_shifts(db, actor).with_only_columns(Shift.id)
-    statement = select(Shift, User.full_name, ShiftType.name, ShiftType.color, ShiftType.icon_key, User.last_seen_at).join(User, User.id == Shift.user_id).join(ShiftType, ShiftType.id == Shift.shift_type_id).where(Shift.id.in_(visible_ids))
+    statement = select(Shift, User.full_name, ShiftType.name, ShiftType.code, ShiftType.color, ShiftType.icon_key, User.last_seen_at).join(User, User.id == Shift.user_id).join(ShiftType, ShiftType.id == Shift.shift_type_id).where(Shift.id.in_(visible_ids))
     if starts_before:
         statement = statement.where(Shift.starts_at < starts_before)
     if ends_after:
@@ -865,7 +870,7 @@ def shift_calendar(
     if user_id:
         statement = statement.where(Shift.user_id == user_id)
     result: list[ShiftCalendarRead] = []
-    for shift, employee, shift_name, color, icon_key, last_seen_at in db.execute(statement.order_by(Shift.starts_at)):
+    for shift, employee, shift_name, shift_type_code, color, icon_key, last_seen_at in db.execute(statement.order_by(Shift.starts_at)):
         presence_status = None
         visible_last_seen = None
         if can_view_presence:
@@ -880,6 +885,7 @@ def shift_calendar(
             **ShiftRead.model_validate(shift).model_dump(),
             employee_name=employee,
             shift_name=shift_name,
+            shift_type_code=shift_type_code,
             shift_color=color,
             shift_icon=icon_key,
             presence_status=presence_status,
@@ -1072,8 +1078,9 @@ def quick_shift_context(
 
 
 def copy_week_sources(db:Session,actor:User,data:ShiftDuplicateWeek)->list[Shift]:
-    source_start=data.source_week_start;source_end=source_start+timedelta(days=7)
-    statement=visible_shifts(db,actor).where(Shift.starts_at>=source_start,Shift.starts_at<source_end,Shift.status!="CANCELLED")
+    source_start = data.source_week_start
+    source_end = data.source_week_end or source_start + timedelta(days=7)
+    statement=visible_shifts(db,actor).where(Shift.starts_at>=source_start,Shift.starts_at<source_end,Shift.status != "CANCELLED",Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")))
     if data.user_id: statement=statement.where(Shift.user_id==data.user_id)
     return list(db.scalars(statement.order_by(Shift.starts_at)))
 
@@ -1092,20 +1099,116 @@ def duplicate_shift_week(data: ShiftDuplicateWeek, db: Session = Depends(get_db)
     if not ({"shift.create", "shift.manage"} & permissions):
         raise AuthorizationError("You do not have permission to duplicate shifts.")
     sources=copy_week_sources(db,actor,data);source_map={row.id:row for row in sources};preview=build_copy_week_preview(db,data,sources)
-    if data.preview_hash is not None and data.preview_hash!=preview.preview_hash:
+    if (data.overrides or data.preview_hash is not None) and data.preview_hash != preview.preview_hash:
         raise ConflictError("SCHEDULE_PREVIEW_CHANGED","The source or target schedule changed after preview. Review the copy again.")
-    blocked=[row for row in preview.items if row.status!="READY"]
+    blocked = [row for row in preview.items if row.status not in {"READY", "EXCLUDED"}]
     if blocked and not data.skip_conflicts:
         raise ConflictError("SHIFT_OVERLAP","One or more target-week assignments are unavailable.")
+    batch = None
+    if preview.ready:
+        target_starts = [item.starts_at for item in preview.items if item.status == "READY"]
+        batch = ScheduleGenerationBatch(
+            module="SHIFTS", source_type="WEEK_COPY",
+            date_from=min(target_starts).date(), date_to=max(target_starts).date(),
+            recurrence_json=json.dumps(data.model_dump(mode="json", exclude={"preview_hash"})),
+            assignment_mode=data.assignment_mode, required_positions=len(preview.items),
+            created_assignments=preview.ready, unassigned_positions=preview.unassigned,
+            skipped_count=len(preview.items) - preview.ready, conflict_count=preview.conflicts,
+            preview_hash=preview.preview_hash, status="APPLIED", created_by_user_id=actor.id,
+        )
+        db.add(batch)
+        db.flush()
     created=0
     for item in preview.items:
         if item.status!="READY" or item.assigned_user_id is None: continue
         source=source_map[item.source_shift_id];validate_shift_assignment(db,item.assigned_user_id,item.shift_type_id)
-        db.add(Shift(shift_type_id=item.shift_type_id,user_id=item.assigned_user_id,team=source.team,on_call_role=source.on_call_role,work_location=source.work_location,starts_at=item.starts_at,ends_at=item.ends_at,notes=source.notes,status="DRAFT",created_by_user_id=actor.id));created+=1
+        db.add(Shift(shift_type_id=item.shift_type_id,user_id=item.assigned_user_id,team=source.team,on_call_role=source.on_call_role,work_location=source.work_location,starts_at=item.starts_at,ends_at=item.ends_at,notes=source.notes,status="DRAFT",created_by_user_id=actor.id,generation_batch_id=batch.id if batch else None));created+=1
     skipped=len(preview.items)-created
-    db.add(AuditLog(actor_user_id=actor.id,entity_type="ShiftWeek",entity_id=data.target_week_starts[0].date().isoformat(),action="shift.week.duplicated",new_values_json=json.dumps({"created":created,"skipped":skipped,"source":data.source_week_start.isoformat(),"targets":[row.isoformat() for row in data.target_week_starts],"assignment_mode":data.assignment_mode,"preview_hash":preview.preview_hash})))
+    db.add(AuditLog(actor_user_id=actor.id,entity_type="ShiftWeek",entity_id=data.target_week_starts[0].date().isoformat(),action="shift.week.duplicated",new_values_json=json.dumps({"created":created,"skipped":skipped,"batch_id":batch.id if batch else None,"source":data.source_week_start.isoformat(),"targets":[row.isoformat() for row in data.target_week_starts],"assignment_mode":data.assignment_mode,"preview_hash":preview.preview_hash})))
     db.commit()
-    return ShiftDuplicateResult(created=created, skipped=skipped)
+    return ShiftDuplicateResult(created=created, skipped=skipped, batch_id=batch.id if batch else None)
+
+
+@router.get("/shifts/copy-batches", response_model=list[ShiftCopyBatchRead])
+def list_shift_copy_batches(
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=21, ge=1, le=101),
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("shift.delete")),
+) -> list[ShiftCopyBatchRead]:
+    visible = visible_shifts(db, actor).with_only_columns(Shift.id).subquery()
+    batch = ScheduleGenerationBatch
+    statement = (
+        select(
+            batch.id, batch.date_from, batch.date_to, batch.created_at,
+            func.count(Shift.id).label("shift_count"),
+            func.sum(case((Shift.status == "COMPLETED", 1), else_=0)).label("completed_count"),
+        )
+        .join(Shift, Shift.generation_batch_id == batch.id)
+        .outerjoin(visible, visible.c.id == Shift.id)
+        .where(batch.module == "SHIFTS", batch.source_type == "WEEK_COPY", batch.status == "APPLIED")
+        .group_by(batch.id, batch.date_from, batch.date_to, batch.created_at)
+        .having(func.count(visible.c.id) == func.count(Shift.id))
+        .order_by(batch.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    return [ShiftCopyBatchRead(**row) for row in db.execute(statement).mappings()]
+
+
+@router.post("/shifts/copy-batches/{batch_id}/delete", response_model=ShiftBulkDeleteResult)
+def delete_shift_copy_batch(
+    batch_id: int,
+    data: ShiftCopyBatchDelete,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("shift.delete")),
+) -> ShiftBulkDeleteResult:
+    lock = "WITH (UPDLOCK, HOLDLOCK)"
+    batch = db.scalar(
+        select(ScheduleGenerationBatch)
+        .where(
+            ScheduleGenerationBatch.id == batch_id,
+            ScheduleGenerationBatch.module == "SHIFTS",
+            ScheduleGenerationBatch.source_type == "WEEK_COPY",
+            ScheduleGenerationBatch.status == "APPLIED",
+        )
+        .with_hint(ScheduleGenerationBatch, lock, dialect_name="mssql")
+    )
+    if batch is None:
+        raise NotFoundError("The copied shift batch is unavailable.")
+
+    shifts = list(db.scalars(
+        select(Shift).where(Shift.generation_batch_id == batch_id)
+        .with_hint(Shift, lock, dialect_name="mssql")
+    ))
+    visible = visible_shifts(db, actor).where(Shift.generation_batch_id == batch_id).with_only_columns(Shift.id)
+    if {shift.id for shift in shifts} != set(db.scalars(visible)):
+        raise AuthorizationError("You do not have access to all shifts in this copy batch.")
+    if len(shifts) != data.expected_count or any(shift.status == "COMPLETED" for shift in shifts):
+        raise ConflictError(
+            "SHIFT_COPY_BATCH_CHANGED", "The batch changed or contains completed shifts. Review the batch again."
+        )
+    reason = data.reason.strip()
+    if len(reason) < 5:
+        raise ConflictError("SHIFT_COPY_DELETE_REASON", "Enter a deletion reason of at least five characters.")
+
+    db.add(AuditLog(
+        actor_user_id=actor.id, entity_type="ScheduleGenerationBatch", entity_id=str(batch.id),
+        action="shift.copy_batch.deleted", reason=reason,
+        old_values_json=json.dumps({
+            "shifts": [
+                {"id": shift.id, "user_id": shift.user_id, "status": shift.status,
+                 "starts_at": as_server_time(shift.starts_at).isoformat(),
+                 "ends_at": as_server_time(shift.ends_at).isoformat()}
+                for shift in shifts
+            ]
+        }),
+    ))
+    for shift in shifts:
+        db.delete(shift)
+    batch.status = "DELETED"
+    db.commit()
+    return ShiftBulkDeleteResult(deleted=len(shifts), protected=0)
 
 
 @router.post("/shifts/bulk-delete/preview", response_model=ShiftBulkDeletePreview)
@@ -1141,6 +1244,11 @@ def update_shift(shift_id: int, data: ShiftUpdate, db: Session = Depends(get_db)
         raise NotFoundError()
     ensure_shift_editable(db, actor, shift)
     changes = data.model_dump(exclude_unset=True, exclude={"change_reason"})
+    target_type = changes.get("shift_type_id", shift.shift_type_id)
+    if target_type != shift.shift_type_id:
+        leave_type = db.scalar(select(ShiftType.id).where(ShiftType.code == "LEAVE"))
+        if leave_type in {shift.shift_type_id, target_type} and "shift.schedule.adjust" not in shift_permissions(db, actor):
+            raise AuthorizationError("Changing a shift to or from leave requires the schedule adjustment permission.")
     old_values = {field: getattr(shift, field) for field in changes}
     for field, value in changes.items():
         setattr(shift, field, value)
@@ -1154,6 +1262,121 @@ def update_shift(shift_id: int, data: ShiftUpdate, db: Session = Depends(get_db)
         db.add(Notification(recipient_user_id=shift.user_id, notification_type="SHIFT_CHANGED", severity="INFO", title="Published shift updated", message=f"Your shift starting {shift.starts_at.isoformat()} was updated.", deep_link="/shifts", deduplication_key=f"shift-changed:{shift.id}:{shift.updated_at.isoformat()}"))
     db.commit(); db.refresh(shift)
     return shift
+
+
+def validate_adjusted_shift_availability(
+    db: Session, user_id: int, start: datetime, end: datetime, ignored_shifts: set[int]
+) -> None:
+    if start.astimezone(UTC) >= end.astimezone(UTC):
+        raise ConflictError("INVALID_SHIFT_RANGE", "Shift end must be after start.")
+    shift_conflict = db.scalar(
+        select(Shift.id).where(
+            Shift.user_id == user_id, Shift.id.not_in(ignored_shifts), Shift.status != "CANCELLED",
+            Shift.starts_at < end, Shift.ends_at > start,
+        ).with_hint(Shift, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql").limit(1)
+    )
+    if shift_conflict is not None:
+        raise ConflictError("SHIFT_OVERLAP", "The employee already has a shift or leave in that time.")
+    operation = db.scalar(
+        select(InternalOperation.id)
+        .join(InternalOperationAssignee, InternalOperationAssignee.operation_id == InternalOperation.id)
+        .where(
+            InternalOperationAssignee.user_id == user_id,
+            InternalOperation.status.not_in(("COMPLETED", "CANCELLED", "REJECTED")),
+            InternalOperation.starts_at < end, InternalOperation.ends_at > start,
+        ).limit(1)
+    )
+    visit = db.scalar(
+        select(ClientVisitAssignment.id).where(
+            ClientVisitAssignment.user_id == user_id, ClientVisitAssignment.status == "ASSIGNED",
+            ClientVisitAssignment.starts_at < end, ClientVisitAssignment.ends_at > start,
+        ).limit(1)
+    )
+    if operation is not None or visit is not None:
+        raise ConflictError("SHIFT_OTHER_ASSIGNMENT", "The employee has an overlapping operation or field visit.")
+
+
+@router.post("/shifts/{shift_id}/schedule-adjustment", response_model=list[ShiftRead])
+def adjust_shift_schedule(
+    shift_id: int,
+    data: ShiftScheduleAdjustment,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("shift.schedule.adjust")),
+) -> list[Shift]:
+    expected = {shift_id: data.expected_updated_at}
+    if data.other_shift_id is not None and data.other_updated_at is not None:
+        if data.other_shift_id == shift_id:
+            raise ConflictError("SHIFT_SWAP_SAME", "Choose a different shift.")
+        expected[data.other_shift_id] = data.other_updated_at
+    visible = visible_shifts(db, actor).with_only_columns(Shift.id).correlate(None)
+    rows = list(db.scalars(
+        select(Shift).where(Shift.id.in_(expected), Shift.id.in_(visible)).order_by(Shift.id)
+        .with_hint(Shift, "WITH (UPDLOCK, HOLDLOCK)", dialect_name="mssql")
+    ))
+    if len(rows) != len(expected):
+        raise NotFoundError("One or more selected shifts are unavailable.")
+    for row in rows:
+        if as_server_time(row.updated_at).astimezone(UTC) != as_server_time(expected[row.id]).astimezone(UTC):
+            raise ConflictError("SHIFT_ADJUSTMENT_STALE", "A shift changed. Refresh and select it again.")
+        if row.status not in {"DRAFT", "PUBLISHED", "APPROVED"}:
+            raise ConflictError("SHIFT_ADJUSTMENT_STATUS", "Only draft, published, or approved shifts can be adjusted.")
+
+    by_id = {row.id: row for row in rows}
+    shift = by_id[shift_id]
+    before = {row.id: ShiftRead.model_validate(row).model_dump(mode="json") for row in rows}
+    leave_type = db.scalar(select(ShiftType).where(ShiftType.code == "LEAVE"))
+    leave_id = leave_type.id if leave_type else None
+    if data.action == "LEAVE":
+        if leave_type is None or not leave_type.is_active:
+            raise ConflictError("SHIFT_LEAVE_UNAVAILABLE", "An active Leave shift type is required.")
+        shift.shift_type_id = leave_type.id
+        shift.on_call_role = None
+        shift.work_location = "OFFICE"
+    elif data.action == "SWAP":
+        assert data.other_shift_id is not None
+        other = by_id[data.other_shift_id]
+        if leave_id in {shift.shift_type_id, other.shift_type_id}:
+            raise ConflictError("SHIFT_SWAP_LEAVE", "Leave cannot be exchanged with a scheduled shift.")
+        if other.user_id == shift.user_id:
+            raise ConflictError("SHIFT_SWAP_SAME_EMPLOYEE", "Choose a shift assigned to someone else.")
+        for slot, employee in ((shift, other.user_id), (other, shift.user_id)):
+            validate_shift_assignment(db, employee, slot.shift_type_id)
+            validate_adjusted_shift_availability(
+                db, employee, as_server_time(slot.starts_at), as_server_time(slot.ends_at), set(expected)
+            )
+        shift.user_id, other.user_id = other.user_id, shift.user_id
+    else:
+        assert data.starts_at is not None and data.ends_at is not None
+        start, end = as_server_time(data.starts_at), as_server_time(data.ends_at)
+        target_type = data.shift_type_id or shift.shift_type_id
+        if target_type == leave_id:
+            raise ConflictError("SHIFT_MOVE_LEAVE", "Select a working shift type when moving this shift.")
+        employee_id = data.target_user_id or shift.user_id
+        if employee_id != shift.user_id and not ({"shift.assign_employee", "shift.manage"} & shift_permissions(db, actor)):
+            raise AuthorizationError("You do not have permission to assign employee shifts.")
+        validate_shift_assignment(db, employee_id, target_type)
+        validate_adjusted_shift_availability(db, employee_id, start, end, set(expected))
+        shift.user_id, shift.shift_type_id, shift.starts_at, shift.ends_at = employee_id, target_type, start, end
+
+    now = server_now()
+    for row in rows:
+        row.updated_at = now
+        db.add(AuditLog(
+            actor_user_id=actor.id, entity_type="Shift", entity_id=str(row.id),
+            action=f"shift.schedule.{data.action.lower()}", reason=data.reason,
+            old_values_json=json.dumps(before[row.id]),
+            new_values_json=ShiftRead.model_validate(row).model_dump_json(),
+        ))
+    affected_employees = {row.user_id for row in rows} | {state["user_id"] for state in before.values()}
+    for employee_id in affected_employees - {actor.id}:
+        db.add(Notification(
+            recipient_user_id=employee_id, notification_type="SHIFT_CHANGED", severity="INFO",
+            title="Shift schedule updated", message="Review the updated shift schedule in Shift Management.",
+            deep_link="/internal-operations?section=shifts",
+            deduplication_key=f"shift-adjustment:{shift.id}:{employee_id}:{now.isoformat()}",
+        ))
+    db.commit()
+    return rows
 
 
 @router.post("/shifts/{shift_id}/status", response_model=ShiftRead)

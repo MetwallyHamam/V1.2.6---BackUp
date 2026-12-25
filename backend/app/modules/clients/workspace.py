@@ -5,14 +5,14 @@ from calendar import monthrange
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Path, Response
+from fastapi import APIRouter, Depends, Path, Query, Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Integer, and_, case, cast, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.dependencies import require_permission
-from app.core.clock import server_now, server_today, server_timezone
+from app.core.clock import server_now, server_timezone, server_today
 from app.core.config import get_settings
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
@@ -89,9 +89,9 @@ def _bounds(period: Period, start: date | None, end: date | None) -> tuple[date,
     return date(today.year, month, 1), date(today.year, last_month, monthrange(today.year, last_month)[1])
 
 
-def _ticket_rows(db: Session, client_id: int, start: date, end: date, *, actor: User | None = None, allowed_ids: list[int] | None = None) -> tuple[list[dict], bool]:
+def _ticket_rows(db: Session, client_id: int, start: date, end: date, *, actor: User | None = None, allowed_ids: list[int] | None = None, record_offset: int = 0) -> tuple[list[dict[str, object]], int, int]:
     if allowed_ids == []:
-        return [], False
+        return [], 0, 0
     zone = server_timezone()
     after = datetime.combine(start, time.min, zone)
     before = datetime.combine(end + timedelta(days=1), time.min, zone)
@@ -134,7 +134,11 @@ def _ticket_rows(db: Session, client_id: int, start: date, end: date, *, actor: 
         joined = joined.where(Ticket.id.in_(visible_ticket_query(db, actor).with_only_columns(Ticket.id).order_by(None)))
     if allowed_ids is not None:
         joined = joined.where(Ticket.id.in_(allowed_ids))
-    rows = list(db.execute(joined.order_by(Ticket.updated_at.desc(), Ticket.id.desc()).limit(201)).mappings())
+    matched = joined.subquery()
+    total, finished_total = db.execute(
+        select(func.count(), cast(func.coalesce(func.sum(matched.c.finished), 0), Integer)).select_from(matched)
+    ).one()
+    rows = db.execute(joined.order_by(Ticket.updated_at.desc(), Ticket.id.desc()).offset(record_offset).limit(200)).mappings()
     return [
         {
             "id": row["id"], "number": row["ticket_number"], "title": row["subject"],
@@ -142,8 +146,8 @@ def _ticket_rows(db: Session, client_id: int, start: date, end: date, *, actor: 
             "status": row["change_status"] or row["status"],
             "finished": bool(row["finished"]), "finished_at": row["finished_at"],
         }
-        for row in rows[:200]
-    ], len(rows) > 200
+        for row in rows
+    ], total - finished_total, finished_total
 
 
 def _plan(db: Session, client_id: int, *, published: bool = False, agenda: bool = False) -> list[ClientWorkPlanItem]:
@@ -167,14 +171,15 @@ def _plan_row(item: ClientWorkPlanItem, *, internal: bool = False, linked_ids: s
     return data
 
 
-def _overview(db: Session, client: Client, period: Period, start: date | None, end: date | None, *, actor: User | None = None, allowed_ids: list[int] | None = None) -> dict:
+def _overview(db: Session, client: Client, period: Period, start: date | None, end: date | None, *, actor: User | None = None, allowed_ids: list[int] | None = None, record_offset: int = 0) -> dict[str, object]:
     start, end = _bounds(period, start, end)
-    rows, truncated = _ticket_rows(db, client.id, start, end, actor=actor, allowed_ids=allowed_ids)
+    rows, open_total, finished_total = _ticket_rows(db, client.id, start, end, actor=actor, allowed_ids=allowed_ids, record_offset=record_offset)
     return {
         "client_name": client.name, "date_from": start, "date_to": end, "generated_at": server_now(),
         "open": [row for row in rows if not row["finished"]],
         "finished": [row for row in rows if row["finished"]],
-        "truncated": truncated,
+        "open_total": open_total, "finished_total": finished_total,
+        "truncated": open_total + finished_total > len(rows),
         "agenda": [_plan_row(item) for item in _plan(db, client.id, published=True, agenda=True)],
     }
 
@@ -182,11 +187,12 @@ def _overview(db: Session, client: Client, period: Period, start: date | None, e
 @router.get("/clients/{client_id}/workspace")
 def get_workspace(
     client_id: int, period: Period = "MONTH", date_from: date | None = None, date_to: date | None = None,
+    record_offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db), actor: User = Depends(require_permission("client.view")),
 ) -> dict:
     client = workspace_client(db, actor, client_id)
     return {
-        **_overview(db, client, period, date_from, date_to, actor=actor),
+        **_overview(db, client, period, date_from, date_to, actor=actor, record_offset=record_offset),
         "work_plan": [_plan_row(item, internal=True) for item in _plan(db, client_id)],
     }
 

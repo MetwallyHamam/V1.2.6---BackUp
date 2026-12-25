@@ -13,6 +13,46 @@ from app.modules.tickets.models import Ticket, TicketStatus, TicketType
 from app.tests.test_client_portal import create_portal_user
 
 
+def test_workspace_totals_are_independent_of_the_record_page(
+    client: TestClient, admin_headers: dict[str, str], database: Session,
+) -> None:
+    active = database.scalar(select(ClientStatus.id).where(ClientStatus.code == "ACTIVE"))
+    actor = database.scalar(select(User.id).where(User.username == "admin"))
+    ticket_type = database.scalar(select(TicketType.id).where(TicketType.code == "INCIDENT"))
+    new_status = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "NEW"))
+    resolved_status = database.scalar(select(TicketStatus.id).where(TicketStatus.code == "RESOLVED"))
+    assert active and actor and ticket_type and new_status and resolved_status
+    customer = Client(code="PAGED-WORKSPACE", name="Paged workspace", status_id=active)
+    database.add(customer)
+    database.flush()
+    now = server_now()
+    database.add_all([
+        Ticket(
+            ticket_number=f"WORKSPACE-{index}",
+            ticket_type_id=ticket_type,
+            client_id=customer.id,
+            created_by_user_id=actor,
+            status_id=new_status if index < 202 else resolved_status,
+            impact="MEDIUM", urgency="MEDIUM", priority="P3",
+            subject=f"Workspace record {index}", description="Workspace test records.",
+            created_at=now, updated_at=now, resolved_at=None if index < 202 else now,
+        )
+        for index in range(205)
+    ])
+    database.commit()
+    path = f"/api/v1/clients/{customer.id}/workspace"
+    seen: set[int] = set()
+    for offset, expected_size in ((0, 200), (200, 5)):
+        response = client.get(path, headers=admin_headers, params={"record_offset": offset})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert (data["open_total"], data["finished_total"]) == (202, 3)
+        ids = {row["id"] for row in data["open"] + data["finished"]}
+        assert len(ids) == expected_size
+        assert seen.isdisjoint(ids)
+        seen.update(ids)
+
+
 def test_workspace_meeting_conversion_and_live_sharing(
     client: TestClient, admin_headers: dict[str, str], database: Session,
 ) -> None:

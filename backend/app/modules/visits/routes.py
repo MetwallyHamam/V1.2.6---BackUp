@@ -1830,6 +1830,7 @@ def planner_workload(
                 Shift.starts_at < starts_before,
                 Shift.ends_at > ends_after,
                 Shift.status != "CANCELLED",
+                Shift.shift_type_id.not_in(select(ShiftType.id).where(ShiftType.code == "LEAVE")),
             )
         )
     )

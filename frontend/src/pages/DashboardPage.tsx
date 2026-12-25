@@ -1,3 +1,4 @@
+import { BugsOverview } from "../components/BugsOverview";
 import { ServiceManagementWidget } from "../components/ServiceManagementCards";
 import {
   Approval,
@@ -1042,6 +1043,7 @@ export function DashboardPage({
         minHeight: "calc(100vh - 64px)",
       }}
     >
+      <BugsOverview clientId={Number(dashboardFilters.client_id) || undefined} />
       <Paper
         elevation={0}
         sx={{

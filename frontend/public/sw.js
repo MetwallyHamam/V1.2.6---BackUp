@@ -42,8 +42,10 @@ self.addEventListener("fetch", event => {
   if (request.mode === "navigate") {
     if (!url.pathname.startsWith(ASSISTANT)) return;
     event.respondWith(fetch(request).then(response => {
-      const copy = response.clone();
-      void caches.open(CACHE).then(cache => cache.put(request, copy));
+      if (response.ok && response.headers.get("Content-Type")?.toLowerCase().includes("text/html")) {
+        const copy = response.clone();
+        void caches.open(CACHE).then(cache => cache.put(request, copy)).catch(() => undefined);
+      }
       return response;
     }).catch(() => caches.open(CACHE).then(async cache => (await cache.match(request)) || cache.match(ASSISTANT)).then(response => response || Response.error())));
     return;

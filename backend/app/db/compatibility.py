@@ -5,8 +5,12 @@ from dataclasses import dataclass
 from sqlalchemy import Engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
 
-EXPECTED_DATABASE_REVISION = "0331_client_workspace"
+EXPECTED_DATABASE_REVISION = "0337_major_escalation_task"
 REQUIRED_COLUMNS = {
+    "portal_bug_reports": {"ticket_id", "status", "expected", "reviewer_id"},
+    "bugs": {"client_id", "branch_id", "product_id", "product_module_id", "status", "public_summary", "version"},
+    "bug_tickets": {"bug_id", "ticket_id"},
+    "bug_events": {"bug_id", "actor_id", "status"},
     "client_work_plan_items": {"id", "client_id", "published", "agenda", "linked_ticket_id", "version"},
     "client_meeting_agenda_items": {"meeting_id", "item_id"},
     "client_overview_shares": {"client_id", "token_hash", "snapshot_json", "expires_at", "revoked_at"},
@@ -142,6 +146,7 @@ REQUIRED_COLUMNS = {
     },
     "problem_ticket_links": {"problem_id", "ticket_id", "link_type", "linked_by_user_id"},
     "major_incidents": {
+        "escalation_task_id",
         "major_incident_number",
         "primary_ticket_id",
         "severity",
@@ -565,6 +570,7 @@ REQUIRED_COLUMNS = {
     },
     "user_reporting_lines": {"user_id", "manager_user_id", "effective_from", "effective_until"},
     "contracts": {
+        "allow_after_hours_tickets",
         "is_shared_default",
         "has_sla",
         "contract_type_id",

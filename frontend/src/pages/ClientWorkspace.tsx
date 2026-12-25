@@ -4,6 +4,7 @@ import {
 } from "@mui/material";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
@@ -40,6 +41,8 @@ type Overview = {
   finished: RecordRow[];
   agenda: PlanItem[];
   truncated: boolean;
+  open_total?: number;
+  finished_total?: number;
 };
 type Workspace = Overview & { work_plan: PlanItem[] };
 type Share = {
@@ -80,6 +83,7 @@ function showDate(value?: string | null) {
 }
 
 function Records({ title, rows }: { title: string; rows: RecordRow[] }) {
+  const { t } = useTranslation();
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, borderRadius: 3, minWidth: 0 }}>
       <Typography variant="h6" fontWeight={800} mb={1}>{title}</Typography>
@@ -87,7 +91,7 @@ function Records({ title, rows }: { title: string; rows: RecordRow[] }) {
         <Stack key={row.id} direction="row" justifyContent="space-between" gap={1} py={1.25}
           sx={{ borderBottom: 1, borderColor: "divider", "&:last-child": { borderBottom: 0 } }}>
           <Box sx={{ minWidth: 0 }}>
-            <Typography variant="caption" color="text.secondary">{row.kind === "CR" ? "Change request" : "Ticket"} · {row.number}</Typography>
+            <Typography variant="caption" color="text.secondary">{t(row.kind === "CR" ? "clientWorkspace.changeRequest" : "clientWorkspace.ticket")} · {row.number}</Typography>
             <Typography fontWeight={650}>{row.title}</Typography>
           </Box>
           <Stack alignItems="flex-end" gap={0.5}>
@@ -95,15 +99,16 @@ function Records({ title, rows }: { title: string; rows: RecordRow[] }) {
             {row.finished_at && <Typography variant="caption" color="text.secondary">{showDate(row.finished_at)}</Typography>}
           </Stack>
         </Stack>
-      )) : <Typography color="text.secondary">No items for this view.</Typography>}
+      )) : <Typography color="text.secondary">{t("clientWorkspace.emptyRecords")}</Typography>}
     </Paper>
   );
 }
 
 function Agenda({ items, portal = false }: { items: PlanItem[]; portal?: boolean }) {
+  const { t } = useTranslation();
   return (
     <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, borderRadius: 3 }}>
-      <Typography variant="h6" fontWeight={800} mb={1}>{portal ? "Work Plan" : "Meeting agenda"}</Typography>
+      <Typography variant="h6" fontWeight={800} mb={1}>{t(portal ? "clientWorkspace.workPlan" : "clientWorkspace.agenda")}</Typography>
       {items.length ? items.map((item) => (
         <Stack key={item.id} gap={0.75} py={1.5} sx={{ borderBottom: 1, borderColor: "divider", "&:last-child": { borderBottom: 0 } }}>
           <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
@@ -116,23 +121,24 @@ function Agenda({ items, portal = false }: { items: PlanItem[]; portal?: boolean
             </Typography>
           )}
           {item.details && <Typography variant="body2" sx={{ whiteSpace: "pre-wrap" }}>{item.details}</Typography>}
-          {item.next_step && <Typography variant="body2"><b>Next step</b> · {item.next_step}</Typography>}
-          {portal && item.linked_ticket_id && <Link to={"/portal/tickets/" + item.linked_ticket_id}>Open linked record</Link>}
+          {item.next_step && <Typography variant="body2"><b>{t("clientWorkspace.nextStep")}</b> · {item.next_step}</Typography>}
+          {portal && item.linked_ticket_id && <Link to={"/portal/tickets/" + item.linked_ticket_id}>{t("clientWorkspace.linkedRecord")}</Link>}
         </Stack>
-      )) : <Typography color="text.secondary">No published topics yet.</Typography>}
+      )) : <Typography color="text.secondary">{t("clientWorkspace.noAgenda")}</Typography>}
     </Paper>
   );
 }
 
 function OverviewContent({ data }: { data: Overview }) {
+  const { t } = useTranslation();
   return (
     <Stack gap={2}>
-      {data.truncated && <Alert severity="info">Showing the latest 200 matching records. Narrow the period to review other results.</Alert>}
+      {data.truncated && <Alert severity="info">{data.open_total == null ? t("clientWorkspace.legacyLimit") : t("clientWorkspace.partialList", { count: data.open.length + data.finished.length })}</Alert>}
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "repeat(3, 1fr)" }, gap: 1.5 }}>
         {[
-          ["Open points", data.open.length],
-          ["Finished in period", data.finished.length],
-          ["Agenda topics", data.agenda.length],
+          [t(data.truncated && data.open_total == null ? "clientWorkspace.openShown" : "clientWorkspace.openTotal"), data.open_total ?? data.open.length],
+          [t(data.truncated && data.finished_total == null ? "clientWorkspace.finishedShown" : "clientWorkspace.finishedTotal"), data.finished_total ?? data.finished.length],
+          [t("clientWorkspace.agendaTopics"), data.agenda.length],
         ].map(([label, count]) => (
           <Paper key={label} variant="outlined" sx={{ p: 2.5, borderRadius: 3 }}>
             <Typography variant="body2" color="text.secondary">{label}</Typography>
@@ -141,8 +147,8 @@ function OverviewContent({ data }: { data: Overview }) {
         ))}
       </Box>
       <Box sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" }, gap: 2 }}>
-        <Records title="Open tickets and change requests" rows={data.open} />
-        <Records title="What we finished" rows={data.finished} />
+        <Records title={t("clientWorkspace.openRecords")} rows={data.open} />
+        <Records title={t("clientWorkspace.finishedRecords")} rows={data.finished} />
       </Box>
       <Agenda items={data.agenda} />
     </Stack>
@@ -150,15 +156,17 @@ function OverviewContent({ data }: { data: Overview }) {
 }
 
 export function PortalClientWorkPlan({ clientId }: { clientId: number }) {
+  const { t } = useTranslation();
   const query = useQuery({
     queryKey: ["portal-client-work-plan", clientId],
     queryFn: async () => (await api.get<PlanItem[]>("/portal/client-work-plan", { params: { client_id: clientId } })).data,
   });
-  if (query.isError) return <Alert severity="error">The Work Plan could not be loaded.</Alert>;
+  if (query.isError) return <Alert severity="error">{t("clientWorkspace.openWorkPlanFailed")}</Alert>;
   return query.data ? <Agenda items={query.data} portal /> : null;
 }
 
 export function PublicClientOverviewPage() {
+  const { t } = useTranslation();
   const { token } = useParams();
   const query = useQuery({
     queryKey: ["public-client-overview", token],
@@ -171,8 +179,8 @@ export function PublicClientOverviewPage() {
       <meta name="referrer" content="no-referrer" />
       <meta name="robots" content="noindex, nofollow" />
       <Stack sx={{ maxWidth: 1240, mx: "auto" }} gap={2.5}>
-        {query.isPending && <Typography>Loading client overview…</Typography>}
-        {query.isError && <Alert severity="warning">This overview link is invalid, expired, or revoked.</Alert>}
+        {query.isPending && <Typography>{t("clientWorkspace.loadingOverview")}</Typography>}
+        {query.isError && <Alert severity="warning">{t("clientWorkspace.invalidShare")}</Alert>}
         {data && !query.isError && (
           <>
             <Paper sx={{ p: { xs: 3, md: 5 }, borderRadius: 4, color: "white", bgcolor: "#13334b",
@@ -216,7 +224,10 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
   const [period, setPeriod] = useState<Period>("MONTH");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [selected, setSelected] = useState<number[]>([]);
+  const { t } = useTranslation();
+  const recordPageSize = 200;
+  const [recordPage, setRecordPage] = useState(0);
+  const [selected, setSelected] = useState<Array<RecordRow & { finished: boolean }>>([]);
   const [editor, setEditor] = useState<PlanItem | PlanInput | null>(null);
   const [shareUrl, setShareUrl] = useState("");
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -237,10 +248,11 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
   const path = "/clients/" + clientId + "/workspace";
   const params = { period, date_from: period === "CUSTOM" ? from : undefined, date_to: period === "CUSTOM" ? to : undefined };
   const requestPeriod = tab === "plan" && !validPeriod ? { period: "MONTH" } : params;
+  const recordOffset = tab === "sharing" && recordPage > 0 ? recordPage * recordPageSize : undefined;
   const query = useQuery({
-    queryKey: ["client-workspace", clientId, requestPeriod],
+    queryKey: ["client-workspace", clientId, requestPeriod, recordOffset],
     enabled: loadsWorkspace,
-    queryFn: async () => (await api.get<Workspace>(path, { params: requestPeriod })).data,
+    queryFn: async () => (await api.get<Workspace>(path, { params: { ...requestPeriod, ...(recordOffset ? { record_offset: recordOffset } : {}) } })).data,
   });
   const shares = useQuery({
     queryKey: ["client-workspace-shares", clientId],
@@ -269,7 +281,7 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
   });
   const publish = useMutation({
     mutationFn: async (snapshot: boolean) => (await api.post<{ url: string }>(path + "/shares", {
-      ...params, label: shareLabel, expires_in_days: expiry, ticket_ids: selected, snapshot,
+      ...params, label: shareLabel, expires_in_days: expiry, ticket_ids: selected.map((row) => row.id), snapshot,
     })).data,
     onSuccess: ({ url }) => { setShareUrl(url); void shares.refetch(); },
     onError: failed,
@@ -300,12 +312,16 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
     if (editor?.title.trim()) { setError(""); save.mutate(editor); }
   };
   const data = query.data;
-  const records = [...(data?.open ?? []), ...(data?.finished ?? [])];
+  const records = [
+    ...(data?.open ?? []).map((row) => ({ ...row, finished: false })),
+    ...(data?.finished ?? []).map((row) => ({ ...row, finished: true })),
+  ];
+  const recordPages = Math.max(1, Math.ceil(((data?.open_total ?? 0) + (data?.finished_total ?? 0)) / recordPageSize));
 
   return (
     <Paper id="client-workspace" variant="outlined" sx={{ p: { xs: 2, md: 3 }, borderRadius: 3, scrollMarginTop: 80 }}>
       <Stack gap={2}>
-        <Typography component="h2" variant="h5" fontWeight={850}>Client Workspace</Typography>
+        <Typography component="h2" variant="h5" fontWeight={850}>{t("clientWorkspace.title")}</Typography>
         <Tabs aria-label="Client Workspace" value={tab} onChange={(_, next: WorkspaceTab) => selectTab(next)}
           variant="scrollable" scrollButtons="auto" allowScrollButtonsMobile
           sx={{ borderBottom: 1, borderColor: "divider", "& .MuiTab-root": { textTransform: "none" } }}>
@@ -318,9 +334,9 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
           {tab === "overview" && (
             <Stack gap={3}>
               <Stack component="nav" aria-label="Overview sections" direction="row" gap={1} flexWrap="wrap">
-                <Button href="#client-lifecycle">Lifecycle</Button>
-                <Button href="#client-activity">Activity &amp; SLA</Button>
-                <Button href="#client-working-hours">Working Hours</Button>
+                <Button href="#client-lifecycle">{t("clientWorkspace.lifecycle")}</Button>
+                <Button href="#client-activity">{t("clientWorkspace.activity")}</Button>
+                <Button href="#client-working-hours">{t("clientWorkspace.hours")}</Button>
               </Stack>
               {reportingFilters}
               <Box component="section" id="client-lifecycle" aria-label="Service Delivery Lifecycle" sx={{ scrollMarginTop: 80 }}>
@@ -337,15 +353,15 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
           {showsPeriod && (
             <Stack direction={{ xs: "column", sm: "row" }} gap={1.5}>
               <TextField select label="Period" size="small" value={period} sx={{ minWidth: 165 }}
-                onChange={(event) => { setPeriod(event.target.value as Period); setSelected([]); setShareUrl(""); }}>
+                onChange={(event) => { setPeriod(event.target.value as Period); setRecordPage(0); setSelected([]); setShareUrl(""); }}>
                 {Object.entries(periods).map(([key, label]) => <MenuItem key={key} value={key}>{label}</MenuItem>)}
               </TextField>
               {period === "CUSTOM" && (
                 <>
                   <TextField label="From" size="small" type="date" value={from} slotProps={{ inputLabel: { shrink: true } }}
-                    onChange={(event) => { setFrom(event.target.value); setSelected([]); setShareUrl(""); }} />
+                    onChange={(event) => { setFrom(event.target.value); setRecordPage(0); setSelected([]); setShareUrl(""); }} />
                   <TextField label="To" size="small" type="date" value={to} slotProps={{ inputLabel: { shrink: true } }}
-                    onChange={(event) => { setTo(event.target.value); setSelected([]); setShareUrl(""); }} />
+                    onChange={(event) => { setTo(event.target.value); setRecordPage(0); setSelected([]); setShareUrl(""); }} />
                 </>
               )}
               {data && <Typography variant="body2" color="text.secondary" sx={{ alignSelf: { sm: "center" } }}>
@@ -356,12 +372,12 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
           {error && !editor && !archive && <Alert severity="error" onClose={() => setError("")}>{error}</Alert>}
           {loadsWorkspace && query.isError && <Alert severity="error">{apiErrorMessage(query.error)}</Alert>}
           {tab === "sharing" && shares.isError && <Alert severity="error">{apiErrorMessage(shares.error)}</Alert>}
-          {showsPeriod && !validPeriod && <Alert severity="info">Choose a start date and an end date.</Alert>}
-          {loadsWorkspace && query.isPending && <Typography>Loading workspace…</Typography>}
+          {showsPeriod && !validPeriod && <Alert severity="info">{t("clientWorkspace.pickDates")}</Alert>}
+          {loadsWorkspace && query.isPending && <Typography>{t("clientWorkspace.loadingWorkspace")}</Typography>}
           {tab === "plan" && (
             <Stack gap={1.5}>
               <Stack direction="row" justifyContent="space-between" gap={1} alignItems="center">
-                <Typography color="text.secondary">Planning items and meeting topics carry no SLA or work hours.</Typography>
+                <Typography color="text.secondary">{t("clientWorkspace.noSla")}</Typography>
                 <Stack direction="row" gap={1} flexWrap="wrap">
                   {hasPermission("internal_operation.create") && hasPermission("internal_operation.view") && (
                     <Button component={Link} to={"/internal-operations?create=operation&type=MEETING&client_id=" + clientId}>
@@ -390,9 +406,9 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
                           {[item.section, item.owner, item.target_date && showDate(item.target_date)].filter(Boolean).join(" · ")}
                         </Typography>
                         {item.details && <Typography sx={{ whiteSpace: "pre-wrap" }}>{item.details}</Typography>}
-                        {item.next_step && <Typography variant="body2"><b>Next step</b> · {item.next_step}</Typography>}
+                        {item.next_step && <Typography variant="body2"><b>{t("clientWorkspace.nextStep")}</b> · {item.next_step}</Typography>}
                         <Stack direction="row" flexWrap="wrap" gap={1}>
-                          {item.linked_ticket_id && <Button component={Link} to={"/tickets/" + item.linked_ticket_id}>Open linked record</Button>}
+                          {item.linked_ticket_id && <Button component={Link} to={"/tickets/" + item.linked_ticket_id}>{t("clientWorkspace.linkedRecord")}</Button>}
                           {canManage && (
                             <>
                               <Button onClick={() => { setError(""); setEditor(item); }}>Edit</Button>
@@ -419,8 +435,8 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
           )}
           {tab === "sharing" && canManage && data && (
             <Stack gap={2}>
-              <Typography component="h3" variant="h6">Create a client report</Typography>
-              <Alert severity="info">Only checked records and published meeting topics appear on the link. Live links refresh their statuses. Published reports keep the details as they were when published.</Alert>
+              <Typography component="h3" variant="h6">{t("clientWorkspace.createReport")}</Typography>
+              <Alert severity="info">{t("clientWorkspace.sharePolicy")}</Alert>
               <Stack direction={{ xs: "column", sm: "row" }} gap={1.5}>
                 <TextField fullWidth size="small" label="Page title" value={shareLabel} inputProps={{ maxLength: 150 }}
                   onChange={(event) => setShareLabel(event.target.value)} />
@@ -428,38 +444,50 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
                   onChange={(event) => setExpiry(Number(event.target.value))} />
               </Stack>
               <Stack gap={1}>
-                <Typography component="h4" variant="subtitle1" fontWeight={750}>Records to include</Typography>
+                <Typography component="h4" variant="subtitle1" fontWeight={750}>{t("clientWorkspace.recordsToInclude")}</Typography>
                 <Box sx={{ maxHeight: 280, overflow: "auto", border: 1, borderColor: "divider", borderRadius: 2, px: 2 }}>
-                  {records.map((row) => (
-                    <Box key={row.id} sx={{ borderBottom: 1, borderColor: "divider", "&:last-child": { border: 0 } }}>
-                      <FormControlLabel
-                        control={<Checkbox checked={selected.includes(row.id)} onChange={(_, checked) => setSelected(
-                          (current) => checked ? [...current, row.id] : current.filter((id) => id !== row.id),
-                        )} />}
-                        label={row.number + " · " + row.title}
-                      />
-                    </Box>
-                  ))}
-                  {records.length === 0 && <Typography py={1}>No records to include for this period.</Typography>}
+                  {records.map((row) => {
+                    const checked = selected.some(({ id }) => row.id === id);
+                    return (
+                      <Box key={row.id} sx={{ borderBottom: 1, borderColor: "divider", "&:last-child": { border: 0 } }}>
+                        <FormControlLabel
+                          control={<Checkbox checked={checked} disabled={!checked && selected.length >= 200} onChange={(_, include) => setSelected(
+                            (current) => include ? [...current, row] : current.filter(({ id }) => id !== row.id),
+                          )} />}
+                          label={row.number + " · " + row.title}
+                        />
+                      </Box>
+                    );
+                  })}
+                  {records.length === 0 && <Typography py={1}>{t("clientWorkspace.emptyPeriod")}</Typography>}
                 </Box>
-                <Typography variant="body2" color="text.secondary">{selected.length} selected records and {data.agenda.length} published agenda topics</Typography>
+                {(recordPages > 1 || recordPage > 0) && (
+                  <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
+                    <Button disabled={recordPage === 0} onClick={() => setRecordPage((page) => page - 1)}>{t("clientWorkspace.previousRecords")}</Button>
+                    <Typography variant="body2">{t("clientWorkspace.recordPage", { page: recordPage + 1, total: recordPages })}</Typography>
+                    <Button disabled={recordPage + 1 >= recordPages} onClick={() => setRecordPage((page) => page + 1)}>{t("clientWorkspace.nextRecords")}</Button>
+                  </Stack>
+                )}
+                <Typography variant="body2" color="text.secondary">{t("clientWorkspace.includeSummary", { records: selected.length, agenda: data.agenda.length })}</Typography>
               </Stack>
               <Stack direction={{ xs: "column", sm: "row" }} gap={1}>
-                <Button onClick={() => setPreviewOpen(true)}>Preview client page</Button>
+                <Button onClick={() => setPreviewOpen(true)}>{t("clientWorkspace.preview")}</Button>
                 <Button variant="contained" disabled={!shareLabel.trim() || expiry < 1 || expiry > 90 || publish.isPending}
-                  onClick={() => { setError(""); publish.mutate(false); }}>Create live URL</Button>
+                  onClick={() => { setError(""); publish.mutate(false); }}>{t("clientWorkspace.createLive")}</Button>
                 <Button variant="outlined" disabled={!shareLabel.trim() || expiry < 1 || expiry > 90 || publish.isPending}
-                  onClick={() => { setError(""); publish.mutate(true); }}>Publish report snapshot</Button>
+                  onClick={() => { setError(""); publish.mutate(true); }}>{t("clientWorkspace.publishSnapshot")}</Button>
               </Stack>
               <Dialog open={previewOpen} onClose={() => setPreviewOpen(false)} fullWidth maxWidth="lg"
                 aria-labelledby="client-workspace-preview-title">
-                <DialogTitle id="client-workspace-preview-title">Preview client page</DialogTitle>
+                <DialogTitle id="client-workspace-preview-title">{t("clientWorkspace.preview")}</DialogTitle>
                 <DialogContent dividers>
                   <OverviewContent data={{
                     ...data,
                     truncated: false,
-                    open: data.open.filter((row) => selected.includes(row.id)),
-                    finished: data.finished.filter((row) => selected.includes(row.id)),
+                    open_total: undefined,
+                    finished_total: undefined,
+                    open: selected.filter((row) => !row.finished),
+                    finished: selected.filter((row) => row.finished),
                   }} />
                 </DialogContent>
                 <DialogActions><Button onClick={() => setPreviewOpen(false)}>Close</Button></DialogActions>
@@ -467,9 +495,9 @@ export function ClientWorkspace({ clientId, lifecycle, activity, workingHours, r
               {shareUrl && <TextField label="Share URL" fullWidth value={shareUrl} InputProps={{ readOnly: true,
                 endAdornment: <Button onClick={() => void navigator.clipboard.writeText(shareUrl).catch(failed)}>Copy</Button>,
               }} />}
-              <Typography component="h3" variant="h6">Sharing history</Typography>
-              {shares.isPending && <Typography color="text.secondary">Loading sharing history…</Typography>}
-              {shares.data?.length === 0 && <Typography color="text.secondary">No links or reports have been shared yet.</Typography>}
+              <Typography component="h3" variant="h6">{t("clientWorkspace.history")}</Typography>
+              {shares.isPending && <Typography color="text.secondary">{t("clientWorkspace.loadingHistory")}</Typography>}
+              {shares.data?.length === 0 && <Typography color="text.secondary">{t("clientWorkspace.emptyHistory")}</Typography>}
               {(shares.data ?? []).map((share) => (
                 <Stack key={share.id} direction="row" gap={1} alignItems="center" justifyContent="space-between">
                   <Typography>{share.label} · {share.snapshot ? "Published report" : "Live overview"} · {share.revoked_at ? "Revoked" : "Expires " + showDate(share.expires_at)}</Typography>

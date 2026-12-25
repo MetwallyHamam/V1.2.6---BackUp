@@ -1,4 +1,4 @@
-import { ticketPendingResponsibility } from "../utils/ticketActionAvailability";
+import { canEditTicketResolution, ticketPendingResponsibility } from "../utils/ticketActionAvailability";
 import { describe, expect, it } from "vitest";
 
 import { showsResolutionWorkspace } from "../pages/TicketDetailPage";
@@ -18,6 +18,19 @@ it.each([
 });
 
 describe("ticket resolution workspace visibility", () => {
+  it("allows editing saved resolutions only for eligible assigned tickets", () => {
+    const ticket = { assigned_user_id: 42 };
+    const hasPermission = (permission: string) => permission === "ticket.resolution.edit";
+    for (const status of ["RESOLVED", "CLIENT_CONFIRMATION", "CLOSED"]) {
+      expect(canEditTicketResolution(ticket, status, 42, hasPermission)).toBe(true);
+    }
+    expect(canEditTicketResolution(ticket, "IN_PROGRESS", 42, hasPermission)).toBe(false);
+    expect(canEditTicketResolution(ticket, "CLOSED", 43, hasPermission)).toBe(false);
+    expect(canEditTicketResolution(ticket, "CLOSED", 42, () => false)).toBe(false);
+    expect(canEditTicketResolution({ ...ticket, archived_at: "2026-12-22" }, "CLOSED", 42, hasPermission)).toBe(false);
+    expect(canEditTicketResolution({ ...ticket, entitlement_status: "PENDING_APPROVAL" }, "RESOLVED", 42, hasPermission)).toBe(false);
+  });
+
   it("always shows the complete workspace for an explicit close", () => {
     expect(showsResolutionWorkspace("CLOSED", true)).toBe(true);
     expect(showsResolutionWorkspace("CLOSED", false)).toBe(true);

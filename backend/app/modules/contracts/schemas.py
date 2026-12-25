@@ -29,6 +29,7 @@ class ContractCreate(BaseModel):
     applies_to_all_clients: bool = False
     is_active: bool = True
     has_sla: bool | None = None
+    allow_after_hours_tickets: bool = True
     ticket_catalog_visibility: str = Field(default="CONTRACT_ONLY", pattern="^(CONTRACT_ONLY|ALL_WITH_COVERAGE_STATUS)$")
     require_product_on_ticket: bool = True
     require_module_on_ticket: bool = False
@@ -68,6 +69,7 @@ class ContractRead(BaseModel):
     calendar_id: int
     sla_policy_id: int | None
     has_sla: bool
+    allow_after_hours_tickets: bool
     ticket_catalog_visibility: str
     require_product_on_ticket: bool
     require_module_on_ticket: bool
@@ -98,6 +100,7 @@ class ContractUpdate(BaseModel):
     calendar_id: int | None = None
     sla_policy_id: int | None = None
     has_sla: bool | None = None
+    allow_after_hours_tickets: bool = True
     ticket_catalog_visibility: str | None = Field(default=None, pattern="^(CONTRACT_ONLY|ALL_WITH_COVERAGE_STATUS)$")
     require_product_on_ticket: bool | None = None
     require_module_on_ticket: bool | None = None

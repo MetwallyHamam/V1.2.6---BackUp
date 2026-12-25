@@ -1,6 +1,8 @@
 import io
 import json
 from datetime import date, datetime, time, timedelta
+from typing import Literal
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -10,11 +12,12 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import Select, func, or_, select, true
 from sqlalchemy.orm import Session
 
-from app.api.dependencies import current_user, require_permission
+from app.api.dependencies import current_employee, current_user, require_permission
 from app.core.clock import server_now, server_timezone
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
+from app.core.exceptions import AppError, AuthorizationError, ConflictError, NotFoundError
 from app.db.session import get_db
+from app.modules.bugs.service import require_verified_blockers
 from app.modules.clients.models import (
     Branch,
     Client,
@@ -81,14 +84,20 @@ from app.modules.ticket_flags.help import (
 from app.modules.tickets.models import (
     RootCause,
     Ticket,
+    TicketComment,
+    TicketTask,
     TicketStatus,
     TicketStatusHistory,
     TicketType,
 )
-from app.modules.tickets.schemas import TicketEscalation
+from app.modules.tickets.schemas import TicketCreate, TicketEscalation, TicketTransition
+from app.modules.tickets.satisfaction import enqueue_satisfaction_invitation
 from app.modules.tickets.service import (
     CHANGE_DEVELOPMENT_SOURCE,
     complete_sla_clocks,
+    create_ticket,
+    record_first_response,
+    transition_ticket,
     visible_ticket_query,
 )
 from app.modules.tickets.work_sessions import lock_ticket_work, submit_ticket_work
@@ -262,6 +271,7 @@ class Transition(BaseModel):
     reason: str | None = Field(default=None, max_length=2000)
     root_cause_summary: str | None = Field(default=None, max_length=20000)
     permanent_fix_summary: str | None = Field(default=None, max_length=20000)
+    affected_resolution_summary: str | None = Field(default=None, min_length=5, max_length=10000)
 
 
 class VersionedLink(BaseModel):
@@ -352,7 +362,23 @@ class MajorIncidentScopes(BaseModel):
     version: int = Field(ge=1)
 
 
+class MajorIncidentEscalationCreate(BaseModel):
+    engineer_id: int = Field(gt=0)
+    level: Literal["SENIOR_ENGINEER", "TEAM_LEADER"]
+    reason: str = Field(min_length=5, max_length=1000, pattern=r"\S")
+
+
+class MajorIncidentPrimaryCreate(BaseModel):
+    subject: str = Field(min_length=5, max_length=300, pattern=r"\S")
+    request_id: UUID
+    assigned_user_id: int | None = Field(default=None, gt=0)
+    follower_user_ids: list[int] = Field(default_factory=list, max_length=500)
+    escalation: MajorIncidentEscalationCreate | None = None
+
+
 class MajorIncidentCreate(BaseModel):
+    related_ticket_ids: list[int] = Field(default_factory=list, max_length=999)
+    new_primary: MajorIncidentPrimaryCreate | None = None
     severity: str = Field(pattern="^(SEV1|SEV2|SEV3|SEV4)$")
     incident_commander_user_id: int
     technical_owner_user_id: int | None = None
@@ -364,8 +390,28 @@ class MajorIncidentCreate(BaseModel):
     next_update_at: datetime | None = None
 
 
+class MajorIncidentDraftSelection(BaseModel):
+    ticket_ids: list[int] = Field(min_length=1, max_length=1000)
+
+
+class MajorIncidentDraftTicket(BaseModel):
+    id: int
+    number: str
+    subject: str
+    description: str
+    incident: bool
+    service_request: bool
+
+
+class MajorAffectedClosure(BaseModel):
+    closed: int
+    already_closed: int
+    exceptions: list[dict[str, str]]
+
+
 class MajorIncidentRead(OrmRead):
     id: int; major_incident_number: str; primary_ticket_id: int; severity: str; status: str
+    escalation_task_id: int | None
     incident_commander_user_id: int; business_impact: str; current_status_summary: str
     technical_owner_user_id: int | None; communication_owner_user_id: int | None
     detected_at: datetime | None; service_restored_at: datetime | None
@@ -374,6 +420,7 @@ class MajorIncidentRead(OrmRead):
     resolution_summary: str | None; post_incident_review: str | None
     problem_follow_up_owner_user_id: int | None; problem_follow_up_due_at: datetime | None
     created_by_user_id: int; version: int; declared_at: datetime; created_at: datetime; updated_at: datetime
+    affected_closure: MajorAffectedClosure | None = None
 
 
 class MajorIncidentEdit(BaseModel):
@@ -394,6 +441,11 @@ class MajorUpdateCreate(BaseModel):
     update_type: str = Field(pattern="^(INTERNAL|CLIENT|RESTORATION)$")
     internal_message: str | None = Field(default=None, max_length=20000)
     client_message: str | None = Field(default=None, max_length=20000)
+    affected_ticket_ids: list[int] = Field(default_factory=list, max_length=100)
+
+
+class MajorEscalationResult(BaseModel):
+    result: str = Field(min_length=5, max_length=10000)
 
 
 class ChangeWrite(BaseModel):
@@ -1065,29 +1117,192 @@ def download_problem_attachment(problem_id: int, attachment_id: int, db: Session
     return FileResponse(problem_attachment_path(attachment, settings), media_type=attachment.content_type, filename=attachment.original_filename, headers={"X-Content-Type-Options": "nosniff"})
 
 
+@router.post("/major-incidents/declaration-draft", response_model=list[MajorIncidentDraftTicket])
+def major_incident_declaration_draft(
+    data: MajorIncidentDraftSelection,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_permission("major_incident.declare")),
+) -> list[MajorIncidentDraftTicket]:
+    ids = set(data.ticket_ids)
+    if len(ids) > 1:
+        _require(db, actor, "major_incident.link_ticket")
+    rows = db.execute(visible_ticket_query(db, actor).where(Ticket.id.in_(ids))
+                      .join(TicketType, TicketType.id == Ticket.ticket_type_id)
+                      .add_columns(TicketType.code)).all()
+    if len(rows) != len(ids):
+        raise NotFoundError("One or more selected tickets were not found or are outside your access scope.")
+    return [
+        MajorIncidentDraftTicket(
+            id=ticket.id, number=ticket.ticket_number, subject=ticket.subject,
+            description=ticket.description, incident=code == "INCIDENT", service_request=code == "SERVICE_REQUEST",
+        )
+        for ticket, code in rows
+    ]
+
+
 @router.post("/tickets/{ticket_id}/major-incident", response_model=MajorIncidentRead, status_code=201)
 def declare_major_incident(ticket_id: int, data: MajorIncidentCreate, request: Request, db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.declare"))) -> MajorIncident:
+    related_ids = set(data.related_ticket_ids) - {ticket_id}
+    if related_ids or data.new_primary:
+        _require(db, actor, "major_incident.link_ticket")
+    if data.new_primary:
+        if actor.user_type != "EMPLOYEE":
+            raise AuthorizationError()
+        _require(db, actor, "ticket.create")
+        if data.new_primary.escalation:
+            _require(db, actor, "ticket.escalate")
+    # Serialize declarations for the same primary and validate the entire selection before writing.
+    lock_ticket_work(db, ticket_id)
     ticket = _visible_ticket(db, actor, ticket_id)
     ticket_type = db.get(TicketType, ticket.ticket_type_id)
-    if not ticket_type or ticket_type.code != "INCIDENT": raise ConflictError("INCIDENT_TICKET_REQUIRED", "Only an Incident ticket can be declared as a Major Incident.")
+    affected = list(db.scalars(
+        visible_ticket_query(db, actor, include_archived=True).where(Ticket.id.in_(related_ids)).order_by(Ticket.id)
+    )) if related_ids else []
+    if len(affected) != len(related_ids):
+        raise NotFoundError("One or more selected tickets were not found or are outside your access scope.")
+    if (related_ids or data.new_primary) and any(item.archived_at is not None for item in [ticket, *affected]):
+        raise ConflictError("MAJOR_INCIDENT_ARCHIVED_TICKET", "Remove archived tickets before declaring the Major Incident.")
+    if data.new_primary:
+        if not ticket_type or ticket_type.code != "SERVICE_REQUEST":
+            raise ConflictError("SERVICE_REQUEST_REQUIRED", "Choose a Service Request as the source of the new Incident.")
+        affected.insert(0, ticket)
+        related_ids.add(ticket_id)
+        if any(item.entitlement_status in {"PENDING_APPROVAL", "APPROVAL_REJECTED"} for item in affected):
+            raise ConflictError("MAJOR_INCIDENT_TICKET_BLOCKED", "Remove tickets awaiting or rejected for contract approval.")
+        incident_type = db.scalar(select(TicketType).where(TicketType.code == "INCIDENT", TicketType.is_active == true()))
+        if not incident_type:
+            raise NotFoundError("No active Incident ticket type is configured.")
+
+        ticket = create_ticket(db, TicketCreate(
+            ticket_type_id=incident_type.id,
+            client_id=ticket.client_id,
+            branch_id=ticket.branch_id,
+            requester_contact_id=ticket.requester_contact_id,
+            product_id=ticket.product_id,
+            product_module_id=ticket.product_module_id,
+            environment_id=ticket.environment_id,
+            service_id=ticket.service_id,
+            category_id=ticket.category_id,
+            subcategory_id=ticket.subcategory_id,
+            assigned_user_id=data.new_primary.assigned_user_id,
+            follower_user_ids=list(dict.fromkeys(data.new_primary.follower_user_ids)),
+            affected_users=data.affected_users,
+            impact=ticket.impact,
+            urgency=ticket.urgency,
+            subject=data.new_primary.subject,
+            description="Incident opened to coordinate related reports of a service disruption.",
+            creation_idempotency_key=f"major-incident:{ticket_id}:{data.new_primary.request_id}",
+        ), actor, commit=False)
+        if ticket.entitlement_status == "PENDING_APPROVAL":
+            raise ConflictError("MAJOR_INCIDENT_TICKET_BLOCKED", "The new Incident requires contract approval. Create it through the ticket form for approval before declaring it.")
+        ticket_id = ticket.id
+    elif not ticket_type or ticket_type.code != "INCIDENT":
+        raise ConflictError("INCIDENT_TICKET_REQUIRED", "Only an Incident ticket can be declared as a Major Incident.")
     existing = db.scalar(select(MajorIncident).where(MajorIncident.primary_ticket_id == ticket_id))
-    if existing: return existing
-    row = MajorIncident(major_incident_number="PENDING", primary_ticket_id=ticket_id, severity=data.severity, incident_commander_user_id=data.incident_commander_user_id, technical_owner_user_id=data.technical_owner_user_id, communication_owner_user_id=data.communication_owner_user_id, detected_at=data.detected_at, business_impact=data.business_impact, affected_users=data.affected_users, current_status_summary=data.current_status_summary, next_update_at=data.next_update_at, created_by_user_id=actor.id)
+    if existing:
+        if not related_ids:
+            return existing
+        linked_ids = set(db.scalars(select(MajorIncidentTicketLink.ticket_id).where(MajorIncidentTicketLink.major_incident_id == existing.id)))
+        if related_ids <= linked_ids:
+            return existing
+        raise ConflictError("MAJOR_INCIDENT_ALREADY_DECLARED", "The primary ticket already has a Major Incident. Open it to link additional tickets.")
+    escalation = data.new_primary.escalation if data.new_primary else None
+    recipient = None
+    if escalation:
+        from app.modules.tickets.routes import child_escalation_recipient_filter
+
+        recipient = db.scalar(select(User.id).where(
+            User.id == escalation.engineer_id, User.is_active.in_([True]), User.user_type == "EMPLOYEE",
+            child_escalation_recipient_filter(db, ticket, actor),
+        ))
+        if recipient is None:
+            raise ConflictError("INVALID_ESCALATION_ASSIGNEE", "Choose another engineer from Support or the Incident's handling department.")
+        task = TicketTask(
+            ticket_id=ticket_id, assigned_user_id=recipient, created_by_user_id=actor.id,
+            title="Major Incident escalation", description=escalation.reason, is_required=True,
+        )
+        db.add(task)
+        db.flush()
+        escalation_task_id = task.id
+    else:
+        escalation_task_id = None
+    row = MajorIncident(major_incident_number=f"TMP-{uuid4().hex}", primary_ticket_id=ticket_id, severity=data.severity, incident_commander_user_id=data.incident_commander_user_id, technical_owner_user_id=data.technical_owner_user_id, communication_owner_user_id=data.communication_owner_user_id, detected_at=data.detected_at, business_impact=data.business_impact, affected_users=data.affected_users, current_status_summary=data.current_status_summary, next_update_at=data.next_update_at, created_by_user_id=actor.id)
+    row.escalation_task_id = escalation_task_id
     db.add(row); db.flush(); row.major_incident_number = f"MI{row.id:08d}"
+    if escalation_task_id is not None and escalation and recipient is not None:
+        _notify_users(db, actor, {recipient}, notification_type="MAJOR_INCIDENT_ESCALATION", severity="WARNING",
+                      title=f"Action required: {row.major_incident_number}", message=escalation.reason,
+                      deep_link="/support-workspace",
+                      deduplication_key=f"major-incident-escalation:{escalation_task_id}")
+        _audit(db, request, actor, "MajorIncident", row.id, "major_incident.escalation_assigned",
+               new={"task_id": escalation_task_id, "engineer_id": recipient, "level": escalation.level})
     db.add(MajorIncidentTicketLink(major_incident_id=row.id, ticket_id=ticket_id, link_type="PRIMARY", linked_by_user_id=actor.id))
-    db.add(MajorIncidentClientScope(major_incident_id=row.id, client_id=ticket.client_id))
-    if ticket.product_id: db.add(MajorIncidentProductScope(major_incident_id=row.id, product_id=ticket.product_id))
-    if ticket.product_module_id: db.add(MajorIncidentModuleScope(major_incident_id=row.id, product_module_id=ticket.product_module_id))
-    if ticket.service_id: db.add(MajorIncidentServiceScope(major_incident_id=row.id, service_id=ticket.service_id))
-    if ticket.environment_id: db.add(MajorIncidentEnvironmentScope(major_incident_id=row.id, environment_id=ticket.environment_id))
+    for item in affected:
+        db.add(MajorIncidentTicketLink(major_incident_id=row.id, ticket_id=item.id, link_type="AFFECTED", linked_by_user_id=actor.id))
+        _audit(db, request, actor, "MajorIncident", row.id, "major_incident.ticket_linked",
+               new={"ticket_id": item.id, "link_type": "AFFECTED", "version": row.version})
+    for model, field in (
+        (MajorIncidentClientScope, "client_id"),
+        (MajorIncidentProductScope, "product_id"),
+        (MajorIncidentModuleScope, "product_module_id"),
+        (MajorIncidentServiceScope, "service_id"),
+        (MajorIncidentEnvironmentScope, "environment_id"),
+    ):
+        scope_id = getattr(ticket, field)
+        if scope_id is not None:
+            db.add(model(major_incident_id=row.id, **{field: scope_id}))
     _notify_users(db, actor, {row.incident_commander_user_id, row.technical_owner_user_id, row.communication_owner_user_id, ticket.created_by_user_id, ticket.assigned_user_id}, notification_type="MAJOR_INCIDENT_DECLARED", severity="CRITICAL" if row.severity == "SEV1" else "WARNING", title=f"Major Incident declared: {row.major_incident_number}", message=f"{row.severity}: {ticket.subject}", deep_link=f"/major-incidents/{row.id}", deduplication_key=f"major-incident-declared:{row.id}")
-    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.declared", new={"ticket_id": ticket_id, **data.model_dump()})
+    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.declared", new={"ticket_id": ticket_id, **data.model_dump(mode="json")})
     db.commit(); db.refresh(row); return row
 
 
 @router.get("/major-incidents", response_model=list[MajorIncidentRead])
 def list_major_incidents(db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.view"))) -> list[MajorIncident]:
     return list(db.scalars(_major_statement(db, actor).order_by(MajorIncident.declared_at.desc())).all())
+
+
+@router.get("/major-incidents/my-escalations")
+def my_major_escalations(db: Session = Depends(get_db), actor: User = Depends(current_employee)):
+    rows = db.execute(
+        select(MajorIncident, TicketTask)
+        .join(TicketTask, TicketTask.id == MajorIncident.escalation_task_id)
+        .where(TicketTask.assigned_user_id == actor.id, TicketTask.status == "OPEN")
+        .order_by(TicketTask.created_at.desc())
+    )
+    return [{"id": incident.id, "number": incident.major_incident_number, "reason": task.description}
+            for incident, task in rows]
+
+
+@router.post("/major-incidents/{incident_id}/escalation-result")
+def return_major_escalation(
+    incident_id: int, data: MajorEscalationResult, request: Request,
+    db: Session = Depends(get_db), actor: User = Depends(current_employee),
+) -> dict[str, str]:
+    incident = db.get(MajorIncident, incident_id)
+    if incident is None or incident.escalation_task_id is None:
+        raise NotFoundError()
+    lock_ticket_work(db, incident.primary_ticket_id)
+    ticket = db.get(Ticket, incident.primary_ticket_id)
+    task = db.get(TicketTask, incident.escalation_task_id, populate_existing=True)
+    if ticket is None or task is None or task.ticket_id != ticket.id or task.assigned_user_id != actor.id:
+        raise NotFoundError()
+    if task.status == "COMPLETED":
+        return {"status": task.status}
+    if task.status != "OPEN" or len(data.result.strip()) < 5:
+        raise ConflictError("INVALID_ESCALATION_RESULT", "Enter the findings for an open escalation action.")
+    now = server_now()
+    task.status, task.completed_at = "COMPLETED", now
+    ticket.version += 1
+    ticket.last_activity_at = now
+    db.add(TicketComment(ticket_id=ticket.id, author_user_id=actor.id, is_internal=True,
+                         body=f"Major Incident escalation result:\n\n{data.result.strip()}", created_at=now))
+    _notify_users(db, actor, {ticket.assigned_user_id}, notification_type="MAJOR_INCIDENT_ESCALATION_RETURNED",
+                  severity="INFO", title=f"Escalation result: {incident.major_incident_number}",
+                  message="The assigned engineer returned their findings.", deep_link=f"/tickets/{ticket.id}",
+                  deduplication_key=f"major-incident-escalation-returned:{task.id}")
+    _audit(db, request, actor, "MajorIncident", incident_id, "major_incident.escalation_returned", new={"task_id": task.id})
+    db.commit()
+    return {"status": task.status}
 
 
 @router.get("/major-incident-portfolio")
@@ -1167,9 +1382,67 @@ def update_major_incident(incident_id: int, data: MajorIncidentEdit, request: Re
     db.commit(); db.refresh(row); return row
 
 
+def close_restored_affected_tickets(
+    db: Session, actor: User, incident: MajorIncident, summary: str | None, root_cause: str | None,
+) -> MajorAffectedClosure:
+    links = list(db.scalars(select(MajorIncidentTicketLink.ticket_id).where(
+        MajorIncidentTicketLink.major_incident_id == incident.id,
+        MajorIncidentTicketLink.link_type.in_(["AFFECTED", "DUPLICATE"]),
+        MajorIncidentTicketLink.ticket_id != incident.primary_ticket_id,
+    ).order_by(MajorIncidentTicketLink.ticket_id)))
+    report = MajorAffectedClosure(closed=0, already_closed=0, exceptions=[])
+    if not links:
+        return report
+    for permission in ("ticket.change.status", "ticket.resolve", "ticket.close"):
+        _require(db, actor, permission)
+    resolution = (summary or incident.resolution_summary or "").strip()
+    if len(resolution) < 5:
+        raise ConflictError("RESTORATION_RESOLUTION_REQUIRED", "Enter the restoration summary for the affected tickets.")
+    cause = (root_cause or "").strip()[:10000] or f"Root cause investigation tracked under {incident.major_incident_number}."
+    visible = set(db.scalars(visible_ticket_query(db, actor).where(Ticket.id.in_(links)).with_only_columns(Ticket.id)))
+    for ticket_id in links:
+        if ticket_id not in visible:
+            report.exceptions.append({"ticket_number": "Restricted ticket", "reason": "Outside your ticket access scope."})
+            continue
+        lock_ticket_work(db, ticket_id)
+        ticket = db.get(Ticket, ticket_id, populate_existing=True)
+        if not ticket or ticket.archived_at:
+            report.exceptions.append({"ticket_number": "Unavailable ticket", "reason": "Archived or unavailable."})
+            continue
+        status = db.get(TicketStatus, ticket.status_id)
+        if status and status.code == "CLOSED":
+            report.already_closed += 1
+            continue
+        try:
+            with db.begin_nested():
+                if status and status.code in {"NEW", "TRIAGED"}:
+                    transition_ticket(db, ticket, TicketTransition(
+                        to_status_code="IN_PROGRESS", version=ticket.version,
+                        reason=f"Service restoration under {incident.major_incident_number}.",
+                    ), actor, commit=False, additional_permissions={"ticket.start.progress"})
+                    db.flush()
+                closing_only = status and status.code in {"RESOLVED", "CLIENT_CONFIRMATION"}
+                transition_ticket(db, ticket, TicketTransition(
+                    to_status_code="CLOSED" if closing_only else "RESOLVED",
+                    close_after_resolve=not closing_only, version=ticket.version,
+                    reason=f"Service restored under {incident.major_incident_number}.",
+                    resolution_summary=(ticket.resolution_summary or resolution) if closing_only else resolution,
+                    root_cause_summary=(ticket.root_cause_summary or cause) if closing_only else cause,
+                    root_cause_ids=list(ticket.root_cause_ids or []) if closing_only else [],
+                    service_id=ticket.service_id,
+                ), actor, commit=False)
+                enqueue_satisfaction_invitation(db, ticket, get_settings())
+            report.closed += 1
+        except AppError as error:
+            report.exceptions.append({"ticket_number": ticket.ticket_number, "reason": error.message})
+    return report
+
+
 @router.post("/major-incidents/{incident_id}/transition", response_model=MajorIncidentRead)
-def transition_major_incident(incident_id: int, data: Transition, request: Request, db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.command"))) -> MajorIncident:
+def transition_major_incident(incident_id: int, data: Transition, request: Request, db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.command"))) -> MajorIncident | MajorIncidentRead:
     row = _visible_major(db, actor, incident_id)
+    lock_ticket_work(db, row.primary_ticket_id)
+    db.refresh(row)
     _version(row.version, data.version); validate_transition(MAJOR_INCIDENT_TRANSITIONS, row.status, data.status, data.reason)
     if data.status == "SERVICE_RESTORED": _require(db, actor, "major_incident.restore_service")
     elif data.status == "CLOSED":
@@ -1181,6 +1454,9 @@ def transition_major_incident(incident_id: int, data: Transition, request: Reque
         raise ConflictError("MAJOR_INCIDENT_PROBLEM_REQUIRED", "Link a Problem or record a Problem owner and due date before restoring service.")
     if data.status == "POST_INCIDENT_REVIEW" and not linked_problem_count:
         raise ConflictError("MAJOR_INCIDENT_LINKED_PROBLEM_REQUIRED", "A linked Problem is required before completing post-incident review.")
+    affected_closure = None
+    if data.status == "SERVICE_RESTORED":
+        affected_closure = close_restored_affected_tickets(db, actor, row, data.affected_resolution_summary, data.root_cause_summary)
     old = row.status; row.status = data.status; row.version += 1
     now = server_now()
     if data.status == "SERVICE_RESTORED": row.service_restored_at = now
@@ -1188,19 +1464,34 @@ def transition_major_incident(incident_id: int, data: Transition, request: Reque
     if data.status == "CLOSED": row.closed_at = now
     primary_ticket = db.get(Ticket, row.primary_ticket_id)
     _notify_users(db, actor, {row.incident_commander_user_id, row.technical_owner_user_id, row.communication_owner_user_id, row.created_by_user_id, primary_ticket.created_by_user_id if primary_ticket else None, primary_ticket.assigned_user_id if primary_ticket else None}, notification_type="MAJOR_INCIDENT_STATUS_UPDATED", severity="CRITICAL" if data.status == "RESPONSE_ACTIVE" else "INFO", title=f"Major Incident status: {row.major_incident_number}", message=f"{old.replace('_', ' ').title()} → {data.status.replace('_', ' ').title()}", deep_link=f"/major-incidents/{row.id}", deduplication_key=f"major-incident-status:{row.id}:version:{row.version}")
-    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.transitioned", old={"status": old}, new={"status": data.status, "version": row.version}, reason=data.reason)
-    db.commit(); db.refresh(row); return row
+    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.transitioned", old={"status": old}, new={"status": data.status, "version": row.version, "affected_closure": affected_closure.model_dump() if affected_closure else None}, reason=data.reason)
+    db.commit()
+    db.refresh(row)
+    if affected_closure is not None:
+        return MajorIncidentRead.model_validate(row).model_copy(update={"affected_closure": affected_closure})
+    return row
 
 
 @router.post("/major-incidents/{incident_id}/updates", status_code=201)
 def publish_major_update(incident_id: int, data: MajorUpdateCreate, request: Request, db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.publish_update"))) -> dict[str, object]:
     row = _visible_major(db, actor, incident_id)
     if data.update_type == "CLIENT" and not (data.client_message or "").strip(): raise ConflictError("CLIENT_MESSAGE_REQUIRED", "A client-safe message is required for a client update.")
+    if data.affected_ticket_ids:
+        _require(db, actor, "ticket.comment.public")
+        if data.update_type != "CLIENT" or not data.client_message:
+            raise ConflictError("CLIENT_MESSAGE_REQUIRED", "Choose a client update to publish to affected tickets.")
+        for ticket in major_affected_selection(db, actor, row.id, set(data.affected_ticket_ids)):
+            now = server_now()
+            db.add(TicketComment(ticket_id=ticket.id, author_user_id=actor.id, body=data.client_message,
+                                 is_internal=False, created_at=now))
+            record_first_response(db, ticket, now)
+            ticket.version += 1
+            ticket.last_activity_at = now
     update = MajorIncidentUpdate(major_incident_id=row.id, update_type=data.update_type, internal_message=data.internal_message, client_message=data.client_message, published_by_user_id=actor.id)
     db.add(update); db.flush()
     primary_ticket = db.get(Ticket, row.primary_ticket_id)
     _notify_users(db, actor, {row.incident_commander_user_id, row.technical_owner_user_id, row.communication_owner_user_id, primary_ticket.created_by_user_id if primary_ticket else None, primary_ticket.assigned_user_id if primary_ticket else None}, notification_type="MAJOR_INCIDENT_UPDATE", severity="CRITICAL" if row.severity == "SEV1" else "WARNING", title=f"Major Incident update: {row.major_incident_number}", message=(data.client_message or data.internal_message or "Status update published")[:1000], deep_link=f"/major-incidents/{row.id}", deduplication_key=f"major-incident-update:{update.id}")
-    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.update_published", new={"update_id": update.id, "update_type": update.update_type})
+    _audit(db, request, actor, "MajorIncident", row.id, "major_incident.update_published", new={"update_id": update.id, "update_type": update.update_type, "ticket_ids": data.affected_ticket_ids})
     db.commit(); return {"id": update.id, "published_at": update.published_at}
 
 
@@ -1214,8 +1505,27 @@ def list_major_updates(incident_id: int, db: Session = Depends(get_db), actor: U
 @router.get("/major-incidents/{incident_id}/tickets")
 def list_major_tickets(incident_id: int, db: Session = Depends(get_db), actor: User = Depends(require_permission("major_incident.view"))) -> list[dict[str, object]]:
     _visible_major(db, actor, incident_id)
-    rows = db.execute(select(MajorIncidentTicketLink, Ticket).join(Ticket, Ticket.id == MajorIncidentTicketLink.ticket_id).where(MajorIncidentTicketLink.major_incident_id == incident_id).order_by(MajorIncidentTicketLink.linked_at)).all()
-    return [{"id": link.id, "ticket_id": ticket.id, "ticket_number": ticket.ticket_number, "subject": ticket.subject, "link_type": link.link_type, "linked_at": link.linked_at} for link, ticket in rows]
+    visible_ids = visible_ticket_query(db, actor, include_archived=True).with_only_columns(Ticket.id)
+    rows = db.execute(select(MajorIncidentTicketLink, Ticket, TicketStatus.code)
+                      .join(Ticket, Ticket.id == MajorIncidentTicketLink.ticket_id)
+                      .join(TicketStatus, TicketStatus.id == Ticket.status_id)
+                      .where(MajorIncidentTicketLink.major_incident_id == incident_id, Ticket.id.in_(visible_ids))
+                      .order_by(MajorIncidentTicketLink.linked_at)).all()
+    return [{"id": link.id, "ticket_id": ticket.id, "ticket_number": ticket.ticket_number, "subject": ticket.subject,
+             "link_type": link.link_type, "linked_at": link.linked_at, "version": ticket.version, "status": code,
+             "available": ticket.archived_at is None and ticket.entitlement_status not in {"PENDING_APPROVAL", "APPROVAL_REJECTED"}}
+            for link, ticket, code in rows]
+
+
+def major_affected_selection(db: Session, actor: User, incident_id: int, ids: set[int]) -> list[Ticket]:
+    links = select(MajorIncidentTicketLink.ticket_id).where(
+        MajorIncidentTicketLink.major_incident_id == incident_id,
+        MajorIncidentTicketLink.link_type.in_(["AFFECTED", "DUPLICATE"]),
+    )
+    tickets = list(db.scalars(visible_ticket_query(db, actor).where(Ticket.id.in_(ids), Ticket.id.in_(links))))
+    if len(tickets) != len(ids) or any(ticket.entitlement_status in {"PENDING_APPROVAL", "APPROVAL_REJECTED"} for ticket in tickets):
+        raise ConflictError("INVALID_AFFECTED_SELECTION", "Select available affected tickets linked to this Major Incident.")
+    return tickets
 
 
 @router.get("/major-incidents/{incident_id}/scopes")
@@ -1566,6 +1876,7 @@ def move_guided_change(ticket_id: int, data: GuidedChangeMove, request: Request,
         if not open_help_requests(db, ticket.id):
             remove_development(db, ticket, actor.id)
     elif data.status == "CLOSED":
+        require_verified_blockers(db, ticket.id)
         detail.actual_implemented_at = server_now()
         detail.implementation_outcome = "SUCCESSFUL"
     final_status = "WAITING_FOR_DEPLOYMENT" if data.status == "UAT_APPROVAL" and not data.create_uat else data.status
@@ -1800,7 +2111,10 @@ def transition_change(ticket_id: int, data: Transition, request: Request, db: Se
         raise ConflictError("CHANGE_DEPLOYMENT_ENVIRONMENT_REQUIRED", "Select TEST, STAGING or PRODUCTION before waiting for deployment.")
     if data.status == "IMPLEMENTING" and row.planned_start_at and row.planned_end_at and row.planned_end_at <= row.planned_start_at:
         raise ConflictError("INVALID_CHANGE_WINDOW", "The planned end must be after the planned start.")
+    if data.status == "IMPLEMENTING" and row.deployment_environment == "PRODUCTION":
+        require_verified_blockers(db, ticket.id)
     if data.status == "COMPLETED":
+        require_verified_blockers(db, ticket.id)
         if not (row.deployment_requirements or "").strip():
             raise ConflictError("CHANGE_DEPLOYMENT_REQUIREMENTS_REQUIRED", "Document the deployment requirements before completing the Change.")
         pending_readiness = [

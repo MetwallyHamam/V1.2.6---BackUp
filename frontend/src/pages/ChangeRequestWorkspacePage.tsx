@@ -26,12 +26,15 @@ import { TechnicalText } from "../components/TechnicalText";
 import { ChangeRequestApprovalsPanel } from "../components/ChangeRequestApprovalsPanel";
 import { ChangeRequestHistoryPanel } from "../components/ChangeRequestHistoryPanel";
 import { ChangeRequestInitializePanel } from "../components/ChangeRequestInitializePanel";
+import { BugsOverview } from "../components/BugsOverview";
+import { ReportBugDialog } from "./BugsPage";
 import { GuidedChangeWorkflow } from "../components/GuidedChangeWorkflow";
 
 type TicketSummary = {
   id: number;
   ticket_number: string;
   subject: string;
+  client_id: number;
   client_name?: string;
 };
 type ChangeRequest = {
@@ -140,6 +143,7 @@ export function ChangeRequestWorkspacePage() {
   const { hasPermission, user } = useAuth();
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
+  const [reportBug, setReportBug] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [approvalRequestOpen, setApprovalRequestOpen] = useState(false);
   const [targetStatus, setTargetStatus] = useState("");
@@ -403,6 +407,9 @@ export function ChangeRequestWorkspacePage() {
 
   return (
     <Stack gap={3}>
+      {reportBug && <ReportBugDialog changeRequestId={Number(ticketId)}
+        initialScope={{ client_id: ticket.data.client_id, product_id: row.affected_product_id, product_module_id: row.affected_module_id }}
+        onClose={() => setReportBug(false)} />}
       <Paper sx={{ p: 3, borderLeft: 5, borderLeftColor: "primary.main" }}>
         <Stack
           direction={{ xs: "column", md: "row" }}
@@ -415,6 +422,8 @@ export function ChangeRequestWorkspacePage() {
           >
             Change Requests
           </Button>
+          {hasPermission("ticket.create") && hasPermission("ticket.view.all") && hasPermission("ticket.assign.team") &&
+            <Button variant="outlined" onClick={() => setReportBug(true)}>Report bug</Button>}
           <Button onClick={() => navigate(`/tickets/${ticketId}`)}>
             View parent ticket
           </Button>
@@ -475,6 +484,7 @@ export function ChangeRequestWorkspacePage() {
           )}
         </Stack>
       </Paper>
+      <BugsOverview changeRequestId={Number(ticketId)} />
       {error && <Alert severity="error">{error}</Alert>}
       {liveLink.isError && <Alert severity="error">{apiErrorMessage(liveLink.error)}</Alert>}
       {generatedLink && <Alert severity="info">

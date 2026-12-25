@@ -5,6 +5,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
+from app.modules.bugs import models as bug_models  # noqa: F401
 from app.modules.clients import models as client_models  # noqa: F401
 from app.modules.configuration import models as configuration_models  # noqa: F401
 from app.modules.contracts import models as contract_models  # noqa: F401
@@ -46,12 +47,20 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def run_with_connection(connection) -> None:
+    context.configure(connection=connection, target_metadata=target_metadata)
+    with context.begin_transaction():
+        context.run_migrations()
+
+
 def run_migrations_online() -> None:
+    connection = config.attributes.get("connection")
+    if connection is not None:
+        run_with_connection(connection)
+        return
     connectable = engine_from_config(config.get_section(config.config_ini_section) or {}, prefix="sqlalchemy.", poolclass=pool.NullPool)
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        run_with_connection(connection)
 
 
 run_migrations_offline() if context.is_offline_mode() else run_migrations_online()

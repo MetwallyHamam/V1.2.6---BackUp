@@ -162,7 +162,7 @@ def test_resolution_edit_permission_migration_starts_with_admin_only(database) -
 def test_release_compatibility_matches_current_migration_head() -> None:
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
     assert scripts.get_current_head() == EXPECTED_DATABASE_REVISION
-    assert EXPECTED_DATABASE_REVISION == "0331_client_workspace"
+    assert EXPECTED_DATABASE_REVISION == "0337_major_escalation_task"
     assert "icon_key" in REQUIRED_COLUMNS["shift_types"]
     assert "whatsapp_username" in REQUIRED_COLUMNS["contacts"]
     assert "status" in REQUIRED_COLUMNS["delivery_coverage_requests"]

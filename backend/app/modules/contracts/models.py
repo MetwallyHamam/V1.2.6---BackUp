@@ -102,6 +102,7 @@ class Contract(Base):
     calendar_id: Mapped[int] = mapped_column(IdType, ForeignKey("business_calendars.id"))
     sla_policy_id: Mapped[int | None] = mapped_column(IdType, ForeignKey("sla_policies.id", name="fk_contracts_sla_policy", use_alter=True))
     has_sla: Mapped[bool] = mapped_column(Boolean, default=True)
+    allow_after_hours_tickets: Mapped[bool] = mapped_column(Boolean, default=True)
     ticket_catalog_visibility: Mapped[str] = mapped_column(String(30), default="CONTRACT_ONLY")
     require_product_on_ticket: Mapped[bool] = mapped_column(Boolean, default=True)
     require_module_on_ticket: Mapped[bool] = mapped_column(Boolean, default=False)

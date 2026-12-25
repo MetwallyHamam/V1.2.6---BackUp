@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CreateTicketPage } from '../pages/CreateTicketPage'
@@ -12,7 +12,7 @@ vi.mock('../auth/AuthContext', () => ({
 }))
 
 vi.mock('../api/client', () => ({
-  api: { get: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn() },
   apiErrorMessage: vi.fn(),
 }))
 
@@ -94,6 +94,47 @@ it('accepts a unique partial client name and leaves multiple partial matches for
   expect(matchPastedClient([gdr], 'GDR | October, Giza')).toEqual({ client: gdr, branch: 'October, Giza' })
   expect(matchPastedClient([gdr, other], 'GDR')).toBeUndefined()
   expect(matchPastedClient([gdr, other, exact], 'GDR')?.client).toBe(exact)
+})
+
+it.each([false, true])('keeps failed intake attachments recoverable (dialog: %s)', async (dialog) => {
+  vi.mocked(api.get).mockImplementation(async (url) => ({
+    data: url === '/system/ticket-draft-settings' ? { enabled: false }
+      : url === '/clients/ticket-options' ? [{
+        id: 12, name: 'Example client', is_active: true, ticket_creation_allowed: true, ticket_count: 0,
+      }] : [],
+  }))
+  vi.mocked(api.post).mockReset()
+  vi.mocked(api.post)
+    .mockResolvedValueOnce({ data: { id: 51, ticket_number: 'INC-51' } })
+    .mockResolvedValueOnce({ data: {} })
+    .mockRejectedValueOnce(new Error('Upload interrupted'))
+    .mockResolvedValueOnce({ data: {} })
+  const onCreated = vi.fn()
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/support-assistant-app/tickets/create']}>
+        <CreateTicketPage onCreated={dialog ? onCreated : undefined} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  )
+  const subject = await screen.findByRole('textbox', { name: /createTicket.subject/ })
+  const client = screen.getByRole('combobox', { name: /^createTicket.client$/ })
+  fireEvent.keyDown(client, { key: 'ArrowDown' })
+  fireEvent.click(await screen.findByRole('option', { name: /Example client/ }))
+  const form = subject.closest('form')!
+  const firstFile = new File(['first'], 'first.txt', { type: 'text/plain' })
+  const failedFile = new File(['second'], 'second.txt', { type: 'text/plain' })
+  fireEvent.change(form.querySelector('input[type=file]')!, { target: { files: [firstFile, failedFile] } })
+  fireEvent.submit(form)
+  expect(await screen.findByText('createTicket.attachmentsNeedRetry')).toBeVisible()
+  expect(screen.getByText('second.txt')).toBeVisible()
+  expect(screen.queryByText('first.txt')).not.toBeInTheDocument()
+  expect(onCreated).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'createTicket.retryFailedAttachments' }))
+  await waitFor(() => expect(screen.getByText('createTicket.attachmentsRecovered')).toBeVisible())
+  const calls = vi.mocked(api.post).mock.calls
+  expect(calls.map(([path]) => path)).toEqual(['/tickets', ...Array(3).fill('/tickets/51/attachments')])
+  expect((calls[2][1] as FormData).get('operation_key')).toBe((calls[3][1] as FormData).get('operation_key'))
 })
 
 it('restores an automatically saved ticket draft on the PWA route', async () => {

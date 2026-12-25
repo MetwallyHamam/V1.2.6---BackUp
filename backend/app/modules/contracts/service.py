@@ -11,6 +11,7 @@ from app.core.exceptions import ConflictError
 from app.modules.clients.models import Branch, Client
 from app.modules.configuration.policy_service import resolve_feature_policy
 from app.modules.contracts.models import (
+    BusinessCalendar,
     BusinessCalendarDay,
     Contract,
     ContractClientLink,
@@ -696,9 +697,9 @@ def add_working_minutes(
     # Historical tickets remain subject to SLA reporting and escalation after
     # their first year. Keep a finite ceiling to reject clearly corrupt dates,
     # while allowing the long-lived support records retained by the system.
+    day = current.date() - timedelta(days=1)
     for _ in range(36_600):
-        day = current.date()
-        schedule = working_days.get(current.weekday())
+        schedule = working_days.get(day.weekday())
         if schedule and day not in holidays:
             day_start = datetime.combine(day, schedule[0], zone)
             day_end = datetime.combine(day, schedule[1], zone)
@@ -711,11 +712,14 @@ def add_working_minutes(
                 if remaining <= available:
                     return (current + timedelta(minutes=remaining)).astimezone(server_timezone())
                 remaining -= available
-        current = datetime.combine(day + timedelta(days=1), time.min, zone)
+                current = day_end
+        day += timedelta(days=1)
     raise ValueError("SLA duration exceeds the supported calculation horizon.")
 
 
-def calculate_due_at(db: Session, calendar_id: int, start: datetime, minutes: int) -> datetime:
+def _business_calendar_schedule(
+    db: Session, calendar_id: int,
+) -> tuple[str, dict[int, tuple[time, time]], set[date]]:
     days = list(
         db.scalars(
             select(BusinessCalendarDay).where(
@@ -728,12 +732,30 @@ def calculate_due_at(db: Session, calendar_id: int, start: datetime, minutes: in
     holiday_dates = set(
         db.scalars(select(Holiday.holiday_date).where(Holiday.calendar_id == calendar_id))
     )
-    from app.modules.contracts.models import BusinessCalendar
-
     calendar = db.get(BusinessCalendar, calendar_id)
     if not calendar:
         raise ValueError("Business calendar does not exist.")
-    return add_working_minutes(start, minutes, calendar.timezone, calendar_days, holiday_dates)
+    return calendar.timezone, calendar_days, holiday_dates
+
+
+def is_within_business_hours(db: Session, calendar_id: int, at: datetime) -> bool:
+    timezone_name, working_days, holidays = _business_calendar_schedule(db, calendar_id)
+    zone = ZoneInfo(timezone_name)
+    local_at = at.astimezone(zone)
+    for day in (local_at.date(), local_at.date() - timedelta(days=1)):
+        schedule = working_days.get(day.weekday())
+        if schedule and day not in holidays:
+            opens_at = datetime.combine(day, schedule[0], zone)
+            closes_at = datetime.combine(day, schedule[1], zone)
+            if schedule[1] <= schedule[0]:
+                closes_at += timedelta(days=1)
+            if opens_at <= local_at < closes_at:
+                return True
+    return False
+
+
+def calculate_due_at(db: Session, calendar_id: int, start: datetime, minutes: int) -> datetime:
+    return add_working_minutes(start, minutes, *_business_calendar_schedule(db, calendar_id))
 
 
 def calculate_working_minutes(
@@ -742,24 +764,7 @@ def calculate_working_minutes(
     """Return business-calendar minutes elapsed between two UTC timestamps."""
     if end <= start:
         return 0
-    days = list(
-        db.scalars(
-            select(BusinessCalendarDay).where(
-                BusinessCalendarDay.calendar_id == calendar_id,
-                BusinessCalendarDay.is_working_day.in_([True]),
-            )
-        )
-    )
-    working_days = {item.weekday: (item.start_time, item.end_time) for item in days}
-    holidays = set(
-        db.scalars(select(Holiday.holiday_date).where(Holiday.calendar_id == calendar_id))
-    )
-    from app.modules.contracts.models import BusinessCalendar
-
-    calendar = db.get(BusinessCalendar, calendar_id)
-    if not calendar:
-        raise ValueError("Business calendar does not exist.")
-    return working_minutes_between(start, end, calendar.timezone, working_days, holidays)
+    return working_minutes_between(start, end, *_business_calendar_schedule(db, calendar_id))
 
 
 def working_minutes_between(
@@ -775,7 +780,7 @@ def working_minutes_between(
     zone = ZoneInfo(timezone_name)
     local_start = start.astimezone(zone)
     local_end = end.astimezone(zone)
-    current_day = local_start.date()
+    current_day = local_start.date() - timedelta(days=1)
     end_day = local_end.date()
     elapsed = 0
     # SLA reporting and escalation must support historical tickets. The cap
@@ -792,6 +797,7 @@ def working_minutes_between(
             overlap_end = min(local_end, day_end)
             if overlap_end > overlap_start:
                 elapsed += int((overlap_end - overlap_start).total_seconds() // 60)
+                local_start = overlap_end
         if current_day >= end_day:
             return elapsed
         current_day += timedelta(days=1)

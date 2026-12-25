@@ -1,3 +1,4 @@
+import { BugsOverview } from "../components/BugsOverview";
 import { ServiceManagementWidget } from '../components/ServiceManagementCards'
 import { ClientWorkingHours } from '../components/ClientWorkingHours'
 import { PersonalDashboardGrid } from '../components/PersonalDashboardGrid'
@@ -44,6 +45,7 @@ export function PortalDashboardPage() {
   ] as const
   async function exportReport(){const response=await api.get('/portal/contract-report.xlsx',{params:period,responseType:'blob'});const url=URL.createObjectURL(response.data);const link=document.createElement('a');link.href=url;link.download=`client_support_report_${dateFrom}_${dateTo}.xlsx`;link.click();URL.revokeObjectURL(url)}
   return <Stack spacing={3}>
+    <BugsOverview portal />
     <Paper variant="outlined" sx={{p:1.5}}><Stack direction={{xs:'column',sm:'row'}} gap={1} alignItems={{sm:'center'}}><Typography flex={1} fontWeight={700}>{t('portalDashboard.creationOptions')}</Typography><Button variant="outlined" onClick={()=>navigate('/portal/tickets/create?method=mosaic')}>{t('portalDashboard.createMosaic')}</Button></Stack></Paper>
     <Paper sx={{ p: 4, background: 'linear-gradient(120deg, #145da0, #0b8f87)', color: 'white' }}>
       <Typography variant="h3">{t('portalDashboard.title')}</Typography>

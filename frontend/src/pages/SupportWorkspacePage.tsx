@@ -1,4 +1,6 @@
-import { canChangeTicketStatus, childTicketUnavailableKey, ticketActionBlocked, ticketWorkflowAction, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
+import { TicketContextActionDialog, type TicketContextAction } from "../components/TicketContextActionDialog";
+import { MajorIncidentAssignedActions } from "../components/MajorIncidentAssignedActions";
+import { canChangeTicketStatus, canEditTicketResolution, childTicketUnavailableKey, ticketActionBlocked, ticketWorkflowAction, type TicketActionSnapshot } from "../utils/ticketActionAvailability";
 import {
   Add,
   ArrowForwardIos,
@@ -72,7 +74,8 @@ import {
   type NavigateOptions,
 } from "react-router-dom";
 import { api, apiErrorMessage } from "../api/client";
-import { SupportTicketResolutionDialog, type TicketResolutionSnapshot, type TicketResolutionFields } from "../components/SupportTicketResolutionDialog";
+import { SupportTicketResolutionDialog, type TicketResolutionSnapshot } from "../components/SupportTicketResolutionDialog";
+import { ticketResolutionPayload, type TicketResolutionFields } from "../utils/resolutionDefaults";
 import { CallerWhatsAppDialog } from "../components/CallerWhatsAppDialog";
 import { openCallerWhatsApp } from "../utils/callerWhatsApp";
 import { useAuth } from "../auth/AuthContext";
@@ -80,6 +83,7 @@ import { isSupportAssistantAppPath, supportAssistantAppPath } from "../auth/supp
 import { CallCenterAssistant } from "./CallCenterAssistant";
 import { SupportAssistantInstallButton } from "../components/SupportAssistantInstallButton";
 import { TicketSendActionsDialog } from "../components/TicketSendActions";
+import { AssistantAccountControls } from "../components/AssistantAccountControls";
 import { QuickActions } from "../components/QuickActions";
 import { PersonalNotesButton } from "../components/PersonalNotes";
 import { PersonalTodos, TodoEditor } from "../components/PersonalTodos";
@@ -184,6 +188,7 @@ type CustomTab = {
   sorting: string;
 };
 type AssistantPreferences = {
+  revision?: string;
   pinned_ticket_ids: number[];
   default_tab: string;
   workspace_state: WorkspaceState;
@@ -218,6 +223,17 @@ const MODULES: Module[] = [
   "pre-tickets",
   "ops",
 ];
+const DEFAULT_TAB_LABELS: Record<Module, string> = {
+  queue: "supportWorkspace.queue",
+  mine: "supportWorkspace.mine",
+  resolved: "supportWorkspace.resolvedAwaitingClosure",
+  backlog: "supportWorkspace.backlog",
+  "follow-up": "supportWorkspace.followUp",
+  "sla-risk": "supportWorkspace.slaRisk",
+  "missing-resolution": "supportWorkspace.missingResolution",
+  "pre-tickets": "supportWorkspace.preTickets",
+  ops: "supportWorkspace.ops",
+};
 const EMPTY_FILTERS: TabFilters = { search: "", priority: "", status_code: "" };
 const CARD_FIELDS = [
   "client",
@@ -442,6 +458,8 @@ function StandardSupportWorkspace() {
   const [draftFilters, setDraftFilters] = useState<Record<string, TabFilters>>(
     {},
   );
+  const [settingsBase, setSettingsBase] = useState<AssistantPreferences>();
+  const [draftDefaultTab, setDraftDefaultTab] = useState("queue");
   const [draftCustomTabs, setDraftCustomTabs] = useState<CustomTab[]>([]);
   const [newTabName, setNewTabName] = useState("");
   const [newTabSource, setNewTabSource] =
@@ -550,19 +568,23 @@ function StandardSupportWorkspace() {
           "/tickets/support-assistant/preferences",
         )
       ).data,
-    enabled: canViewQueue || canViewPreTickets,
+    enabled: canViewQueue || canViewPreTickets || standaloneCallCenter,
   });
   const savePreferences = useMutation({
-    mutationFn: async (data: AssistantPreferences) =>
-      (
-        await api.put<AssistantPreferences>(
-          "/tickets/support-assistant/preferences",
-          data,
-        )
-      ).data,
+    mutationFn: async ({ revision, base, ...data }: AssistantPreferences & { base?: AssistantPreferences }) => {
+      if (!preferences.data) throw new Error(t("supportWorkspace.preferenceFailed"));
+      const response = await api.put<AssistantPreferences>(
+        "/tickets/support-assistant/preferences",
+        { ...data, expected_revision: revision, base_preferences: base?.revision ? base : undefined },
+      );
+      return response.data;
+    },
     onSuccess: (data) =>
       queryClient.setQueryData(preferencesKey, data),
-    onError: () => setActionError(t("supportWorkspace.preferenceFailed")),
+    onError: (error) => {
+      setActionError(apiErrorMessage(error));
+      void queryClient.invalidateQueries({ queryKey: preferencesKey });
+    },
   });
   const assistantSettings = useQuery({
     queryKey: ["support-assistant-settings"],
@@ -872,7 +894,7 @@ function StandardSupportWorkspace() {
         );
       };
       const result: Partial<Record<Module, string>> = {};
-      await Promise.all(
+      await Promise.allSettled(
         (Object.keys(tabAccess) as Module[])
           .filter((key) => tabAccess[key])
           .map(async (key) => {
@@ -948,7 +970,9 @@ function StandardSupportWorkspace() {
       );
       return result;
     },
+    enabled: MODULES.some((tab) => tab !== "ops" && tabAccess[tab]),
     refetchInterval: countRefreshMs,
+    refetchIntervalInBackground: false,
   });
   const refresh = async () => {
     setActionError("");
@@ -994,12 +1018,7 @@ function StandardSupportWorkspace() {
   });
   const [resolutionDialog, setResolutionDialog] = useState<{ ticket: TicketCard; editing: boolean } | null>(null);
   const canEditResolution = (ticket: TicketCard, status?: string) =>
-    Boolean(user?.id) &&
-    hasPermission("ticket.resolution.edit") &&
-    ticket.assigned_user_id === user?.id &&
-    !ticket.archived_at &&
-    !ticketActionBlocked(ticket) &&
-    ["RESOLVED", "CLIENT_CONFIRMATION", "CLOSED"].includes(status ?? "");
+    canEditTicketResolution(ticket, status, user?.id, hasPermission);
   const openResolutionEditor = (ticket: TicketCard) => {
     setMenu(null);
     setResolutionDialog({ ticket, editing: true });
@@ -1013,21 +1032,7 @@ function StandardSupportWorkspace() {
         setResolutionDialog({ ticket, editing: false });
         return;
       }
-      const resolution = details ?? ticket;
-      const payload = {
-        version: ticket.version,
-        resolution_summary: resolution.resolution_summary?.trim(),
-        root_cause_summary: (resolution.root_cause_summary?.trim().length ?? 0) >= 5
-          ? resolution.root_cause_summary?.trim()
-          : undefined,
-        root_cause_ids: resolution.root_cause_ids,
-        resolution_service_ids: resolution.resolution_service_ids,
-        resolution_outcome_id: resolution.resolution_outcome_id,
-        permanent_fix_status: resolution.permanent_fix_status,
-        permanent_fix_summary: (resolution.permanent_fix_summary?.trim().length ?? 0) >= 5
-          ? resolution.permanent_fix_summary?.trim()
-          : undefined,
-      };
+      const payload = ticketResolutionPayload(details ?? ticket, ticket.version);
       return editing
         ? api.patch<TicketCard>(`/tickets/${ticket.id}/resolution`, payload)
         : api.post<TicketCard>(`/tickets/${ticket.id}/transition`, { ...payload, to_status_code: "CLOSED" });
@@ -1130,8 +1135,8 @@ function StandardSupportWorkspace() {
       onChange={(_, selected) =>
         onChange(selected.map((status) => status.code).join(","))
       }
-      renderOption={(props, option, { selected }) => (
-        <li {...props} key={option.code}>
+      renderOption={({ key, ...props }, option, { selected }) => (
+        <li key={key} {...props}>
           <Checkbox checked={selected} size="small" sx={{ mr: 1 }} />
           <Box
             sx={{
@@ -1247,7 +1252,10 @@ function StandardSupportWorkspace() {
   ]);
   const preferencePayload = (
     overrides: Partial<AssistantPreferences> = {},
-  ): AssistantPreferences => ({
+    base = preferences.data,
+  ): AssistantPreferences & { base?: AssistantPreferences } => ({
+    revision: base?.revision,
+    base,
     pinned_ticket_ids: pinnedIds,
     default_tab: defaultTab,
     workspace_state: workspaceState,
@@ -1255,6 +1263,9 @@ function StandardSupportWorkspace() {
     ...overrides,
   });
   const openSettings = () => {
+    savePreferences.reset();
+    setSettingsBase(preferences.data);
+    setDraftDefaultTab(defaultTab);
     setDraftPageSize(pageSize);
     setDraftHiddenFields(workspaceState?.hidden_card_fields ?? []);
     setDraftSorting(workspaceState?.tab_sorting ?? {});
@@ -1269,22 +1280,22 @@ function StandardSupportWorkspace() {
     savePreferences.mutate(
       preferencePayload({
         workspace_state: {
-          compact,
-          width: workspaceWidth,
+          compact: settings?.allow_user_overrides === false ? workspaceState.compact : compact,
+          width: settings?.allow_user_overrides === false ? workspaceState.width : workspaceWidth,
           page_size: draftPageSize,
           hidden_card_fields: draftHiddenFields,
           tab_sorting: draftSorting,
           tab_filters: draftFilters,
-          density: draftDensity,
-          layout: "cards",
+          density: settings?.allow_user_overrides === false ? workspaceState.density : draftDensity,
+          layout: workspaceState.layout,
         },
         custom_tabs: draftCustomTabs,
         default_tab:
-          defaultTab.startsWith("custom:") &&
-          !draftCustomTabs.some((tab) => `custom:${tab.id}` === defaultTab)
+          draftDefaultTab.startsWith("custom:") &&
+          !draftCustomTabs.some((tab) => `custom:${tab.id}` === draftDefaultTab)
             ? "queue"
-            : defaultTab,
-      }),
+            : draftDefaultTab,
+      }, settingsBase),
       { onSuccess: () => setSettingsOpen(false) },
     );
   };
@@ -1379,13 +1390,11 @@ function StandardSupportWorkspace() {
     }
     navigate(path, options);
   };
+  const [contextAction, setContextAction] = useState<TicketContextAction | null>(null);
   const openAction = (ticket: TicketCard, action: string) => {
+    setOtherActionsAnchor(null);
     setMenu(null);
-    openSupportHubPath(`/tickets/${ticket.id}?action=${encodeURIComponent(action)}`, {
-      state: {
-        returnTo,
-      },
-    });
+    setContextAction({ ticketId: ticket.id, action });
   };
   const openWhatsApp = async (ticket: TicketCard) => {
     setMenu(null);
@@ -1511,10 +1520,12 @@ function StandardSupportWorkspace() {
           "radial-gradient(circle at 8% 0%, rgba(25,118,210,.10), transparent 34%), radial-gradient(circle at 92% 8%, rgba(0,150,136,.08), transparent 28%)",
       }}
     >
+      {user?.user_type === "EMPLOYEE" && <MajorIncidentAssignedActions userId={user.id} />}
       <Stack
         direction="row"
         alignItems="center"
         gap={1}
+        flexWrap="wrap"
         sx={{
           position: "sticky",
           top: 0,
@@ -1534,6 +1545,7 @@ function StandardSupportWorkspace() {
           )}
         </Box>
         <Stack direction="row" sx={{ marginInlineStart: "auto" }}>
+          {isAssistantApp && <AssistantAccountControls />}
           {isAssistantApp && <PersonalNotesButton overlay />}
           {isAssistantApp ? <SupportAssistantInstallButton /> : <Tooltip title={t("supportWorkspace.installApp")}>
             <IconButton aria-label={t("supportWorkspace.installApp")} component="a" href={`${import.meta.env.BASE_URL}support-assistant-app`} target="_blank" rel="noopener noreferrer"><InstallDesktop /></IconButton>
@@ -1865,6 +1877,11 @@ function StandardSupportWorkspace() {
         </DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2}>
+            {savePreferences.isError && (
+              <Alert severity="error" action={<Button onClick={openSettings}>{t("supportWorkspace.refresh")}</Button>}>
+                {apiErrorMessage(savePreferences.error)}
+              </Alert>
+            )}
             <Tabs
               value={settingsSection}
               onChange={(_, value: number) => setSettingsSection(value)}
@@ -1895,6 +1912,28 @@ function StandardSupportWorkspace() {
             </Tabs>
             {settingsSection === 0 && (
               <>
+                {!standaloneCallCenter && (
+                  <TextField
+                    select
+                    size="small"
+                    label={t("supportWorkspace.defaultTab")}
+                    value={
+                      MODULES.some((tab) => tab === draftDefaultTab && tabAccess[tab]) ||
+                      draftCustomTabs.some((tab) => `custom:${tab.id}` === draftDefaultTab && tabAccess[tab.source_module])
+                        ? draftDefaultTab
+                        : ""
+                    }
+                    onChange={(event) => setDraftDefaultTab(event.target.value)}
+                    disabled={!preferences.data || !MODULES.some((tab) => tabAccess[tab])}
+                  >
+                    {MODULES.filter((tab) => tabAccess[tab]).map((tab) => (
+                      <MenuItem key={tab} value={tab}>{t(DEFAULT_TAB_LABELS[tab])}</MenuItem>
+                    ))}
+                    {draftCustomTabs.filter((tab) => tabAccess[tab.source_module]).map((tab) => (
+                      <MenuItem key={tab.id} value={`custom:${tab.id}`}>{tab.name}</MenuItem>
+                    ))}
+                  </TextField>
+                )}
                 <Typography fontWeight={800}>
                   {t("supportWorkspace.workspaceLayout", {
                     defaultValue: "Workspace layout",
@@ -1904,6 +1943,7 @@ function StandardSupportWorkspace() {
                   exclusive
                   size="small"
                   value={draftDensity}
+                  disabled={settings?.allow_user_overrides === false}
                   onChange={(_, value: WorkspaceState["density"] | null) =>
                     value && setDraftDensity(value)
                   }
@@ -2365,7 +2405,7 @@ function StandardSupportWorkspace() {
             variant="contained"
             onClick={saveWorkspaceSettings}
             disabled={
-              savePreferences.isPending ||
+              !settingsBase || savePreferences.isPending ||
               draftCustomTabs.some((tab) => tab.name.trim().length < 2)
             }
           >
@@ -2629,7 +2669,7 @@ function StandardSupportWorkspace() {
               value="ops"
               icon={<Work />}
               iconPosition="start"
-              label="Ops"
+              label={t("supportWorkspace.ops")}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setDefaultTabMenu({ anchor: event.currentTarget, tab: "ops" });
@@ -3707,15 +3747,20 @@ function StandardSupportWorkspace() {
             </Stack>
           </MenuItem>
         )}
+        {menu && hasPermission("ticket.create") && (
+          <MenuItem onClick={() => openAction(menu.ticket, "bug")}>
+            {t("supportWorkspace.reportAsBug")}
+          </MenuItem>
+        )}
         {hasPermission("ticket.copy") && (
           <MenuItem
             onClick={() => {
               const id = menu?.ticket.id;
               setMenu(null);
-              if (id)
-                openSupportHubPath(`/tickets/create?copy_from=${id}`, {
-                  state: { returnTo: `/support-workspace?tab=${module}` },
-                });
+              if (id) {
+                setOtherActionsAnchor(null);
+                setContextAction({ ticketId: id, action: "copy" });
+              }
             }}
           >
             Copy to new ticket
@@ -3747,7 +3792,10 @@ function StandardSupportWorkspace() {
             onClick={() => {
               const id = menu?.ticket.id;
               setMenu(null);
-              if (id) openSupportHubPath(`/tickets/${id}?action=flag`);
+              if (id) {
+                setOtherActionsAnchor(null);
+                setContextAction({ ticketId: id, action: "flag" });
+              }
             }}
           >
             Add ticket flag
@@ -3794,8 +3842,10 @@ function StandardSupportWorkspace() {
                 onClick={() => {
                   const id = menu?.ticket.id;
                   setMenu(null);
-                  if (id)
-                    openSupportHubPath(`/tickets/create?copy_from=${id}`);
+                  if (id) {
+                setOtherActionsAnchor(null);
+                setContextAction({ ticketId: id, action: "copy" });
+              }
                 }}
               >
                 Copy to new ticket
@@ -3821,7 +3871,10 @@ function StandardSupportWorkspace() {
                 onClick={() => {
                   const id = menu?.ticket.id;
                   setMenu(null);
-                  if (id) openSupportHubPath(`/tickets/${id}?action=flag`);
+                  if (id) {
+                setOtherActionsAnchor(null);
+                setContextAction({ ticketId: id, action: "flag" });
+              }
                 }}
               >
                 Add ticket flag
@@ -4107,6 +4160,13 @@ function StandardSupportWorkspace() {
           </MenuItem>
         )}
       </Menu>
+      {contextAction && <TicketContextActionDialog key={`${contextAction.ticketId}:${contextAction.action}`} selection={contextAction}
+        onClose={() => setContextAction(null)}
+        onTransition={(result) => setSelectedTicket((current) => current?.id === result.id ? {
+          ...current,
+          ...result,
+          status_code: statuses.data?.find((status) => status.id === result.status_id)?.code,
+        } : current)} />}
       <TicketSendActionsDialog
         ticketId={sendTicketId}
         open={sendTicketId !== null}
